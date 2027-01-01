@@ -1,5 +1,7 @@
 // Turns Paykit's errors into the few answers that the app treats differently.
-import { StorageError, WalletError, WalletError_Tags } from '@synonymdev/react-native-paykit';
+import { StorageError, WalletError, WalletError_Tags, type WalletFailureInterface } from '@synonymdev/react-native-paykit';
+
+import type { PaymentFailure } from './peopleTypes';
 
 export type PaykitFailure =
   /** A network or service problem. The same call can work later. */
@@ -31,7 +33,7 @@ export async function withPaykitErrors<Result>(action: () => Promise<Result>): P
     return await action();
   } catch (error) {
     if (error instanceof PaykitError) throw error;
-    console.warn(`Paykit failed: ${describe(error)}`);
+    logPaykitError(error);
     throw new PaykitError(failureFrom(error));
   }
 }
@@ -64,6 +66,56 @@ export function failureFrom(error: unknown): PaykitFailure {
   }
 }
 
+/** Paykit's codes for a refused payment or request. The host guide lists them under "Wallet errors". */
+const PAYMENT_FAILURES: Partial<Record<string, PaymentFailure>> = {
+  waiting_for_list: 'waiting-for-list',
+  waiting_for_list_clock_behind: 'waiting-for-list',
+  no_private_lists: 'no-list',
+  unsupported_endpoint: 'cannot-pay-this',
+  destination: 'cannot-pay-this',
+  recurring: 'cannot-pay-this',
+  blocked: 'blocked',
+  counterparty_blocked: 'blocked',
+  payment_in_progress: 'in-progress',
+  being_handled_by_other_wallet: 'in-progress',
+  already_paid: 'already-paid',
+  deadline_passed: 'deadline-passed',
+  rejected: 'rejected',
+  cancelled: 'cancelled',
+  destination_changed: 'changed',
+  public_endpoint_changed: 'changed',
+  no_destination: 'changed',
+  transport: 'offline',
+  dispatch_unavailable: 'offline',
+  account_not_answering: 'offline',
+  homeserver: 'offline',
+  identity_unavailable: 'offline',
+  may_be_paid: 'unsure',
+  may_be_paid_reconcile: 'unsure',
+};
+
+/**
+ * Why a payment, or a call about a request, failed. `unsure` when the call may
+ * have taken effect all the same.
+ */
+export function paymentFailureFrom(error: unknown): PaymentFailure {
+  if (!WalletError.instanceOf(error)) return 'unsure';
+  const code = codeOf(error);
+  // It can come with every case, and always means that no money moved.
+  if (code === 'attempt_failed') return 'failed';
+  if (error.tag === WalletError_Tags.Closed || error.tag === WalletError_Tags.OutcomeUnknown) return 'unsure';
+  return (code && PAYMENT_FAILURES[code]) || 'other';
+}
+
+/** Whether Paykit saved the call and sends it later by itself. Do not make the call again. */
+export function isSavedForLater(error: unknown): boolean {
+  return WalletError.instanceOf(error) && detailsOf(error)?.keptBatch() !== undefined;
+}
+
+export function logPaykitError(error: unknown): void {
+  console.warn(`Paykit failed: ${describe(error)}`);
+}
+
 /** Only the case and its code: any other text could hold wallet data. */
 function describe(error: unknown): string {
   if (StorageError.instanceOf(error)) return `StorageError ${error.tag}`;
@@ -71,8 +123,21 @@ function describe(error: unknown): string {
   return [error.tag, codeOf(error)].filter(Boolean).join(' ');
 }
 
+/** Paykit's own name for what went wrong. Undefined for an error that has none. */
+export function codeOf(error: unknown): string | undefined {
+  if (!WalletError.instanceOf(error)) return undefined;
+  switch (error.tag) {
+    case WalletError_Tags.Storage:
+      return error.inner.failure.tag;
+    case WalletError_Tags.InvalidInput:
+      return error.inner.field;
+    default:
+      return detailsOf(error)?.code();
+  }
+}
+
 /** Paykit hides the fields of its errors from printing, so read them by name. */
-function codeOf(error: WalletError): string | undefined {
+function detailsOf(error: WalletError): WalletFailureInterface | undefined {
   switch (error.tag) {
     case WalletError_Tags.NeedsUser:
     case WalletError_Tags.RetryLater:
@@ -80,11 +145,7 @@ function codeOf(error: WalletError): string | undefined {
     case WalletError_Tags.NotSent:
     case WalletError_Tags.Permanent:
     case WalletError_Tags.Recovery:
-      return error.inner.failure.code();
-    case WalletError_Tags.Storage:
-      return error.inner.failure.tag;
-    case WalletError_Tags.InvalidInput:
-      return error.inner.field;
+      return error.inner.failure;
     default:
       return undefined;
   }

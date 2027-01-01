@@ -1,0 +1,131 @@
+// What the screens show of contacts, requests and payments: plain data, and no
+// Paykit types.
+//
+// A pubky is bare z-base-32. An `id` is hex, unless it says otherwise. An
+// `amount` is in the asset's smallest unit.
+import type { AssetId } from '../../wallet/assets';
+
+/** The assets that Paykit payments use here. */
+export type PaymentAsset = Exclude<AssetId, 'eth'>;
+
+export type Contact = {
+  pubky: string;
+  name: string;
+  /** `linked` once the contact's wallet has accepted a message of ours. Paykit cannot tell more. */
+  state: 'linking' | 'linked';
+};
+
+export type AddContactResult = 'added' | 'not-a-pubky' | 'own-pubky' | 'already-a-contact';
+
+/** A Payment Request that we sent. */
+export type SentRequest = {
+  /** Its Payment Reference, which is not hex. */
+  id: string;
+  payer: string;
+  asset: PaymentAsset;
+  amount: bigint;
+  /** Empty when there is none. */
+  note: string;
+  state:
+    /** Not known yet whether it was sent. */
+    | 'sending'
+    | 'not-sent'
+    | 'waiting'
+    /** A proof of payment came in, and we cannot confirm it yet. */
+    | 'confirming'
+    | 'paid'
+    /** The money is here, but Paykit cannot rule out that it was counted before. */
+    | 'not-confirmed'
+    | 'paid-too-late'
+    | 'rejected'
+    | 'cancelled';
+  /** What the payer wrote when they stopped it. Empty when there is none. */
+  stopReason: string;
+  createdAtMs: number;
+};
+
+/** A Payment Request that we received. */
+export type ReceivedRequest = {
+  id: string;
+  payee: string;
+  asset: PaymentAsset;
+  amount: bigint;
+  /** Empty when there is none. */
+  note: string;
+  state:
+    | 'open'
+    | 'on-its-way'
+    /** It may be paid already. */
+    | 'unsure'
+    | 'paid'
+    | 'rejected'
+    | 'cancelled'
+    | 'expired'
+    | 'cannot-pay';
+  /** What the payee wrote when they stopped it. Empty when there is none. */
+  stopReason: string;
+  createdAtMs: number;
+};
+
+/** A payment that we made through Paykit. */
+export type OutgoingPayment = {
+  id: string;
+  payee: string;
+  /** Null for a payment without a request. */
+  requestId: string | null;
+  asset: PaymentAsset;
+  amount: bigint;
+  /** `unsure` means that nobody can say yet whether money moved. */
+  state: 'on-its-way' | 'unsure' | 'paid' | 'failed';
+  createdAtMs: number;
+};
+
+/** A payment that we received without a request. */
+export type IncomingPayment = {
+  id: string;
+  payer: string;
+  asset: PaymentAsset;
+  amount: bigint;
+  state: 'confirming' | 'received' | 'not-confirmed';
+  /** Null until it is received. */
+  receivedAtMs: number | null;
+};
+
+/** What the user sees before they pay. */
+export type PaymentReview = {
+  payee: string;
+  asset: PaymentAsset;
+  /** What is sent. The network fee comes on top. */
+  amount: bigint;
+  address: string;
+  /** What the user must agree to. Show each one. */
+  confirmations: PaymentConfirmation[];
+};
+
+export type PaymentConfirmation =
+  | { kind: 'may-be-paid' }
+  | { kind: 'may-be-cancelled' }
+  /** The review's amount is not the one that was asked for. */
+  | { kind: 'priced-by-rate' | 'other-amount'; asked: { asset: string; amount: string } };
+
+export type PaymentFailure =
+  /** A newer Private Payment List of the contact is on its way. */
+  | 'waiting-for-list'
+  /** The contact shares no Private Payment List with us. */
+  | 'no-list'
+  | 'cannot-pay-this'
+  | 'blocked'
+  /** An earlier payment is still open. */
+  | 'in-progress'
+  | 'already-paid'
+  | 'deadline-passed'
+  | 'rejected'
+  | 'cancelled'
+  /** It can no longer be paid as it was shown. Show a new review. */
+  | 'changed'
+  | 'offline'
+  /** No money moved. */
+  | 'failed'
+  /** It may have worked. Do not pay again. */
+  | 'unsure'
+  | 'other';

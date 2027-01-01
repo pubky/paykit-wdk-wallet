@@ -3,7 +3,7 @@ import type { SqlDatabase, SqlValue } from '../store';
 // Not from ../store: that loads expo-sqlite, which unit tests do not have.
 import { outsideTransaction } from '../store/transaction';
 
-export type Contact = {
+export type ContactRecord = {
   /** Bare z-base-32. */
   pubky: string;
   name: string;
@@ -28,10 +28,10 @@ export class ContactRecords {
   }
 
   /** By name. */
-  all(): Contact[] {
+  all(): ContactRecord[] {
     return outsideTransaction(this.database, () =>
       this.database
-        .all<Omit<Contact, 'linked'> & { linked: number }>(
+        .all<Omit<ContactRecord, 'linked'> & { linked: number }>(
           `SELECT pubky, name, list_message_id AS listMessageId, linked, added_at AS addedAtMs
            FROM contacts ORDER BY name COLLATE NOCASE, pubky`,
         )
