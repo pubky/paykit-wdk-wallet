@@ -2,7 +2,7 @@ import { HomeserverError, WalletError } from '@synonymdev/react-native-paykit';
 
 import { withIdentitySecret } from '../../../pubky/identity';
 import { readBackup } from '../../backup/backupFormat';
-import { backupKeyFrom, openBackup } from '../../backup/sealedFile';
+import { openBackup } from '../../backup/sealedFile';
 import { AttemptJournal } from '../../method/attemptJournal';
 import { identityToPubky } from '../../homeserver/z32';
 import { CREATE_TABLE as CREATE_ADDRESSES } from '../../method/issuedAddresses';
@@ -48,7 +48,7 @@ function setUp() {
     readPhrase: async () => 'phrase',
     onStatus: (status) => statuses.push(status),
   });
-  const read = (file = files.at(-1)!) => readBackup(openBackup(backupKeyFrom(SECRET), ANA, file), ANA);
+  const read = (file = files.at(-1)!) => readBackup(openBackup(SECRET, ANA, file));
   return { wallet, contacts, journal, files, put, statuses, phone, keeper, read };
 }
 
@@ -75,14 +75,13 @@ it('gathers changes, and makes one backup of all that the phone has', async () =
   await wait(1);
   expect(files).toHaveLength(1);
   expect(read()).toMatchObject({
-    publicKey: ANA,
     appId: APP_ID,
     signerId: SIGNER_ID,
     highestIssuedAddress: 4,
     rows: { contacts: [{ pubky: 'ben' }] },
   });
   expect(new TextDecoder().decode(read().paykitBackup)).toBe('backup of Paykit');
-  expect(statuses).toEqual([{ failing: false, lastBackupAtMs: read().takenAtMs }]);
+  expect(statuses).toEqual([{ failing: false, lastBackupAtMs: Date.now() }]);
 });
 
 it('takes the rows after the backup of Paykit, so that they have every payment that it knows', async () => {

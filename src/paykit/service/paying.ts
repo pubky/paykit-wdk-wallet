@@ -31,7 +31,6 @@ import { readAmount } from './amounts';
 import { toHex } from './bytes';
 import {
   codeOf,
-  failureFrom,
   isSavedForLater,
   logPaykitError,
   PaykitError,
@@ -73,8 +72,8 @@ export type PaymentPreview =
 /** After `on-its-way` and `unsure`, the payment may still be made. Do not pay again. */
 export type PayAnswer = 'paid' | 'on-its-way' | PaymentFailure;
 
-/** `not-now`: Paykit cannot take the answer yet. The user can give it again later. */
-export type DoubtAnswer = 'done' | 'not-now' | PaymentFailure;
+/** After a failure, the user can give the answer again later. */
+export type DoubtAnswer = 'done' | PaymentFailure;
 
 /** One thing to pay. */
 type Target = {
@@ -296,7 +295,7 @@ export class Paying {
       const attempts = doubtful
         .filter(({ requestHash }) => requestHash && toHex(requestHash) === id)
         .flatMap((payment) => payment.attempts);
-      if (attempts.length === 0) return 'not-now';
+      if (attempts.length === 0) return 'other';
       const resolution = answer === 'paid' ? ConfirmedResolution.Paid : ConfirmedResolution.Failed;
       for (const attempt of attempts) {
         await this.wallet.resolveConfirmedAttempt(attempt, resolution);
@@ -307,8 +306,7 @@ export class Paying {
       this.resumeSoon();
       return 'done';
     } catch (error) {
-      const failure = failureBeforePaying(error);
-      return failure === 'other' && failureFrom(error) === 'try-again' ? 'not-now' : failure;
+      return failureBeforePaying(error);
     }
   }
 

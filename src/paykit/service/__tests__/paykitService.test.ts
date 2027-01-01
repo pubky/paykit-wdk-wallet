@@ -15,6 +15,7 @@ import {
 import { BTC_CHAIN } from '../../../config/btcChain';
 import { EVM_CHAIN } from '../../../config/evmChain';
 import { clearSetUpPubky, getSetUpPubky, saveSetUpPubky } from '../../../settings/appSettings';
+import { pubkyError, serverError } from '../../homeserver/__tests__/fakePubkyClient';
 import { openNodeDatabase } from '../../store/__tests__/nodeDatabase';
 import type { SqlDatabase } from '../../store';
 import { ContactRecords } from '../contactRecords';
@@ -23,7 +24,7 @@ import { EnrolmentRecords } from '../enrolmentRecord';
 import { PaykitService } from '../paykitService';
 import { loadSignerId } from '../signerIdStorage';
 import { FakePaykit, idBytes } from './fakePaykit';
-import { bytes32, failure, FakeWallet } from './fakeWallet';
+import { bytes32, failure, FakeWallet, report } from './fakeWallet';
 
 const { err } = jest.requireActual('@synonymdev/result');
 
@@ -33,6 +34,8 @@ const { ana: ANA, ben: BEN } = mockPubkys;
 const OFFLINE = 'Failed to sign in: Request failed: HTTP transport error: error sending request';
 const CODE_REFUSED = 'signup failure: Request failed: Server responded with an error: 401 Unauthorized - Invalid token';
 const HOUR = 60 * 60 * 1000;
+/** The backup file. */
+const PATH = '/priv/paykit-wdk-wallet/v1/backup';
 
 /** Everything that happens outside the service, in order. */
 const mockLog: string[] = [];
@@ -60,6 +63,7 @@ jest.mock('@synonymdev/react-native-paykit', () => ({
 
 jest.mock('@synonymdev/react-native-pubky', () => {
   const result = jest.requireActual('@synonymdev/result');
+  const { serverError } = jest.requireActual('../../homeserver/__tests__/fakePubkyClient');
   const call = (name: string, value: (...args: string[]) => unknown) =>
     async (...args: string[]) => {
       mockLog.push(name);
@@ -80,7 +84,7 @@ jest.mock('@synonymdev/react-native-pubky', () => {
       if (answer) return answer;
       const file = mockFiles.get(path);
       return file === undefined
-        ? result.err(Object.assign(new Error('not found'), { kind: 'server', status: 404 }))
+        ? result.err(serverError(404))
         : result.ok(file);
     },
     sessionExists: async (path: string) => mockPubkyAnswers.sessionExists?.shift() ?? result.ok(mockFiles.has(path)),
@@ -200,7 +204,9 @@ beforeEach(() => {
   clearSetUpPubky();
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // A wallet that is still opening would start real timers.
+  await settle();
   jest.useRealTimers();
   jest.restoreAllMocks();
 });
@@ -635,7 +641,7 @@ describe('a session that the homeserver refuses', () => {
 
   /** What Paykit does when it reads a private file with a session that has ended. */
   const readFile = async () => {
-    mockPubkyAnswers.sessionGetBytes = [err(Object.assign(new Error('refused'), { kind: 'server', status: 401 }))];
+    mockPubkyAnswers.sessionGetBytes = [err(serverError(401))];
     await mockHomeserver.get(new ArrayBuffer(32), '/priv/file', 10_000n).catch(() => {});
     await settle();
   };
@@ -801,7 +807,7 @@ describe('the lookup of the homeserver after the wallet opened', () => {
 });
 
 describe('signing out', () => {
-  const OFFLINE_PUT = err(Object.assign(new Error('offline'), { kind: 'transport' }));
+  const OFFLINE_PUT = err(pubkyError({ kind: 'transport' }));
 
   it('makes a last backup, then tears everything down in order, and keeps the signer ID', async () => {
     const { service, wallet } = await setUpReady();
@@ -946,9 +952,8 @@ it('starts when an old session cannot be deleted', async () => {
 });
 
 describe('the backup', () => {
-  const PATH = '/priv/paykit-wdk-wallet/v1/backup';
-  const refusedSession = () => err(Object.assign(new Error('refused'), { kind: 'server', status: 401 }));
-  const notFound = () => err(Object.assign(new Error('not found'), { kind: 'server', status: 404 }));
+  const refusedSession = () => err(serverError(401));
+  const notFound = () => err(serverError(404));
 
   /** The homeserver has Ana's backup, with the contact Ben, and this phone has nothing of hers. */
   async function setUpNewPhone() {
@@ -971,6 +976,41 @@ describe('the backup', () => {
     expect(mockFiles.has(PATH)).toBe(true);
     expect(listener).toHaveBeenCalled();
     expect(service.getBackupStatus()).toEqual({ failing: false, lastBackupAtMs: expect.any(Number) });
+  });
+
+  it('is made once for each open wallet, also when the first read is slow', async () => {
+    const { service, readPhrase, paykit, wallet } = await setUpReady();
+    await service.people!.ask({ payer: BEN, asset: 'usdt', amount: 1_000_000n, note: '' });
+    paykit.restart();
+    let finishRead = (_: ReturnType<typeof report>) => {};
+    const { load } = mockHost as { load: (appId: ArrayBuffer) => Promise<unknown> };
+    mockHost.load = async (appId: ArrayBuffer) => {
+      const opened = await load(appId);
+      wallet().reads.push(new Promise((resolve) => (finishRead = resolve)));
+      return opened;
+    };
+    await new PaykitService().start(readPhrase);
+    await jest.advanceTimersByTimeAsync(10_000);
+    expect(wallet().count('backup')).toBe(0);
+
+    finishRead(report());
+    await jest.advanceTimersByTimeAsync(10_000);
+    expect(wallet().count('backup')).toBe(1);
+  });
+
+  it('is made again when the signer ID changes', async () => {
+    const { service, wallet, resumeAppApprovals } = await setUpReady();
+    let finishApprovals = (_: unknown) => {};
+    resumeAppApprovals.mockReturnValueOnce(new Promise((resolve) => (finishApprovals = resolve)));
+    service.enterBackground();
+    await jest.advanceTimersByTimeAsync(HOUR);
+    service.enterForeground();
+    await jest.advanceTimersByTimeAsync(3_000);
+    expect(wallet().count('backup')).toBe(1);
+
+    finishApprovals({ signerId: new Uint8Array(16).fill(9).buffer, approvals: [] });
+    await jest.advanceTimersByTimeAsync(3_000);
+    expect(wallet().count('backup')).toBe(2);
   });
 
   it('is made at once when the app leaves the front', async () => {
@@ -1002,7 +1042,7 @@ describe('the backup', () => {
   });
 
   it.each([
-    ['is offline', () => err(Object.assign(new Error('offline'), { kind: 'transport' }))],
+    ['is offline', () => err(pubkyError({ kind: 'transport' }))],
     ['does not say for sure that there is none', notFound],
   ])('enrols no new app when the homeserver %s', async (_name, answer) => {
     const { service, paykit } = await setUpNewPhone();
@@ -1062,8 +1102,6 @@ describe('the backup', () => {
 });
 
 describe('using this phone again', () => {
-  const PATH = '/priv/paykit-wdk-wallet/v1/backup';
-
   /** Another phone took over. */
   async function setUpPaused() {
     const phone = await setUpReady();
@@ -1094,7 +1132,7 @@ describe('using this phone again', () => {
     ['the backup does not open', () => mockFiles.set(PATH, 'AQID'), 'backup-unusable'],
     [
       'the phone is offline',
-      () => (mockPubkyAnswers.sessionGetBytes = [err(Object.assign(new Error('offline'), { kind: 'transport' }))]),
+      () => (mockPubkyAnswers.sessionGetBytes = [err(pubkyError({ kind: 'transport' }))]),
       'try-again',
     ],
   ])('leaves this phone as it was when %s', async (_name, prepare, reason) => {
@@ -1118,7 +1156,7 @@ describe('using this phone again', () => {
 describe('forgetting the identity', () => {
   it.each([
     ['after a last backup', 1, []],
-    ['also when that fails', 0, [err(Object.assign(new Error('offline'), { kind: 'transport' }))]],
+    ['also when that fails', 0, [err(pubkyError({ kind: 'transport' }))]],
   ])('closes the wallet and deletes everything, %s', async (_name, files, answers) => {
     const { service, wallet } = await setUpReady();
     mockPubkyAnswers.sessionPutBytes = answers;

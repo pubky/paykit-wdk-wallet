@@ -343,9 +343,9 @@ own, `inSessionQueue`.
 1. **Account.** Sign up with an invite code, or sign in. The person chooses
    which; a failed sign-in never turns into a sign-up.
 2. **Restore.** Without an enrolment on record, `restore.ts` looks for a backup
-   and brings that app back. Only a sure "there is none" goes on to step 3. If the
-   homeserver cannot say, the set-up stops with "try again": the first backup of a
-   new app would replace the one that could not be read.
+   and brings that app back. Only a sure "there is none" goes on to step 3
+   ([why](PAYKIT-NOTES.md#the-order)). If the homeserver cannot say, the set-up
+   stops with "try again".
 3. **Enrolment.** `enrol.ts` adds this app to the identity as a new one. The app
    holds the identity's key, so it approves its own request. Each step is saved
    before the next one starts, so a restart goes on with the same enrolment.
@@ -418,16 +418,17 @@ hold and why, and the [backup's README](../src/paykit/backup/README.md) how the
 file is made. In this app:
 
 - **When.** `BackupKeeper` waits 3 seconds to gather changes, then makes one
-  backup. It is asked after each whole read, while the feed is quiet, when a
-  payment moves on, and after everything that the user does with contacts. It
-  does nothing when the feed position and the app's rows are as in the last
-  backup. A failed one is tried again after 10 seconds, then after pauses that
-  double up to 5 minutes. When the app goes to the background, one that is due is
-  made at once. Nothing waits for a backup, except a sign-out and a
-  replacement of the wallet.
+  backup. It is asked after each whole read, when a quiet wait ends and something
+  has changed, when a payment moves on or the signer ID changes, and after
+  everything that the user does with contacts. It does nothing when the feed
+  position and the app's rows are as in the last backup. A failed one is tried
+  again after 10 seconds, then after pauses that double up to 5 minutes. When the
+  app goes to the background, one that is due is made at once. Nothing waits for a
+  backup, except a sign-out and a replacement of the wallet.
 - **Restoring.** The order is: open the file, write the rows, skip addresses, save
   the signer ID, restore Paykit, and put the app on record. After a crash in
-  between, the next launch does it all again.
+  between, the next launch does it all again. The notes say [why in this
+  order](PAYKIT-NOTES.md#the-order).
 - **Use this phone.** A phone that another one took over from shows this button.
   It restores the newest backup over its own state, and the other phone pauses.
   The app never does this by itself: two phones would take over in turns. If it

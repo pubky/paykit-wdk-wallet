@@ -74,8 +74,6 @@ export type HostDuties = {
   takeOutcomes(): Promise<boolean>;
   /** Brings the screens up to date. */
   refresh(): Promise<void>;
-  /** Only asks for a backup. `feedPosition` comes after a read, which can move it without any event. */
-  backUpSoon(feedPosition?: string): void;
 };
 
 export class HostLoop {
@@ -101,11 +99,15 @@ export class HostLoop {
   /** Settles when no call of the loop runs any more. */
   ended: Promise<void> = Promise.resolve();
 
-  /** `onState` runs when the state changes. */
+  /**
+   * `onState` runs when the state changes. `backUpSoon` only asks for a backup.
+   * It gets the feed position after a read, which can move that without any event.
+   */
   constructor(
     private readonly wallet: LoopWallet,
     private readonly duties: HostDuties,
     private readonly onState: (state: FeedState) => void,
+    private readonly backUpSoon: (feedPosition?: string) => void,
   ) {}
 
   /** Call it when the wallet opens, and when the app returns to the front. */
@@ -174,7 +176,7 @@ export class HostLoop {
       this.report(report.stopped ? 'account-problem' : 'online');
       if (!report.stopped) {
         hasQueued = await this.doDuties(heldBack);
-        this.duties.backUpSoon(position);
+        this.backUpSoon(position);
       }
     }
 
@@ -296,8 +298,10 @@ export class HostLoop {
 
     if (this.hasFlushed) await this.syncContacts();
 
-    if (this.refreshOwed) await this.refresh();
-    this.duties.backUpSoon();
+    if (this.refreshOwed) {
+      await this.refresh();
+      this.backUpSoon();
+    }
     if (resumed) this.flushNow();
     else this.flushIfDue();
   }

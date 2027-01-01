@@ -35,13 +35,13 @@ export type PendingRequests = {
   asNewApp: boolean;
   /** Make this phone the signer first. */
   takeOver: boolean;
-  /** Restore the newest backup over the app of this phone, because another phone took over from it. */
-  takeBack: boolean;
 };
 
 export type OpenWalletOptions = {
   /** `open` sets each one to false as soon as it is done, also when a later step fails. */
   pending: PendingRequests;
+  /** Restore the newest backup over the app of this phone, because another phone took over from it. */
+  takeBack: boolean;
   readPhrase: () => Promise<string>;
   /** Runs while `open` restores a backup. */
   onRestoring: () => void;
@@ -68,9 +68,12 @@ export class OpenWallet {
     onFeedState: (state: FeedState) => void,
     peopleOptions: Omit<PeopleOptions, 'resumeSoon' | 'backUpSoon'>,
   ) {
-    const backUpSoon = (feedPosition?: string) => this.backups.soon(feedPosition);
-    this.people = new People(wallet, { ...peopleOptions, resumeSoon: () => this.loop.resumeSoon(), backUpSoon });
-    this.loop = new HostLoop(wallet, { ...this.people.duties, backUpSoon }, onFeedState);
+    this.people = new People(wallet, {
+      ...peopleOptions,
+      resumeSoon: () => this.loop.resumeSoon(),
+      backUpSoon: () => this.backups.soon(),
+    });
+    this.loop = new HostLoop(wallet, this.people.duties, onFeedState, (feedPosition) => this.backups.soon(feedPosition));
   }
 
   /** On a phone without the identity's app, restores that from its backup, or enrols a new one. */
@@ -102,7 +105,7 @@ export class OpenWallet {
         onRestoring: options.onRestoring,
       };
 
-      const { pending, readPhrase } = options;
+      const { pending, takeBack, readPhrase } = options;
       const { publicKey } = identity;
       if (pending.asNewApp) {
         // On record at once, so that a retry after a later failure does not restore the old app.
@@ -113,10 +116,9 @@ export class OpenWallet {
         await takeOverSigning(setup, identity);
         pending.takeOver = false;
       }
-      const opened = pending.takeBack
+      const opened = takeBack
         ? await takeAppBack(setup, identity)
         : ((await restoreApp(setup, identity)) ?? (await enrol(setup, identity)));
-      pending.takeBack = false;
       // The bindings return the class, which also has uniffiDestroy.
       wallet = opened as NativeWallet;
       const backups = new BackupKeeper({
@@ -149,8 +151,8 @@ export class OpenWallet {
   run(): void {
     // Not only after a read: without a connection there is none.
     this.people.refreshSoon();
+    // Its first whole read asks for a backup.
     this.loop.start();
-    this.backups.soon();
     if (Date.now() >= this.approvalsDueAt) this.approvals = this.resumeApprovals();
   }
 
@@ -190,13 +192,18 @@ export class OpenWallet {
 
   private async resumeApprovals(): Promise<void> {
     this.approvalsDueAt = Infinity;
-    const done = await withIdentitySecret(this.readPhrase, (identity) => resumeAppApprovals(this.setup, identity)).catch(
+    const setup: EnrolmentSetup = {
+      ...this.setup,
+      saveSignerId: async (publicKey, signerId) => {
+        await this.setup.saveSignerId(publicKey, signerId);
+        this.backups.soon();
+      },
+    };
+    const done = await withIdentitySecret(this.readPhrase, (identity) => resumeAppApprovals(setup, identity)).catch(
       // Not a problem: the device that signs does this work.
       (error) => failureFrom(error) === 'signer-elsewhere',
     );
     this.approvalsDueAt = done ? Date.now() + APPROVALS_INTERVAL_MS : 0;
-    // The signer's ID may be new.
-    this.backups.soon();
   }
 }
 

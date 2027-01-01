@@ -9,7 +9,7 @@ import { createSerialQueue } from '../../serialQueue';
 import { readAppRows } from '../backup/appRows';
 import { replaceBackupFile } from '../backup/backupFile';
 import { writeBackup } from '../backup/backupFormat';
-import { backupKeyFrom, sealBackup } from '../backup/sealedFile';
+import { sealBackup } from '../backup/sealedFile';
 import type { IssuedAddresses } from '../method/issuedAddresses';
 import type { SqlDatabase } from '../store';
 import { toHex } from './bytes';
@@ -122,12 +122,11 @@ export class BackupKeeper {
     const appId = toHex(await wallet.appId());
     // After Paykit's backup, so that it knows no payment that is missing here.
     const app = await this.readApp();
-    const takenAtMs = Date.now();
-    const file = await this.seal(writeBackup({ publicKey, appId, takenAtMs, paykitBackup, ...app }));
+    const file = await this.seal(writeBackup({ appId, paykitBackup, ...app }));
     if (this.stopped) return;
     await replaceBackupFile(homeserver, publicKey, file);
     this.backedUp = state;
-    this.report({ failing: false, lastBackupAtMs: takenAtMs });
+    this.report({ failing: false, lastBackupAtMs: Date.now() });
   }
 
   /** The app's own part. The rows come last, and in one go. */
@@ -143,12 +142,7 @@ export class BackupKeeper {
     return withIdentitySecret(readPhrase, async (identity) => {
       // With another phrase's key, nobody could open it.
       if (identity.publicKey !== publicKey) throw new Error('The recovery phrase has changed');
-      const key = backupKeyFrom(identity.secret);
-      try {
-        return sealBackup(key, publicKey, text);
-      } finally {
-        key.fill(0);
-      }
+      return sealBackup(identity.secret, publicKey, text);
     });
   }
 

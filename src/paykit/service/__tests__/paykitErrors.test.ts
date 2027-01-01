@@ -20,7 +20,6 @@ describe('failureFrom', () => {
     [new WalletError.NeedsUser(failed('app_removed')), 'removed'],
     [new WalletError.NeedsUser(failed('backup_unusable')), 'backup-unusable'],
     [new WalletError.NeedsUser(failed('backup_outdated')), 'backup-unusable'],
-    [new WalletError.InvalidInput({ field: 'backup' }), 'backup-unusable'],
     [new HomeserverError.Unavailable(), 'try-again'],
     [new WalletError.UpdateRequired(), 'update-app'],
     [new WalletError.Storage({ failure: new StorageError.Full() }), 'storage'],

@@ -56,8 +56,6 @@ export function failureFrom(error: unknown): PaykitFailure {
   if (code === 'device_clock_off') return 'clock-wrong';
   if (code === 'app_removed') return 'removed';
   if (code === 'backup_unusable' || code === 'backup_outdated') return 'backup-unusable';
-  // The name of the input that Paykit could not read.
-  if (code === 'backup') return 'backup-unusable';
 
   switch (error.tag) {
     case WalletError_Tags.RetryLater:

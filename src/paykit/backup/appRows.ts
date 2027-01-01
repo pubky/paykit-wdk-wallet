@@ -21,7 +21,13 @@ type Table = {
   /** The columns in the backup, each with the check of its values. */
   columns: Record<string, (value: unknown) => boolean>;
   /** What happens to a row that the database has already. */
-  onConflict: string;
+  onConflict?: string;
+  /** The backup's rows replace all others. */
+  replacesAll?: true;
+  /** Which rows of a backup are written. All of them when this is missing. */
+  isRestored?: (row: Row) => boolean;
+  /** Checks what one column alone does not show. */
+  isValidRow?: (row: Row) => boolean;
 };
 
 const isText = (value: unknown) => typeof value === 'string';
@@ -38,8 +44,7 @@ const TABLES = {
     create: CREATE_CONTACTS,
     // Without list_message_id: a restore withdraws the lists, and a contact without one gets it again.
     columns: { pubky: isText, name: isText, linked: isOneOf(0, 1) },
-    // None: the backup's contacts replace all others.
-    onConflict: '',
+    replacesAll: true,
   },
   orders: {
     create: CREATE_ORDERS,
@@ -103,6 +108,11 @@ const TABLES = {
       WHERE state = 'started'
         OR (state = 'signed' AND excluded.state = 'failed')
         OR (state != 'paid' AND excluded.state = 'paid')`,
+    // For a started attempt the journal answers that nothing was sent. That is true only on the phone
+    // that wrote it: it may have paid after the backup. Without a row the journal answers "not known",
+    // and Paykit keeps the payment in doubt instead of paying it twice.
+    isRestored: ({ state }) => state !== 'started',
+    isValidRow: hasItsEvidence,
   },
   issued_addresses: {
     create: CREATE_ISSUED_ADDRESSES,
@@ -138,16 +148,12 @@ export function readAppRows(database: SqlDatabase): AppRows {
 /** Writes the rows of a backup, all or none. Writing the same ones again changes nothing. */
 export function writeAppRows(database: SqlDatabase, rows: AppRows): void {
   inTransaction(database, () => {
-    for (const { create } of Object.values(TABLES)) database.exec(create);
-    database.run('DELETE FROM contacts');
-    for (const [name, { columns, onConflict }] of tables) {
+    for (const [name, { create, columns, onConflict = '', replacesAll, isRestored = () => true }] of tables) {
+      database.exec(create);
+      if (replacesAll) database.run(`DELETE FROM ${name}`);
       const names = Object.keys(columns);
       const insert = `INSERT INTO ${name} (${names.join(', ')}) VALUES (${names.map(() => '?').join(', ')}) ${onConflict}`;
-      for (const row of rows[name]) {
-        // For a started attempt the journal answers that nothing was sent. That is true only on the phone
-        // that wrote it: it may have paid after the backup. Without a row the journal answers "not known",
-        // and Paykit keeps the payment in doubt instead of paying it twice.
-        if (name === 'payment_attempts' && row.state === 'started') continue;
+      for (const row of rows[name].filter(isRestored)) {
         database.run(insert, names.map((column): SqlValue => row[column]!));
       }
     }
@@ -157,16 +163,14 @@ export function writeAppRows(database: SqlDatabase, rows: AppRows): void {
 /** Whether every table is there and every value can be used. */
 export function isAppRows(value: unknown): value is AppRows {
   if (!isObject(value)) return false;
-  return (
-    tables.every(([name, { columns }]) => {
-      const rows = value[name];
-      return Array.isArray(rows) && rows.every((row) => isObject(row) && hasValidColumns(row, columns));
-    }) && (value as AppRows).payment_attempts.every(hasItsEvidence)
-  );
+  return tables.every(([name, { columns, isValidRow = () => true }]) => {
+    const rows = value[name];
+    return Array.isArray(rows) && rows.every((row) => hasValidColumns(row, columns) && isValidRow(row));
+  });
 }
 
-function hasValidColumns(row: Record<string, unknown>, columns: Table['columns']): boolean {
-  return Object.entries(columns).every(([column, isValid]) => isValid(row[column]));
+function hasValidColumns(row: unknown, columns: Table['columns']): row is Row {
+  return isObject(row) && Object.entries(columns).every(([column, isValid]) => isValid(row[column]));
 }
 
 /** The journal relies on it: a signed or paid attempt has its transaction, and a paid one its proof. */

@@ -291,7 +291,8 @@ secret, so the recovery phrase is all that the user needs.
 ### When to back up
 
 - After each whole read, if the report's `generation` or `sequence` has changed.
-  A read without events can move them too.
+  A read without events can move them too. Do not ask for one before the first
+  read, or a slow launch makes two.
 - After each change of your own, and each time a payment moves on.
 - When the app goes to the background, if one is due.
 - Before a sign-out. Wait for that one, with a time limit.
@@ -315,10 +316,12 @@ in doubt until there is evidence or the user decides.
 ### One copy at a time
 
 A restore makes a second copy of the same app, and the newest one wins. The other
-one pauses: reading the feed, paying, sending and backing up answer `paused`. So a
-paused phone cannot replace the newer backup.
+one pauses once it finds that out: reading the feed, paying, sending and backing
+up then answer `paused`.
 
 - Treat `paused` from `backup()` as "nothing to do", not as a failure.
+- A phone that has not noticed yet that another one took over can replace the
+  newer backup once. The other phone's next backup puts that right.
 - Offer a way back as a button, never by itself. Fetch the newest backup, check
   that it has the same app ID, and restore it over the same store. Keep that
   store: it can hold proofs that the backup does not have.
@@ -368,7 +371,8 @@ cannot be used.
 ## Signer ID
 
 Paykit returns a signer ID when this app signs for the identity. Save it
-outside the database, next to the identity key, and in the backup.
+outside the database, next to the identity key, and in the backup. On a restore
+the ID of the backup wins: iOS can keep an older one after a reinstall.
 
 - `SignerRestoreRequired`, or `NotSigner` while you have a saved ID: call
   `restoreOwnSigner` with that ID, save the new one, and repeat the refused call

@@ -32,10 +32,10 @@ function setUp() {
     syncContacts: duty('syncContacts'),
     takeOutcomes: duty('takeOutcomes'),
     refresh: jest.fn(async () => void wallet.calls.push('refresh')),
-    backUpSoon: jest.fn(),
   } satisfies HostDuties;
-  const loop = new HostLoop(wallet, duties, (state) => states.push(state));
-  return { wallet, duties, states, loop };
+  const backUpSoon = jest.fn();
+  const loop = new HostLoop(wallet, duties, (state) => states.push(state), backUpSoon);
+  return { wallet, duties, states, backUpSoon, loop };
 }
 
 const BEFORE_RESUME = [
@@ -582,29 +582,36 @@ describe('duty events', () => {
 });
 
 describe('the backup', () => {
-  it('is asked for after each whole read, with its position, and after each quiet pass', async () => {
-    const { wallet, duties } = await setUpWaiting();
-    expect(duties.backUpSoon.mock.calls).toEqual([['1:1']]);
-
+  it('is asked for after each whole read, with its position', async () => {
+    const { wallet, backUpSoon } = await setUpWaiting();
     wallet.reads.push(report({ generation: 2n, sequence: 7n }));
     wallet.wake(FeedWake.Ready);
     await settle();
-    expect(duties.backUpSoon.mock.lastCall).toEqual(['2:7']);
+    expect(backUpSoon.mock.calls).toEqual([['1:1'], ['2:7']]);
+  });
+
+  it('is asked for after a quiet wait only when a duty changed something', async () => {
+    const { wallet, duties, backUpSoon } = await setUpWaiting();
+    backUpSoon.mockClear();
+    duties.syncContacts.mockResolvedValueOnce(true);
+    wallet.wake(FeedWake.Quiet);
+    await settle();
+    expect(backUpSoon.mock.calls).toEqual([[]]);
 
     wallet.wake(FeedWake.Quiet);
     await settle();
-    expect(duties.backUpSoon.mock.calls).toEqual([['1:1'], ['2:7'], []]);
+    expect(backUpSoon).toHaveBeenCalledTimes(1);
   });
 
   it('is not asked for after a read that failed or stopped', async () => {
-    const { wallet, duties } = await setUpWaiting();
-    duties.backUpSoon.mockClear();
+    const { wallet, backUpSoon } = await setUpWaiting();
+    backUpSoon.mockClear();
     wallet.reads.push(report({ stopped: true }));
     wallet.wake(FeedWake.Ready);
     await settle();
     wallet.reads.push(new WalletError.RetryLater(failure('transport')));
     wallet.wake(FeedWake.Ready);
     await settle();
-    expect(duties.backUpSoon).not.toHaveBeenCalled();
+    expect(backUpSoon).not.toHaveBeenCalled();
   });
 });

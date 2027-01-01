@@ -48,7 +48,7 @@ it('says why an answer about a payment was not taken, and never that a payment f
   expect(doubtProblem('done')).toBeUndefined();
   expect(doubtProblem('in-progress')).toBe('An earlier payment is still on its way. Wait until it has ended.');
   expect(doubtProblem('offline')).toMatch(/^Couldn't reach the network/);
-  for (const answer of ['not-now', 'other', 'unsure'] as const) expect(doubtProblem(answer)).toMatch(/^Couldn't save your answer/);
+  for (const answer of ['other', 'unsure'] as const) expect(doubtProblem(answer)).toMatch(/^Couldn't save your answer/);
 });
 
 it('refuses to ask for an amount that nobody could send', () => {

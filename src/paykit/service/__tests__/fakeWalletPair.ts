@@ -94,7 +94,7 @@ export class Phone {
       resumeSoon: () => this.loop?.resumeSoon(),
       backUpSoon: () => {},
     });
-    this.loop = new HostLoop(this.wallet, { ...this.people.duties, backUpSoon: () => {} }, () => {});
+    this.loop = new HostLoop(this.wallet, this.people.duties, () => {}, () => {});
     this.loop.start();
   }
 

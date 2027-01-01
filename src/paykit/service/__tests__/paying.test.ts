@@ -753,7 +753,7 @@ describe('resolveDoubt', () => {
   });
 
   it.each([
-    [new WalletError.RetryLater(failure('read_again')), 'not-now'],
+    [new WalletError.RetryLater(failure('read_again')), 'other'],
     [new WalletError.RetryLater(failure('transport')), 'offline'],
     [new WalletError.Permanent(failure('already_paid')), 'already-paid'],
     [new WalletError.InvalidInput({ field: 'attempt' }), 'other'],
@@ -762,8 +762,8 @@ describe('resolveDoubt', () => {
     expect(await paying.resolveDoubt(REQUEST_ID, 'paid')).toBe(answer);
   });
 
-  it('answers not-now when Paykit lists no attempt of the request', async () => {
+  it('takes no answer when Paykit lists no attempt of the request', async () => {
     wallet.doubtful = [];
-    expect(await paying.resolveDoubt(REQUEST_ID, 'paid')).toBe('not-now');
+    expect(await paying.resolveDoubt(REQUEST_ID, 'paid')).toBe('other');
   });
 });

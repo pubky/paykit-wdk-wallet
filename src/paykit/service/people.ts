@@ -33,7 +33,7 @@ export type PeopleOptions = {
 
 export class People {
   /** For the host loop only. */
-  readonly duties: Omit<HostDuties, 'backUpSoon'> = {
+  readonly duties: HostDuties = {
     matchOrders: (wholeRead) => this.selling.matchOrders(wholeRead),
     credit: () => this.selling.credit(),
     syncContacts: () => this.contacts.sync(),
@@ -162,8 +162,9 @@ export class People {
   }
 
   private changed(): void {
-    this.refreshSoon();
     this.backUpSoon();
+    // And once more after the refresh, which can save how a payment stands.
+    void this.refresh().catch(logPaykitError).then(() => this.backUpSoon());
   }
 
   /** Calls that come before the next refresh has started share it. */

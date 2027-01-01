@@ -2,14 +2,14 @@ import { WalletError, type NativeWalletInterface } from '@synonymdev/react-nativ
 
 import { readAppRows, writeAppRows, type AppRows } from '../../backup/appRows';
 import { writeBackup, type Backup } from '../../backup/backupFormat';
-import { backupKeyFrom, sealBackup } from '../../backup/sealedFile';
+import { sealBackup } from '../../backup/sealedFile';
 import { identityToPubky } from '../../homeserver/z32';
 import { openNodeDatabase } from '../../store/__tests__/nodeDatabase';
 import { copyToBuffer } from '../../store/copyToBuffer';
 import { toHex } from '../bytes';
 import { EnrolmentRecords } from '../enrolmentRecord';
 import { restoreApp, takeAppBack } from '../restore';
-import { bytes32, failure } from './fakeWallet';
+import { bytes32 } from './fakeWallet';
 
 jest.mock('expo-crypto', () => ({
   getRandomValues: (bytes: Uint8Array<ArrayBuffer>) => globalThis.crypto.getRandomValues(bytes),
@@ -41,16 +41,14 @@ function setUp({ signerId, joined, backup = {} }: { signerId?: string; joined?: 
   };
 
   const text = writeBackup({
-    publicKey: ANA.publicKey,
     appId: APP_ID,
     signerId: BACKUP_SIGNER,
-    takenAtMs: 1,
     paykitBackup: new Uint8Array([123, 125]).buffer,
     highestIssuedAddress: 7,
     rows: ROWS,
     ...backup,
   });
-  const file = copyToBuffer(sealBackup(backupKeyFrom(ANA.secret), ANA.publicKey, text));
+  const file = copyToBuffer(sealBackup(ANA.secret, ANA.publicKey, text));
   const restore = jest.fn(async (appId: ArrayBuffer, _bytes: ArrayBuffer) => {
     step(`restore with ${readAppRows(database).contacts.length} contacts`);
     return { appId: async () => appId, shutdown: async () => void (phone.shutdowns += 1) } as NativeWalletInterface;
@@ -62,7 +60,6 @@ function setUp({ signerId, joined, backup = {} }: { signerId?: string; joined?: 
     database,
     onRestoring: () => step('say so'),
     addresses: { skipAfterRestore: jest.fn(async (highest: number) => step(`skip after ${highest}`)) },
-    loadSignerId: async () => phone.signerId,
     saveSignerId: async (_publicKey: string, id: string) => {
       step('save signer ID');
       phone.signerId = id;
@@ -101,16 +98,16 @@ describe('restoreApp', () => {
     expect(readAppRows(database)).toEqual(ROWS);
   });
 
-  it('keeps the signer ID that this phone has', async () => {
+  it('replaces an older signer ID on this phone', async () => {
     const { setup, phone } = setUp({ signerId: LOCAL_SIGNER });
     await restoreApp(setup, ANA);
-    expect(phone.signerId).toBe(LOCAL_SIGNER);
+    expect(phone.signerId).toBe(BACKUP_SIGNER);
   });
 
-  it('works without a signer ID', async () => {
-    const { setup, phone } = setUp({ backup: { signerId: undefined } });
+  it('keeps the signer ID of this phone when the backup has none', async () => {
+    const { setup, phone } = setUp({ signerId: LOCAL_SIGNER, backup: { signerId: undefined } });
     await restoreApp(setup, ANA);
-    expect(phone.signerId).toBeUndefined();
+    expect(phone.signerId).toBe(LOCAL_SIGNER);
     expect(phone.steps).not.toContain('save signer ID');
   });
 
@@ -129,13 +126,9 @@ describe('restoreApp', () => {
     expect(phone.steps).toEqual([]);
   });
 
-  it.each([
-    new WalletError.NeedsUser(failure('backup_unusable')),
-    new WalletError.NeedsUser(failure('backup_outdated')),
-    new WalletError.InvalidInput({ field: 'backup' }),
-  ])('says that Paykit refuses the backup for good: %s', async (error) => {
+  it('says that Paykit cannot read the backup', async () => {
     const { setup, restore, records } = setUp();
-    restore.mockRejectedValueOnce(error);
+    restore.mockRejectedValueOnce(new WalletError.InvalidInput({ field: 'backup' }));
     await expect(restoreApp(setup, ANA)).rejects.toMatchObject({ failure: 'backup-unusable' });
     expect(records.load(ANA.publicKey)).toBeUndefined();
   });

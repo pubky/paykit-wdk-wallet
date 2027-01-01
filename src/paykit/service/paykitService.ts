@@ -45,7 +45,7 @@ type ReadPhrase = () => Promise<string>;
 const SIGN_IN_PAUSE_MS = 60_000;
 
 const NO_BACKUP: BackupStatus = { failing: false };
-const NOTHING_PENDING: PendingRequests = { asNewApp: false, takeOver: false, takeBack: false };
+const NOTHING_PENDING: PendingRequests = { asNewApp: false, takeOver: false };
 
 export class PaykitService {
   private status = this.withPubky(getSetUpPubky() ? { state: 'working', step: 'connecting' } : { state: 'not-set-up' });
@@ -147,12 +147,10 @@ export class PaykitService {
   useThisPhone(): Promise<ConnectFailure | undefined> {
     return this.inTurn(async () => {
       if (this.status.state !== 'stopped' || this.status.reason !== 'other-device') return undefined;
-      this.pending.takeBack = true;
       try {
-        await this.connect();
+        await this.connect({ takeBack: true });
         return undefined;
       } catch (error) {
-        this.pending.takeBack = false;
         await this.attempt(() => this.connect());
         return connectFailureFrom(error);
       }
@@ -223,8 +221,8 @@ export class PaykitService {
     this.open?.enterBackground();
   }
 
-  /** Opens the wallet, and enrols it first if that is not finished. */
-  private async connect(): Promise<void> {
+  /** Opens the wallet, and enrols it first if that is not finished. `takeBack` is for `useThisPhone` only. */
+  private async connect({ takeBack = false } = {}): Promise<void> {
     this.setState({ state: 'working', step: 'connecting' });
     await this.closeWallet();
     await configurePubkyClient();
@@ -237,7 +235,7 @@ export class PaykitService {
         return;
       }
       if (!(await loadSession(identity.publicKey))) await signInAs(identity);
-      this.open = await this.openWallet(identity);
+      this.open = await this.openWallet(identity, takeBack);
       this.setState({ state: 'ready', connection: 'connecting' });
       if (this.inForeground) this.open.run();
       this.open.checkSession(identity.publicKey);
@@ -245,12 +243,13 @@ export class PaykitService {
   }
 
   /** If this fails and the homeserver refused the session, signs in and tries once more. */
-  private async openWallet(identity: PubkyIdentity): Promise<OpenWallet> {
+  private async openWallet(identity: PubkyIdentity, takeBack: boolean): Promise<OpenWallet> {
     let sessionRejected = false;
     const open = () =>
       withPaykitErrors(() =>
         OpenWallet.open(identity, {
           pending: this.pending,
+          takeBack,
           readPhrase: () => this.readPhrase(),
           onRestoring: () => this.setState({ state: 'working', step: 'restoring' }),
           onFeedState: (state) => this.setState(stateFromFeed(state)),

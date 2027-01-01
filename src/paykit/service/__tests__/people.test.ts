@@ -175,3 +175,14 @@ it('asks for a backup after each thing that the user does, and when a payment mo
   ).toBe(true);
   expect(await asks(() => people.duties.refresh())).toBe(false);
 });
+
+it('asks once more after a slow refresh, which can save how a payment stands', async () => {
+  let finish = (_: never[]) => {};
+  wallet.payments.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+  people.addContact(BEN, 'Ben');
+  await settle();
+  backUpSoon.mockClear();
+  finish([]);
+  await settle();
+  expect(backUpSoon).toHaveBeenCalled();
+});

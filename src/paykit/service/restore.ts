@@ -9,14 +9,14 @@ import type { PubkyIdentity } from '../../pubky/identity';
 import { writeAppRows } from '../backup/appRows';
 import { readBackupFile } from '../backup/backupFile';
 import { readBackup, type Backup } from '../backup/backupFormat';
-import { backupKeyFrom, BackupUnusableError, openBackup } from '../backup/sealedFile';
+import { openBackup } from '../backup/sealedFile';
 import type { IssuedAddresses } from '../method/issuedAddresses';
 import type { SqlDatabase } from '../store';
 import { toBuffer } from './bytes';
 import { saveJoined, type EnrolmentSetup } from './enrol';
-import { PaykitError, withPaykitErrors } from './paykitErrors';
+import { codeOf, logPaykitError, PaykitError, withPaykitErrors } from './paykitErrors';
 
-export type RestoreSetup = Pick<EnrolmentSetup, 'records' | 'loadSignerId' | 'saveSignerId'> & {
+export type RestoreSetup = Pick<EnrolmentSetup, 'records' | 'saveSignerId'> & {
   host: Pick<WalletHostInterface, 'restore'>;
   homeserver: Pick<WalletHomeserver, 'get'>;
   database: SqlDatabase;
@@ -35,8 +35,7 @@ export function restoreApp(setup: RestoreSetup, identity: PubkyIdentity): Promis
     const { publicKey } = identity;
     if (setup.records.load(publicKey)) return undefined;
     const backup = await fetchBackup(setup, identity);
-    if (!backup) return undefined;
-    return restore(setup, backup, (await setup.loadSignerId(publicKey)) ?? backup.signerId);
+    return backup && restore(setup, publicKey, backup);
   });
 }
 
@@ -51,34 +50,34 @@ export function takeAppBack(setup: RestoreSetup, identity: PubkyIdentity): Promi
     const backup = await fetchBackup(setup, identity);
     // Another app's backup would leave this one behind, with what only it knows.
     if (record?.step !== 'joined' || backup?.appId !== record.appId) throw new PaykitError('backup-unusable');
-    // The ID on this phone is from before the other one signed.
-    return restore(setup, backup, backup.signerId);
+    return restore(setup, publicKey, backup);
   });
 }
 
 async function fetchBackup({ homeserver }: RestoreSetup, { publicKey, secret }: PubkyIdentity): Promise<Backup | undefined> {
   const file = await readBackupFile(homeserver, publicKey);
-  if (!file) return undefined;
-  const key = backupKeyFrom(secret);
-  try {
-    return readBackup(openBackup(key, publicKey, file), publicKey);
-  } catch (error) {
-    throw error instanceof BackupUnusableError ? new PaykitError('backup-unusable') : error;
-  } finally {
-    key.fill(0);
-  }
+  return file && readBackup(openBackup(secret, publicKey, file));
 }
 
 async function restore(
   { host, records, saveSignerId, database, addresses, onRestoring }: RestoreSetup,
-  backup: Backup,
-  signerId: string | undefined,
+  publicKey: string,
+  { appId, signerId, paykitBackup, highestIssuedAddress, rows }: Backup,
 ): Promise<NativeWalletInterface> {
   onRestoring();
   // Before Paykit, because it can ask the payment method about them at once.
-  writeAppRows(database, backup.rows);
-  await addresses.skipAfterRestore(backup.highestIssuedAddress);
-  if (signerId) await saveSignerId(backup.publicKey, signerId);
-  const wallet = await host.restore(toBuffer(backup.appId), backup.paykitBackup);
-  return saveJoined(records, backup.publicKey, wallet);
+  writeAppRows(database, rows);
+  await addresses.skipAfterRestore(highestIssuedAddress);
+  // Also over the one on this phone: iOS can keep an old one after a reinstall.
+  if (signerId) await saveSignerId(publicKey, signerId);
+  let wallet: NativeWalletInterface;
+  try {
+    wallet = await host.restore(toBuffer(appId), paykitBackup);
+  } catch (error) {
+    // The code is the name of the input that Paykit could not read.
+    if (codeOf(error) !== 'backup') throw error;
+    logPaykitError(error);
+    throw new PaykitError('backup-unusable');
+  }
+  return saveJoined(records, publicKey, wallet);
 }
