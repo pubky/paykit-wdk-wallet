@@ -29,12 +29,16 @@ Checks of this version, on 1 January 2027:
 |---|---|
 | Typecheck, lint and the unit tests | Pass |
 | The test vectors of Paykit's two payment-proof specs (part of the unit tests) | Pass |
-| `expo export`, `expo prebuild` and the Release builds | Not run yet |
-| The app on an iOS simulator and an Android emulator | Not run yet |
-| A Paykit payment in Bitcoin or in USD₮ | Not run yet |
+| `expo export` for both platforms, and a Debug build for iOS | Pass |
+| The payment method in the app on an iPhone 17 simulator: pay in Bitcoin on Mutinynet and in USD₮ on Sepolia, check the proofs, refuse a wrong amount (USD₮) and a second payment to one Bitcoin address | Pass |
+| The same, with the app killed while it paid in USD₮: after a relaunch, the payment is found and was made once | Pass |
+| The payment method on Node with the real WDK wallets, on the same networks: also a lost broadcast in each asset, two USD₮ payments at once, and a proof claimed by somebody else | Pass |
+| A Release build, and anything on Android | Not run |
+| A payment that Paykit itself starts, with its proof sent to the payee | Not run: it needs the screens of the next PR |
 
-The unit tests run on Node with stand-ins for the native modules. They do
-not prove that WDK, Paykit, Pubky or the encrypted database work on a phone.
+No screen pays through Paykit yet, so temporary test code, which is not in this
+repository, called the payment method. The unit tests run on Node with stand-ins
+for the native modules. They do not prove that the native parts work on a phone.
 
 The version before this one, without the payment method, ran on the same day.
 These were Release builds on an iPhone 17 simulator (iOS 26.5) and an Android
@@ -57,8 +61,8 @@ The first version of this rewrite, with WDK alone, passed on both on the same
 day: create, unlock and replace a wallet, balances, addresses, Bitcoin activity,
 refused scan inputs, and sends as far as the review screen.
 
-**Not checked on any of these versions:** sending a payment, minting test USD₮,
-scanning with the camera or from a photo, and running on a physical phone.
+**Not checked on any of these versions:** sending from the Send screen, minting
+test USD₮ in the app, scanning with the camera or from a photo, and running on a physical phone.
 An earlier version, on Expo SDK 55 and older WDK packages, moved real
 testnet money in both assets in October 2026. That does not prove that
 these versions do.
