@@ -27,7 +27,7 @@ export { useSend, type FeeQuote, type SendRequest, type SendResult } from './use
 export { useActivity, type WalletActivity } from './useActivity';
 export { useUsdtFaucet } from './useUsdtFaucet';
 export { addressFromPaymentText, checkRecipientAddress, type RecipientCheck } from './addressFormat';
-export { checkAffordable, formatFee, sendErrorMessage, type SendProblem } from './sendChecks';
+export { checkAffordable, formatFee, sendErrorMessage, sentFeeLabel, type SendProblem } from './sendChecks';
 export { fetchBtcFeeRate, fetchBtcTransactionStatus, type BtcTransactionStatus } from './esplora';
 export { MAY_HAVE_BEEN_SENT, sendFailureFor, type SendFailure } from './sendChecks';
 export { parseTypedAmount } from './amounts';

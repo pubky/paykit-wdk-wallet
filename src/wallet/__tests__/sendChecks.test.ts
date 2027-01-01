@@ -4,7 +4,7 @@ import { CONFIRMATION_TIME } from '../assets';
 import { addressFromPaymentText, checkRecipientAddress } from '../addressFormat';
 import { parseRecommendedFeeRate, parseTransactionStatus } from '../esplora';
 import { addressUrl, transactionUrl } from '../explorers';
-import { checkAffordable, formatFee, MAY_HAVE_BEEN_SENT, sendErrorMessage, sendFailureFor } from '../sendChecks';
+import { checkAffordable, formatFee, MAY_HAVE_BEEN_SENT, sendErrorMessage, sendFailureFor, sentFeeLabel } from '../sendChecks';
 
 const TB1 = 'tb1qh3z4yzs97s9sq9awmgm55t3auxjuc4j5srz0pg';
 const EVM = '0x83A881Ddad0F675A3d57d306F3F4E6b352b95CD0';
@@ -95,6 +95,12 @@ describe('checkAffordable', () => {
 });
 
 describe('formatFee', () => {
+  it('never labels a maximum as the fee paid', () => {
+    expect(sentFeeLabel(true)).toBe('Maximum network fee');
+    expect(sentFeeLabel(false)).toBe('Network fee');
+    expect(sentFeeLabel(undefined)).toBe('Network fee');
+  });
+
   it('shows BTC fees in sats and tiny ETH fees as "less than"', () => {
     expect(formatFee(141n, 'btc')).toBe('141 sats');
     expect(formatFee(1n, 'btc')).toBe('1 sat');

@@ -12,7 +12,7 @@ import { StyleSheet, View } from 'react-native';
 
 import type { RootScreenProps } from '../../navigation/types';
 import { AssetAmount, Chip, DetailRow, ExplorerButton, Divider, EmptyState, KeyText, PushedScreen, Text, formatDateTime, relativeTime, space } from '../../ui';
-import { fetchBtcTransactionStatus, formatFee, transactionUrl, useActivity, type ActivityItem } from '../../wallet';
+import { fetchBtcTransactionStatus, formatFee, sentFeeLabel, transactionUrl, useActivity, type ActivityItem } from '../../wallet';
 import { activityStatusWords, activityTitle, faucetMintSource, networkName } from './activity/activityText';
 
 /** Block time for a confirmed BTC item (WDK only reports the height). */
@@ -84,7 +84,7 @@ export function ActivityDetailScreen({ navigation, route }: RootScreenProps<'Act
         )}
         {item.fee !== undefined ? (
           <>
-            <DetailRow label="Network fee" value={formatFee(item.fee, feeAsset)} />
+            <DetailRow label={sentFeeLabel(item.feeIsMaximum)} value={formatFee(item.fee, feeAsset)} />
             <Divider />
           </>
         ) : null}

@@ -66,6 +66,7 @@ export function RootNavigator() {
     );
   }
   const waiting = status === 'starting' || status === 'locked' || (status === 'no-wallet' && checkingStoredWallet);
+  // eslint-disable-next-line react-hooks/refs -- a latch written below in the same render; as state it would change when the gate re-renders
   if (waiting && !navigatorShown.current) {
     return (
       <View style={styles.splash}>
@@ -74,6 +75,7 @@ export function RootNavigator() {
     );
   }
 
+  // eslint-disable-next-line react-hooks/refs -- see above: only ever goes from false to true
   navigatorShown.current = true;
   const showMain = onboarded && status === 'ready';
   return (

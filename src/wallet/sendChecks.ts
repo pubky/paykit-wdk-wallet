@@ -74,6 +74,11 @@ export function formatFee(fee: bigint, asset: AssetId): string {
   return text;
 }
 
+/** The label for a sent transaction's fee: a maximum is never shown as the fee paid. */
+export function sentFeeLabel(feeIsMaximum: boolean | undefined): string {
+  return feeIsMaximum ? 'Maximum network fee' : 'Network fee';
+}
+
 /**
  * Turn an error from WDK (thrown in its worklet, carried over RPC as a
  * message) into words for the Send screen. The raw message is matched,

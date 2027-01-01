@@ -7,9 +7,9 @@
 
 /** WDK packages, pinned exactly in package.json. */
 export const WDK_PACKAGES = [
-  { name: '@tetherto/wdk', version: '1.0.0-beta.19' },
-  { name: '@tetherto/wdk-react-native-core', version: '1.0.0-beta.21' },
-  { name: '@tetherto/wdk-wallet-btc', version: '1.0.0-beta.17' },
-  { name: '@tetherto/wdk-wallet-evm', version: '1.0.0-beta.21' },
+  { name: '@tetherto/wdk', version: '1.0.0-beta.24' },
+  { name: '@tetherto/wdk-react-native-core', version: '1.0.0-beta.24' },
+  { name: '@tetherto/wdk-wallet-btc', version: '1.0.0-beta.19' },
+  { name: '@tetherto/wdk-wallet-evm', version: '1.0.0-beta.29' },
   { name: 'react-native-bare-kit', version: '0.14.5' },
 ] as const;

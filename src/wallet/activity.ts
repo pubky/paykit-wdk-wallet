@@ -29,6 +29,8 @@ export type ActivityItem = {
   amount: bigint;
   /** Network fee in the chain's native asset, when known (outgoing only). */
   fee?: bigint;
+  /** True when `fee` is the most the transaction can cost, not what it paid (see SendResult). */
+  feeIsMaximum?: boolean;
   hash: string;
   /** The other side's address, when known. */
   counterpartyAddress?: string;
@@ -205,10 +207,11 @@ export function mergeActivity(sources: ActivityItem[][], localSends: ActivityIte
     indexed.add(key);
     const sent = local.get(key);
     if (!sent) continue;
+    const useSentFee = item.fee === undefined && item.direction === 'out';
     byId.set(id, {
       ...item,
       timestamp: item.timestamp ?? sent.timestamp,
-      fee: item.fee ?? (item.direction === 'out' ? sent.fee : undefined),
+      ...(useSentFee ? { fee: sent.fee, feeIsMaximum: sent.feeIsMaximum } : {}),
     });
   }
   for (const item of localSends) {

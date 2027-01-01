@@ -7,7 +7,7 @@ import { StyleSheet, View } from 'react-native';
 import { BTC_CHAIN } from '../../../config/btcChain';
 import { EVM_CHAIN } from '../../../config/evmChain';
 import { AssetAmount, Button, DetailRow, ExplorerButton, Divider, KeyText, Text, space } from '../../../ui';
-import { formatFee, type SendResult } from '../../../wallet';
+import { formatFee, sentFeeLabel, type SendResult } from '../../../wallet';
 import type { PayableAsset } from '../AssetPicker';
 
 export type SendSuccessProps = {
@@ -39,7 +39,7 @@ export function SendSuccess({ asset, amount, toLabel, result, onDone }: SendSucc
         {result.fee !== undefined ? (
           <>
             <Divider />
-            <DetailRow label="Network fee" value={formatFee(result.fee, asset === 'btc' ? 'btc' : 'eth')} />
+            <DetailRow label={sentFeeLabel(result.feeIsMaximum)} value={formatFee(result.fee, asset === 'btc' ? 'btc' : 'eth')} />
           </>
         ) : null}
         <Divider />

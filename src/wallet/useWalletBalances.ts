@@ -74,6 +74,7 @@ export function useWalletBalances(options: { pollMs?: number } = {}): WalletBala
   const fetchedAt = Math.max(query.dataUpdatedAt, query.errorUpdatedAt);
   useEffect(() => {
     if (!fetchedAt) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- counts finished polls, so it must run once per fetch, not per render
     setStreak((current) => nextFailureStreak(current, !failed));
     setKept((current) => ({ ...current, ...fresh }));
   }, [fetchedAt, failed, fresh]);

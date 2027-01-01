@@ -164,7 +164,7 @@ export function Seal({ pubky, size = 48, ring = 'none', imageUri, initialRing, t
   }, [ring, reduceMotion]);
 
   // Slow rotation while linking (native driver: no JS work per frame).
-  const rotation = useRef(new Animated.Value(0)).current;
+  const [rotation] = useState(() => new Animated.Value(0));
   const rotating = ring === 'linking' && !reduceMotion;
   useEffect(() => {
     if (!rotating) {
