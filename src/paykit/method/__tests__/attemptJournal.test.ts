@@ -113,6 +113,47 @@ it('knows an address until the payment to it has failed', () => {
   expect(journal.hasPaidTo(endpoint, address)).toBe(false);
 });
 
+it('tells the state of an attempt, and nothing more', () => {
+  const journal = newJournal();
+  expect(journal.stateOf('1')).toBeUndefined();
+  journal.start(paymentFor('1'));
+  expect(journal.stateOf('1')).toBe('started');
+  journal.saveSigned('1', SIGNED);
+  expect(journal.stateOf('1')).toBe('signed');
+  journal.markPaid('1', PROOF, undefined);
+  expect(journal.stateOf('1')).toBe('paid');
+});
+
+it('signals each change once it is saved, also when a listener throws', () => {
+  const journal = newJournal();
+  const seen: (string | undefined)[] = [];
+  journal.onChange(() => {
+    throw new Error('broken listener');
+  });
+  const stop = journal.onChange(() => seen.push(journal.stateOf('1')));
+  journal.start(paymentFor('1'));
+  journal.saveSigned('1', SIGNED);
+  journal.markPaid('1', PROOF, undefined);
+  expect(seen).toEqual(['started', 'signed', 'paid']);
+
+  stop();
+  journal.start(paymentFor('2'));
+  journal.markFailed('2');
+  expect(seen).toHaveLength(3);
+});
+
+it('signals nothing when the write failed', () => {
+  const database = openNodeDatabase(':memory:');
+  const journal = new AttemptJournal(database);
+  const listener = jest.fn();
+  journal.onChange(listener);
+  database.beforeStatement = () => {
+    throw new Error('database or disk is full');
+  };
+  expect(() => journal.start(paymentFor('1'))).toThrow();
+  expect(listener).not.toHaveBeenCalled();
+});
+
 it('reports a failed write as a storage error', () => {
   const database = openNodeDatabase(':memory:');
   const journal = new AttemptJournal(database);

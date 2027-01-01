@@ -74,6 +74,8 @@ describe('checkAffordable', () => {
     const problem = checkAffordable({ asset: 'btc', amount: 9_900n, fee: 141n, balances: { btc: 10_000n } });
     expect(problem?.kind).toBe('balance');
     expect(problem?.message).toContain('141 sats');
+    // A payment to a contact shows this too, and has no Max.
+    expect(problem?.message).not.toContain('Max');
   });
 
   it('says "Not enough ETH for gas" for a USD₮ send with no ETH', () => {

@@ -1,6 +1,7 @@
 import { StorageError, WalletError, type WalletFailureInterface } from '@synonymdev/react-native-paykit';
 
-import { PaykitError, failureFrom, withPaykitErrors } from '../paykitErrors';
+import { PaykitError, failureFrom, isSavedForLater, paymentFailureFrom, withPaykitErrors } from '../paykitErrors';
+import { failure } from './fakeWallet';
 
 /** Paykit's own WalletFailure exists only in native code. */
 const failed = (code: string) => ({
@@ -28,6 +29,54 @@ describe('failureFrom', () => {
   ])('%s is %s', (error, failure) => {
     expect(failureFrom(error)).toBe(failure);
   });
+});
+
+describe('paymentFailureFrom', () => {
+  it.each([
+    [new WalletError.RetryLater(failed('waiting_for_list')), 'waiting-for-list'],
+    [new WalletError.NeedsUser(failed('waiting_for_list_clock_behind')), 'waiting-for-list'],
+    [new WalletError.Permanent(failed('no_private_lists')), 'no-list'],
+    [new WalletError.NotSent(failed('unsupported_endpoint')), 'cannot-pay-this'],
+    [new WalletError.NotSent(failed('destination')), 'cannot-pay-this'],
+    [new WalletError.NeedsUser(failed('transfer')), 'cannot-pay-this'],
+    [new WalletError.NotSent(failed('recurring')), 'cannot-pay-this'],
+    [new WalletError.NeedsUser(failed('blocked')), 'blocked'],
+    [new WalletError.NeedsUser(failed('counterparty_blocked')), 'blocked'],
+    [new WalletError.RetryLater(failed('payment_in_progress')), 'in-progress'],
+    [new WalletError.RetryLater(failed('being_handled_by_other_wallet')), 'in-progress'],
+    [new WalletError.Permanent(failed('already_paid')), 'already-paid'],
+    [new WalletError.Permanent(failed('deadline_passed')), 'deadline-passed'],
+    [new WalletError.Permanent(failed('rejected')), 'rejected'],
+    [new WalletError.Permanent(failed('cancelled')), 'cancelled'],
+    [new WalletError.NeedsUser(failed('destination_changed')), 'changed'],
+    [new WalletError.NeedsUser(failed('public_endpoint_changed')), 'changed'],
+    [new WalletError.NotSent(failed('no_destination')), 'changed'],
+    [new WalletError.RetryLater(failed('transport')), 'offline'],
+    [new WalletError.RetryLater(failed('dispatch_unavailable')), 'offline'],
+    [new WalletError.RetryLater(failed('account_not_answering')), 'offline'],
+    [new WalletError.RetryLater(failed('homeserver')), 'offline'],
+    [new WalletError.RetryLater(failed('identity_unavailable')), 'offline'],
+    [new WalletError.Permanent(failed('attempt_failed')), 'failed'],
+    [new WalletError.OutcomeUnknown(failed('attempt_failed')), 'failed'],
+    [new WalletError.NeedsUser(failed('may_be_paid')), 'unsure'],
+    [new WalletError.NeedsUser(failed('may_be_paid_reconcile')), 'unsure'],
+    // It may have taken effect, whatever its code says.
+    [new WalletError.OutcomeUnknown(failed('dispatch_unavailable')), 'unsure'],
+    [new WalletError.Closed(), 'unsure'],
+    [new Error('other'), 'unsure'],
+    [new WalletError.Permanent(failed('a_new_code')), 'other'],
+    [new WalletError.NotSigner(), 'other'],
+  ])('%s is %s', (error, paymentFailure) => {
+    expect(paymentFailureFrom(error)).toBe(paymentFailure);
+  });
+});
+
+it('knows a call that Paykit saved and sends later', () => {
+  const keptBatch = new ArrayBuffer(16);
+  expect(isSavedForLater(new WalletError.OutcomeUnknown(failure('kept_batches_ahead', { keptBatch })))).toBe(true);
+  expect(isSavedForLater(new WalletError.OutcomeUnknown(failure('transport_no_answer')))).toBe(false);
+  expect(isSavedForLater(new WalletError.Closed())).toBe(false);
+  expect(isSavedForLater(new Error('other'))).toBe(false);
 });
 
 describe('withPaykitErrors', () => {

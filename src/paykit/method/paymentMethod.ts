@@ -21,8 +21,8 @@ import {
   type PaymentMethod,
 } from '@synonymdev/react-native-paykit';
 
-import { BTC_NETWORK } from '../../config/wdk';
-import { fromPaykitDecimal } from '../../wallet/amounts';
+import { BTC_NETWORK, EVM_NETWORK } from '../../config/wdk';
+import { fromPaykitDecimal, SMALLEST_PAYMENT } from '../../wallet/amounts';
 import { ASSETS } from '../../wallet/assets';
 import { identityToPubky } from '../homeserver';
 import type { SqlDatabase } from '../store';
@@ -43,17 +43,37 @@ import { addressAt } from './wdkAccounts';
 /** Paykit waits 10 seconds for a check of a proof. */
 const CHECK_LIMIT_MS = 8_000;
 
+/** WDK has no time limit of its own. */
+const ADDRESS_LIMIT_MS = 5_000;
+
 const HOUR_MS = 60n * 60n * 1000n;
 
-/** Give `method` to Paykit. `addresses` gives out the addresses for being paid in Bitcoin. */
-export function createPaymentMethod(database: SqlDatabase): { method: WdkPaymentMethod; addresses: IssuedAddresses } {
+/** What the app may see of the journal: how a payment stands, when it started, and when something changes. */
+export type JournalView = Pick<AttemptJournal, 'stateOf' | 'startedAtMs' | 'onChange'>;
+
+/**
+ * Give `method` to Paykit. `addresses` gives out the addresses for being paid in
+ * Bitcoin. In USD₮, every payment goes to `ownUsdtAddress`.
+ */
+export function createPaymentMethod(database: SqlDatabase): {
+  method: WdkPaymentMethod;
+  addresses: IssuedAddresses;
+  journal: JournalView;
+  ownUsdtAddress: () => Promise<string>;
+} {
   const addresses = new IssuedAddresses(database, {
     addressAt: (accountIndex) => addressAt(BTC_NETWORK, accountIndex),
     hasTransactions,
     scriptOf,
   });
   const bitcoin = new BitcoinRail((payer, script) => addresses.wasGivenInList(payer, script));
-  return { method: new WdkPaymentMethod(new AttemptJournal(database), [bitcoin, new UsdtRail()]), addresses };
+  const journal = new AttemptJournal(database);
+  return {
+    method: new WdkPaymentMethod(journal, [bitcoin, new UsdtRail()]),
+    addresses,
+    journal,
+    ownUsdtAddress: () => withTimeLimit(ADDRESS_LIMIT_MS, () => addressAt(EVM_NETWORK, 0)),
+  };
 }
 
 export class WdkPaymentMethod implements PaymentMethod {
@@ -177,11 +197,11 @@ export class WdkPaymentMethod implements PaymentMethod {
   }
 }
 
-/** Undefined unless it is an amount above zero, in the rail's asset, that the rail can send exactly. */
+/** Undefined unless it is an amount in the rail's asset that WDK can send exactly. */
 function baseUnitsOf({ asset, value }: Amount, rail: PaymentRail): bigint | undefined {
   if (asset !== rail.asset) return undefined;
   const parsed = fromPaykitDecimal(value, rail.asset);
-  return parsed.ok && parsed.value > 0n ? parsed.value : undefined;
+  return parsed.ok && parsed.value >= SMALLEST_PAYMENT[rail.asset] ? parsed.value : undefined;
 }
 
 function readProof({ payer, payee, payload, amount, paidFor, proofJson }: MethodProof): ProofToCheck {

@@ -3,9 +3,9 @@
 This guide runs the wallet's Bitcoin side on Bitkit's staging regtest, the
 network that a Bitkit iOS Debug build uses.
 
-> **Addresses only for now.** In this version you can send to a Bitkit
-> address, and Bitkit can send to this wallet's address. Paying Bitkit by
-> pubky returns with Paykit 0.2 ([PLAN.md](PLAN.md)).
+> **Use addresses.** You can send to a Bitkit address, and Bitkit can send to
+> this wallet's address. This wallet can now pay contacts through Paykit 0.2,
+> but nobody has tried that with Bitkit.
 
 > **Not run on this version.** In November 2026 an earlier version synced
 > with this Electrum server over TLS and showed a regtest address. Nobody

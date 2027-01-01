@@ -11,7 +11,7 @@ import { isPubkyProblem, needsSetupForm, pubkyStatusText } from './pubkyText';
 async function signOut() {
   const confirmed = await confirm(
     'Sign out of Pubky?',
-    'This wallet disconnects from your pubky and deletes its Pubky data on this phone. Your money stays, and you can sign in again later.',
+    'This deletes your contacts and requests on this phone, and signing in again does not bring them back. Your money stays.',
     'Sign out',
   );
   if (confirmed) void paykitService.signOut();

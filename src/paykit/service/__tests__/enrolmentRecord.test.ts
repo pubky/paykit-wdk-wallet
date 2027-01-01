@@ -13,7 +13,7 @@ const PREPARED: EnrolmentRecord = {
     clientKey: '02',
     capabilities: '/app/:rw',
     authSecret: '03',
-    scopes: WalletScopes.create({ pay: true, request: true }),
+    scopes: WalletScopes.create({ pay: true, request: true, manageContacts: true }),
   },
 };
 

@@ -9,7 +9,7 @@ import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import type { OnboardingScreenProps } from '../../navigation/types';
-import { Button, RecoveryWords, Screen, Text, space, useForegroundSecret } from '../../ui';
+import { Button, ProblemText, RecoveryWords, Screen, Text, space, useForegroundSecret } from '../../ui';
 import { useWalletLifecycle } from '../../wallet';
 
 export function BackupPhraseScreen({ navigation }: OnboardingScreenProps<'BackupPhrase'>) {
@@ -54,7 +54,7 @@ export function BackupPhraseScreen({ navigation }: OnboardingScreenProps<'Backup
         ) : (
           <Button label={seen ? 'Show the words again' : 'Show my recovery phrase'} variant="secondary" compact onPress={onShow} testID="backup-show" />
         )}
-        {error ? <Text color="alert">{error}</Text> : null}
+        <ProblemText>{error}</ProblemText>
         <Text variant="caption" color="graphite">
           This is a testnet wallet. Never put real funds on a phrase shown by a demo app.
         </Text>

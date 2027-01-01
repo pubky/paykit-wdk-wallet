@@ -4,12 +4,12 @@ The app has two engines and one UI:
 
 - **Tether WDK** holds the keys and moves the money. It runs in a separate
   Bare JavaScript runtime (a "worklet") that the app talks to over RPC.
-- **Pubky Paykit 0.2** connects the wallet to its user's pubky. It is Rust
-  code that the app calls directly. It can pay through WDK, but no screen asks
-  it to yet: [PLAN.md](PLAN.md) says which PR adds what.
+- **Pubky Paykit 0.2** connects the wallet to its user's pubky, and carries
+  requests and payment proofs between contacts. It is Rust code that the app
+  calls directly. It pays through WDK.
 - The **React Native UI** talks to them through two small service layers,
-  `src/wallet` and `src/paykit/service`. Neither imports the other. Paykit's
-  payment method, `src/paykit/method`, uses plain helpers of `src/wallet`.
+  `src/wallet` and `src/paykit/service`. `src/wallet` imports nothing of Paykit.
+  `src/paykit` uses only plain helpers of `src/wallet`, never its hooks.
 
 ## Data flow
 
@@ -31,11 +31,12 @@ The app has two engines and one UI:
 ```
 
 ```text
-  Screens (You > Pubky)
-       │ status and actions
+  Screens (Contacts, You > Pubky)
+       │ status, people and actions
        ▼
   src/paykit/service ───────────────▶ src/pubky
-  enrol, open, host loop, sign out    identity from the phrase, account
+  enrol, open, host loop, sign out,   identity from the phrase, account
+  contacts, requests, payments
        │                                 │
        ▼                                 ▼
   Paykit (Rust) ──▶ Dispatch          react-native-pubky ──▶ homeserver
@@ -87,11 +88,22 @@ stay in memory until they are garbage collected.
 | `src/paykit/service/openWallet.ts` | One open Paykit wallet: opens it, runs it and closes it in the right order. |
 | `src/paykit/service/enrol.ts` | Adds this app to the identity, in steps that can resume. |
 | `src/paykit/service/signer.ts` | Signing for the identity: restore, take over, periodic work. |
-| `src/paykit/service/hostLoop.ts` | Reads the feed, settles open payments and sends what is queued while the app is in front. |
+| `src/paykit/service/hostLoop.ts` | Reads the feed, acts on what came in, settles open payments and sends what is queued while the app is in front. |
+| `src/paykit/service/people.ts` | Contacts, requests and payments for the screens: one snapshot, and the calls that the person makes. It joins the next three. |
+| `src/paykit/service/contacts.ts` | The contacts, and the Private Payment List that each one gets. |
+| `src/paykit/service/selling.ts` | Sends requests, finds out what became of them, and credits payments. |
+| `src/paykit/service/paying.ts` | Shows what a payment would be, and makes it once. |
+| `src/paykit/service/*Records.ts`, `enrolmentRecord.ts` | One database table each. |
+| `src/paykit/service/peopleTypes.ts` | The plain types that the screens get. |
+| `src/paykit/service/peerText.ts` | Reads notes and reasons that the other person wrote. |
+| `src/paykit/service/amounts.ts` | Reads Paykit's amounts in an asset that this wallet has. |
+| `src/paykit/service/paykitErrors.ts` | Turns Paykit's error codes into the few answers that the app treats differently. |
+| `src/paykit/service/usePaykit.ts` | The hooks: `usePaykitStatus` and `usePeople`. |
 | `src/ui/` | The design system from [DESIGN.md](DESIGN.md). |
 | `src/navigation/` | Routes, the launch gate, onboarding stack, tabs and deep links. |
 | `src/features/onboarding/` | Welcome, create or restore, write the phrase down, ready. |
 | `src/features/wallet/` | The Wallet tab, Send (`send/`), Receive (`receive/`), Scan (`scan/`) and Activity (`activity/`). |
+| `src/features/contacts/` | The Contacts tab, add a contact, my pubky, one person, ask, one request, and pay. `contactText.ts` and `paymentText.ts` hold the words. |
 | `src/features/you/` | The You tab: test funds, pubky, recovery phrase, network details. |
 | `wdk.config.js` | Which WDK modules go into the worklet, and which account methods the app may call. |
 | `worklet/bare-tls-socket-methods/` | Adds the socket methods that Electrum over TLS needs. |
@@ -174,6 +186,11 @@ Paykit payment. After that the payment is given up and never starts, and the
 screen says that nothing was sent. A send that has started has no limit,
 because it may still go out. It keeps its turn until it ends.
 
+The turn ends before the payment is in a block. So while a payment to a contact
+is open, Send and the faucet mint show a notice that they can make it fail. They
+do not block: an open Bitcoin payment may end only when another transaction
+spends its coins.
+
 ### Activity
 
 - **Bitcoin** comes from WDK's `getTransfers` (Electrum). It returns the
@@ -246,9 +263,60 @@ The [method's README](../src/paykit/method/README.md) has the details. In short:
   uses account 1 and up, and never gives an address out twice, also not after a
   sign-out or when a replaced wallet is restored on this phone. After a
   reinstall it starts after the highest address used on the chain. Account 0 stays
-  the spending account. This version shows and spends only account 0. Nothing
-  calls `issue` yet.
+  the spending account. The balance and the Send screen use only account 0, so
+  Bitcoin that a contact paid does not show there and cannot be spent here yet.
 - **USD₮ always arrives at account 0.** The signed proof says who paid.
+
+### Contacts, requests and payments
+
+`paykitService.people` exists while the wallet is open. Its calls do not wait in
+the service's queue, or a slow payment would block a sign-out. Screens read
+`usePeople()`: plain data, without Paykit's types.
+
+**Contacts.** Adding one works offline: the row is saved first. The next sync
+asks Paykit to keep the person and publishes their Private Payment List. It
+holds the USD₮ address of account 0 and nothing else. A Bitcoin payment does not
+show who made it, so without a request it could never be credited. Publishing
+once per launch is enough, and the same list again sends nothing. A contact is
+`linked` once their wallet has accepted a message of ours. That stays, because
+Paykit forgets old deliveries. Removing a contact takes their list back first. If
+a step fails, the contact stays.
+
+**Asking.** `ask` saves an order with a new random reference before it sends the
+request. If nobody can say whether the request went out, or Paykit keeps it for
+later, the order stays `saved`. `matchOrders` then looks for the reference in Paykit's list. It says
+"not sent" only after a whole read, when Paykit holds nothing back and its list
+is complete. The app never sends a request again by itself, because both could
+be paid.
+
+**Being paid.** A proof alone credits nothing. `credit` asks Paykit to confirm
+each payment, and saves a credit when Paykit answers a receipt. A request is
+paid when a credit names its reference; no other flag says so. It credits
+requests that this install sent, and payments without a request. Some answers
+are final, such as "paid too late" or "may be counted already". The app then
+shows that, and asks again only after a restart or a change. One pass checks at
+most 5 payments, because each check can take 10 seconds.
+
+**Paying.** `paying.ts` keeps three rules:
+
+- **Pay what was shown.** A review is a plain object that works once. Paykit
+  gets its exact destination and amount, and refuses if they changed. Then the
+  screen shows a new review (`previewAgain`).
+- **One call at a time for each contact.** Paykit starts a new payment for each
+  call without a request. So the app refuses a second one while an earlier one
+  is open or unclear. That holds for 24 hours. After that the app warns, and lets
+  the user pay.
+- **Unclear is not failed.** An answer that does not rule out a payment shows as
+  "on its way" or "unsure", and the loop finds out.
+
+The screen shows "Paid" as soon as the payment journal says so. Paykit's own
+answer also waits until its record is written. Only requests and Private Payment
+Lists are paid, never an address that the contact shows to everyone.
+
+**Notes.** A request's note travels as `{"note": "..."}` in its metadata. That
+is this app's own convention: Paykit's specs name no field for it. Other
+people's texts go through `peerText.ts`, which cuts them to 200 characters on
+one line and takes out control characters. Never log them.
 
 ### One app process, one open wallet
 
@@ -275,9 +343,29 @@ without asking for the code again.
 
 ### While it runs
 
-`HostLoop` reads what came in, settles open payments, waits for more, and sends
-what is queued. In the background it stops, but the wallet stays open. After a
-failed read it waits as long as Paykit asks, then tries again.
+`HostLoop` reads what came in, acts on it, settles open payments, waits for
+more, and sends what is queued. In the background it stops, but the wallet stays
+open. After a failed read it waits as long as Paykit asks, then tries again.
+
+After each whole read it does this, in this order:
+
+1. `finishReconciliation`, which does nothing when nothing is owed.
+2. Note the duty events that are not acknowledged yet.
+3. Find the requests whose sending had no clear end (`matchOrders`).
+4. Bring the screens up to date, so that news shows before the slow steps.
+5. Credit what was paid (`credit`).
+6. Share the list with contacts that still need it, and see who is linked.
+7. Settle open payments, if that is due.
+8. Save how payments ended, then acknowledge those outcomes (`takeOutcomes`).
+9. Bring the screens up to date again, if steps 5 to 8 changed something.
+10. Acknowledge the events of step 2, but only if steps 3, 5, 6 and 8 worked and
+    every payment to us was checked at least once.
+    Otherwise it acknowledges none, and the next read tries again.
+
+One step that fails does not stop the others. The events themselves are not
+stored: what the app shows comes from Paykit's own lists of requests, payments
+and notices. The loop reads only one event, `KeptBatchesWaiting`, which says that
+Paykit still holds messages back. Step 3 needs it.
 
 It settles open payments with `resumePayments`: after the first whole read of each
 start, and after the first one that follows a failed read. A new block brings no
@@ -285,16 +373,16 @@ news on the feed, so while `payments()` lists an open payment the loop also does
 this after 30 seconds, then after pauses that double up to 10 minutes. A new
 open payment starts again with 30 seconds. It checks
 this between waits for the feed, which take up to 25 seconds, so a pause can be
-that much longer.
+that much longer. After a payment call without a clear answer, it does not wait
+for the pause.
+
+A payment to us that cannot be confirmed yet has the same pauses, of its own.
+While the feed is quiet, the loop also looks up who is linked after each flush.
 
 It sends what is queued when it starts, when the feed has moved, after each
 `resumePayments`, and after the first good read that follows a failed one.
 After each of these it tries again after 1 minute, then after pauses that double up to 1
 hour.
-
-Paykit keeps its duty events and the outcomes of payments until the app
-acknowledges them. This version acknowledges none, because it does not store
-them yet.
 
 If the homeserver refuses the session, the app signs in again from the
 recovery phrase, at most once a minute. It does the same when the user has
@@ -308,7 +396,9 @@ failed, but not one that worked.
 ### Signing out and replacing the wallet
 
 - **Sign out of Pubky** leaves the Dispatch, closes the wallet, ends the
-  homeserver session, and deletes the session and the database. The signer
+  homeserver session, and deletes the session and the database. The contacts,
+  requests and payments in it are gone. The lists that contacts already have are
+  not taken back, so they can keep seeing the USD₮ address. The signer
   ID stays for a later sign-in. It works offline too, but then the app can
   stay listed in the identity. Signing in again makes a new app. If the app
   ends in the middle, the next launch does not connect. It deletes the
@@ -341,8 +431,8 @@ Four rules keep this safe:
 
 - **Review what you send.** Tapping Review freezes the asset, recipient and
   amount with the quote. Send uses that frozen copy, never the live inputs.
-- **No double sends.** A ref guards every handler, so a second tap before
-  React renders does nothing.
+- **No double sends.** `useExclusive` (`src/ui`) runs one handler at a time, so a
+  second tap before React renders does nothing.
 - **Unknown is not failed.** A send can time out after it was broadcast.
   `sendFailureFor` treats every error it does not recognize as "may have
   been sent". The screen then offers Activity, not a retry.
@@ -365,12 +455,17 @@ A code is untrusted input, so the parser accepts only these:
 
 - a bare address for the build's networks;
 - `bitcoin:` (BIP-21) and `ethereum:` (EIP-681) codes;
-- `paykitwdk://send` links to an address.
+- `paykitwdk://send` links to an address;
+- a pubky: the bare key, `pubky<key>` or `pk:<key>`.
+
+An address opens Send, and a pubky opens **Add contact**, where the person still
+types a name and taps the button. The parser always answers the bare key.
 
 It refuses mainnet Bitcoin addresses, other EVM chain ids, other tokens,
-token contracts and text over 2,048 characters. Codes that name a person (a
-pubky or a contact link) get their own message. Amounts in codes are
-ignored: the person types the amount and reviews the fee.
+token contracts, `paykitwdk://contact` links, which nothing makes, and text over
+2,048 characters. A send link to a pubky gets its own message: Send pays
+addresses. Amounts in codes are ignored: the person types the amount and reviews
+the fee.
 
 An `ethereum:` code without a chain id is read as the build's own chain. A
 bare `0x…` address does not name a chain at all. Both are safe only because
@@ -392,6 +487,7 @@ Scanned content is never logged. The URI rules live in
 | Signer ID | Keychain or Keystore, `paykit-signer-id` | Not secret. Lets a reinstalled app sign again without taking the role from another device. |
 | Paykit's state | SQLCipher database, `SQLite/paykit-wallet.db` | |
 | Paykit's payments, with their signed transactions, and who got which Bitcoin address | The same database, two tables of their own | Never deleted one by one. A signed transaction can be sent by anyone who has it. |
+| Contacts, sent requests (orders), credits and payments to contacts | The same database, tables `contacts`, `orders`, `credits` and `payments` | Private: who the person knows, and what they paid. A sign-out deletes them, and there is no backup yet. |
 | Enrolment record | The same database, its own table | Holds a secret until the approval is accepted. It is lost or kept together with Paykit's state. |
 | Sends from this launch, block times | Memory only | Lost on restart. |
 
@@ -476,6 +572,7 @@ and that the constants in the scripts match `src/config/chains.ts`.
   [PAYKIT-NOTES.md](PAYKIT-NOTES.md) says why.
 - Features share code only through `src/ui`, `src/wallet` and
   `src/paykit/service`. They never import `src/pubky` or the other folders of
-  `src/paykit`. There are two exceptions between features: onboarding uses
-  `RecoveryPhraseSection` from `you`, and You uses `GetTestUsdtButton` from
+  `src/paykit`. There are three exceptions between features: onboarding uses
+  `RecoveryPhraseSection` from `you`, You uses `GetTestUsdtButton` from
+  `wallet`, and the contact screens use `AssetPicker` and `AmountField` from
   `wallet`.

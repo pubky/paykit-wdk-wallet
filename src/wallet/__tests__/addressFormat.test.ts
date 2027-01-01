@@ -1,7 +1,7 @@
 // Address checks follow the build's Bitcoin network (src/config/btcChain.ts)
 // and EVM chain (src/config/evmChain.ts).
 import { AAVE_SEPOLIA_FAUCET } from '../../config/chains';
-import { checkRecipientAddress, isKnownContract, isPayableBtcAddress, payeeOfPaymentText } from '../addressFormat';
+import { checkRecipientAddress, isKnownContract, isPayableBtcAddress, payeeOfPaymentText, pubkyFrom } from '../addressFormat';
 import { withBtcChain, withEvmChain } from '../../config/__tests__/withEnv';
 
 const TB1 = 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx';
@@ -115,5 +115,26 @@ describe('the unknown-token message per build', () => {
       ok: false,
       message: 'That code asks for a token this wallet does not hold. It pays USD₮0 only.',
     });
+  });
+});
+
+describe('pubkyFrom', () => {
+  const BEN = '5fpe1iozempar1row5gyyn51y4i1sir7r7eu9krab1x3i5oen1gy';
+
+  it('reads a pubky with any prefix or none', () => {
+    expect(pubkyFrom(BEN)).toBe(BEN);
+    expect(pubkyFrom(` pubky${BEN}\n`)).toBe(BEN);
+    expect(pubkyFrom(`PK:${BEN.toUpperCase()}`)).toBe(BEN);
+  });
+
+  it('keeps a key that itself starts with "pubky"', () => {
+    const key = `pubky${BEN.slice(5)}`;
+    expect(pubkyFrom(key)).toBe(key);
+  });
+
+  it('refuses everything else', () => {
+    expect(pubkyFrom('')).toBeUndefined();
+    expect(pubkyFrom(BEN.slice(1))).toBeUndefined();
+    expect(pubkyFrom(`Ben: ${BEN}`)).toBeUndefined();
   });
 });

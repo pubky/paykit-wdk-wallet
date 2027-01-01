@@ -57,12 +57,31 @@ const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS payment_attempts (
 const LAST_SENT = 20;
 
 export class AttemptJournal {
+  private readonly listeners = new Set<() => void>();
+
   constructor(private readonly database: SqlDatabase) {
     outsideTransaction(database, () => database.exec(CREATE_TABLE));
   }
 
   find(attemptId: string): Attempt | undefined {
     return this.read('WHERE attempt_id = ?', [attemptId])[0];
+  }
+
+  stateOf(attemptId: string): Attempt['state'] | undefined {
+    return this.find(attemptId)?.state;
+  }
+
+  startedAtMs(attemptId: string): number | undefined {
+    return this.find(attemptId)?.startedAtMs;
+  }
+
+  /**
+   * Calls `listener` after each write, until the returned function is called.
+   * It runs inside a Paykit callback, so it must never wait for the wallet.
+   */
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
   }
 
   /** The endpoint's transactions that may have been sent and are not settled. */
@@ -130,6 +149,13 @@ export class AttemptJournal {
 
   private write(sql: string, params: SqlValue[]): void {
     outsideTransaction(this.database, () => this.database.run(sql, params));
+    for (const listener of this.listeners) {
+      try {
+        listener();
+      } catch {
+        // The write is done. An error here would make the payment look unsaved.
+      }
+    }
   }
 }
 

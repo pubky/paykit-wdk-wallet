@@ -4,15 +4,30 @@ Gives Paykit its `PaymentMethod` on top of Tether WDK. It pays and checks
 payments in Bitcoin and in USD₮ on an EVM chain.
 
 ```ts
-const { method, addresses } = createPaymentMethod(database);
+const { method, addresses, journal, ownUsdtAddress } = createPaymentMethod(database);
 const host = new WalletHost(store, homeserver, method, method.declaration, method.endpoints);
 
 // For a Payment Request, or for one version of a contact's Private Payment List:
 const address = await addresses.issue(payerPubky, 'request'); // or 'list'
+
+// USD₮ always arrives at the same address:
+const usdtAddress = await ownUsdtAddress();
+
+// How a payment stands, and when that changes:
+journal.stateOf(attemptId); // 'started', 'signed', 'paid' or 'failed'. Undefined if it is not known
+const stop = journal.onChange(() => refreshSoon());
 ```
 
 `database` is the same encrypted database that holds Paykit's own state. The
 journal of payments and Paykit's state must be kept or lost together.
+
+This app issues addresses for requests only. Its lists hold no Bitcoin, because
+a Bitcoin payment without a request cannot be credited.
+
+`journal` is a view for the app, without the signed transactions. Use it to show
+"paid" early: Paykit answers a payment call only after it has written its own
+record. **`onChange` runs inside a call that Paykit waits for**, so start the
+work there and never wait for the wallet.
 
 ## The files
 
@@ -151,7 +166,10 @@ a Bitcoin address that this wallet has already paid. It never answers
   one, and a repeat can replace another transaction that took the same coins. A
   proof for an address with more than one page of transactions cannot be checked.
 - **A USD₮ payment can stay pending for ever**, for example when another
-  transaction used its nonce. It does not block the next one.
+  transaction used its nonce. No other payment waits for it here. The app itself
+  refuses a second payment without a request to the same contact for 24 hours,
+  while the saved bytes may still be sent again. After that it asks first
+  (`paying.ts`).
 - **A Bitcoin address is paid once.** That includes a public one, so a second
   payment without a request to the same public address is refused.
 - **No fee bump.** A Bitcoin transaction with a fee that is too low stays

@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 
 import { paykitService, type PaykitStatus } from './paykitService';
+import type { PeopleSnapshot } from './peopleTypes';
 
 /**
  * Runs Paykit while the app runs. Call it once, in the navigator. `active`
@@ -27,3 +28,13 @@ export function usePaykitLifecycle(active: boolean, readPhrase: () => Promise<st
 export function usePaykitStatus(): PaykitStatus {
   return useSyncExternalStore(paykitService.subscribe, paykitService.getSnapshot);
 }
+
+/** Undefined while no wallet is open. Make changes with `paykitService.people`. */
+export function usePeople(): PeopleSnapshot | undefined {
+  // The status changes each time a wallet has opened or closed.
+  usePaykitStatus();
+  const { people } = paykitService;
+  return useSyncExternalStore(people?.subscribe ?? subscribeToNothing, () => people?.getSnapshot());
+}
+
+const subscribeToNothing = () => () => {};

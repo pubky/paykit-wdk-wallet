@@ -19,7 +19,7 @@ import { EVM_CHAIN } from '../../../config/evmChain';
 import { openNodeDatabase, type NodeDatabase } from '../../store/__tests__/nodeDatabase';
 import { AttemptJournal } from '../attemptJournal';
 import { createPaymentMethod, WdkPaymentMethod } from '../paymentMethod';
-import { FakeRail } from './fakeRail';
+import { FakeRail, paymentFor } from './fakeRail';
 
 // The real one is an object in native code.
 jest.mock('@synonymdev/react-native-paykit', () => ({
@@ -114,6 +114,17 @@ it('declares what the host guide asks for, and the endpoints of this build', () 
   ]);
 });
 
+it('shows how a payment of the method stands', async () => {
+  const { method: real, journal } = createPaymentMethod(database);
+  new AttemptJournal(database).start(paymentFor('1'));
+  const changed = jest.fn();
+  journal.onChange(changed);
+  // The app ended before this payment was signed, so looking it up settles it.
+  await real.payment('1');
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(journal.stateOf('1')).toBe('failed');
+});
+
 describe('selectEndpoints', () => {
   const candidate = (id: number, identifier: string, fields: Partial<EndpointCandidate> = {}) =>
     EndpointCandidate.create({
@@ -169,13 +180,16 @@ describe('selectEndpoints', () => {
 
 describe('transfer', () => {
   it('moves exactly the given amount', () => {
+    const smallest = { asset: 'btc', value: '0.00000295' };
     expect(method.transfer('usdt-test', 'address-1', USDT)).toMatchObject({ amount: USDT });
+    expect(method.transfer('btc-test', 'address-1', smallest)).toMatchObject({ amount: smallest });
   });
 
   it.each([
     ['another asset', 'btc-test', 'address-1', { asset: 'usdt', value: '1' }],
     ['another spelling of the asset', 'btc-test', 'address-1', { asset: 'BTC', value: '1' }],
     ['zero', 'btc-test', 'address-1', { asset: 'btc', value: '0' }],
+    ['Bitcoin that WDK cannot send', 'btc-test', 'address-1', { asset: 'btc', value: '0.00000294' }],
     ['too many digits', 'usdt-test', 'address-1', { asset: 'usdt', value: '0.0000001' }],
     ['an address it cannot read', 'btc-test', 'junk', { asset: 'btc', value: '1' }],
   ])('refuses %s', async (_name, endpoint, payload, amount) => {

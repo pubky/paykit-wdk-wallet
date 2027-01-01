@@ -9,7 +9,7 @@ A small React Native wallet that shows how Tether WDK and Pubky Paykit 0.2
 work together on test networks. It is a reference app, not production
 software: it favors code that is easy to read.
 
-The rewrite starts from WDK alone, then adds Paykit 0.2 one layer at a time.
+The rewrite started from WDK alone, then added Paykit 0.2 one layer at a time.
 There is no migration from the Paykit 0.1 version.
 
 ## Decisions
@@ -22,14 +22,19 @@ There is no migration from the Paykit 0.1 version.
 | USD₮ | Aave's test USD₮ on Ethereum Sepolia by default. ETH pays gas. | Anyone can mint the token, and the RPC needs no key. |
 | Bitkit networks | Build-time switches for Bitkit's regtest and a local Arbitrum fork. | Bitkit's Debug builds use those networks. An unknown value stops the app, so a typo cannot pick a network. |
 | Real funds | No mode for them. | Key protection is demo-grade. |
-| Accounts | Account 0 pays, on both chains. Each Bitcoin address for a request or a contact has an account of its own. | A Bitcoin payment does not say who made it. Only the address tells. |
+| Accounts | Account 0 pays, on both chains. Each Bitcoin request has an address from an account of its own. | A Bitcoin payment does not say who made it. Only the address tells. |
 | Paying through Paykit | Sign, save, then broadcast. A repeat sends the same bytes. | The app can stop at any moment, and must never pay twice. |
 | When a payment counts | Bitcoin with one confirmation, USD₮ as soon as its block is on the chain. | The defaults of Paykit's specs. Waiting for finality takes about 15 minutes on Ethereum. |
 | Worklet permissions | `wdk.config.js` lists the methods the app may call, and a test pins the list. | The worklet holds the keys. A new permission must be a deliberate change. |
+| Private Payment Lists | Hold the USD₮ address only. Bitcoin is paid through requests. | A Bitcoin payment without a request could never be credited. |
+| What counts as paid | A payment counts when Paykit confirms it and the credit is saved. For a request, only one that this install sent. | A request of another app of the user belongs to that app. |
+| Repeats | The app never pays or asks again by itself. The person does, with a new review or a new request. | A call can end without a clear answer, and a repeat could pay twice. |
+| Paykit's events | Not stored. The screens read Paykit's own lists. Events are acknowledged after everything that follows from them is saved. | Nothing would read a copy. |
+| Contact names | Stay on this phone. | They are for the person who typed them only. |
 | Pubky identity | Derived from the wallet's recovery phrase, on demand. Never stored. | One phrase restores the money and the pubky. |
 | Signing for the pubky | This app signs for the identity and approves itself. It takes the role from another device only when the person asks. | No second app is needed. Two phones that took over by themselves would do it in turns. |
 | Sign up or sign in | The person chooses. | A failed sign-in can be a lost connection, and an invite code works once. |
-| Paykit's state | One encrypted database. Its key is in the Keychain or Keystore. | The state will hold payment evidence. |
+| Paykit's state | One encrypted database. Its key is in the Keychain or Keystore. | The state holds payment evidence. |
 | Missing or damaged state | A missing key starts empty. A key that cannot be read, or a file that does not open, is an error and deletes nothing. | The file can hold the only evidence of a payment. |
 | `/pub/` files | Always read publicly, never with the session. | Paykit's contract allows it, and it needs no fallback. |
 | Current homeserver | The newest verified pkarr packet decides. If it names another homeserver, or has no `_pubky` record, the answer is "no". No packet found, a bad signature or a failed lookup is an error. | The same rule as Bitkit. An error lets Paykit ask again later. |
@@ -38,7 +43,7 @@ There is no migration from the Paykit 0.1 version.
 | Dispatch and homeserver | Staging only. | This is a demo on test networks. |
 | App identifiers | The bundle id, the `paykitwdk://` scheme and WDK's wallet id do not change. | Existing installs would no longer find their wallet. |
 
-## The four PRs
+## The PRs
 
 1. **WDK alone (done).** Remove Paykit 0.1, upgrade to Expo SDK 56
    and the latest tested WDK packages, and ship a wallet that pays
@@ -47,18 +52,20 @@ There is no migration from the Paykit 0.1 version.
    connection to a Pubky homeserver, enrolling the wallet's identity, the
    loop that keeps Paykit up to date, and a Pubky section in the You tab.
    Pubky has its own flag, separate from "onboarding complete".
-3. **WDK as Paykit's payment method (this version).** Bitcoin and test USD₮,
+3. **WDK as Paykit's payment method (done).** Bitcoin and test USD₮,
    with payment proofs ([README](../src/paykit/method/README.md)). The host loop
-   settles open payments. No screen uses it yet.
-4. **The screens.** Contacts, payment requests, payments to people, and
-   backup. It gives out Bitcoin addresses and shows what arrives there. It
-   stores Paykit's events and payment outcomes first and then acknowledges
-   them. Until then the app acknowledges none, so Paykit keeps them. The seal
-   from [DESIGN.md](DESIGN.md#the-seal) returns here.
+   settles open payments.
+4. **People (done, this version).** Contacts, one-time payment requests in
+   both directions, payments to contacts, and credits for what they pay. The
+   seal from [DESIGN.md](DESIGN.md#the-seal) is back.
+5. **Backup and restore (next).** Today a sign-out, a reinstall or a lost phone
+   loses the contacts, the requests and the record of who got which Bitcoin
+   address.
+
+After that: show Bitcoin that contacts paid, and move it to the spending
+account ([limits](PAYKIT-NOTES.md#limits-of-this-app)). Then recurring requests
+and automatic payments (Allowances).
 
 Before `src/paykit/method` moves upstream, `createPaymentMethod` should take the
 network profiles, the WDK call function and the app's hooks (spending queue,
 activity, settings) as arguments instead of importing them.
-
-Recurring requests and automatic payments (Allowances) come after these
-four.

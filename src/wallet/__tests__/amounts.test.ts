@@ -6,6 +6,7 @@ import {
   parseTypedAmount,
   parseBaseUnits,
   parseUnits,
+  toPaykitDecimal,
 } from '../amounts';
 
 describe('formatUnits', () => {
@@ -77,6 +78,11 @@ describe('asset helpers', () => {
   it('reads Paykit decimals, which have no grouping', () => {
     expect(fromPaykitDecimal('0.00001', 'btc')).toEqual({ ok: true, value: 1_000n });
     expect(fromPaykitDecimal('1,000', 'usdt')).toEqual({ ok: false, reason: 'invalid' });
+  });
+
+  it('writes Paykit decimals without grouping', () => {
+    expect(toPaykitDecimal(1_000n, 'btc')).toBe('0.00001');
+    expect(toPaykitDecimal(1_234_500_000n, 'usdt')).toBe('1234.5');
   });
 
   it('parses WDK base-unit strings', () => {

@@ -13,8 +13,8 @@
 // Review and send use the request as it was when Review was tapped (a
 // SendDraft saved with the quote), never the live inputs: a fee quoted for
 // Bitcoin must not be paired with a USD₮ amount typed while it loaded.
-// The inputs are locked while a quote or send runs, and a ref guards each
-// handler against a second tap before React re-renders.
+// The inputs are locked while a quote or send runs, and useExclusive stops a
+// second tap.
 //
 // A send that fails in a way that might have reached the network (a
 // timeout after the broadcast, see sendFailureFor) is not offered again:
@@ -23,12 +23,12 @@
 // The recipient is an address (send/AddressRecipientField). A pubky, from a
 // link or pasted, is refused there with a message that says why.
 import * as Haptics from 'expo-haptics';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { Keyboard, StyleSheet, View } from 'react-native';
 
 import { EVM_CHAIN } from '../../config/evmChain';
 import type { RootScreenProps } from '../../navigation/types';
-import { Button, SheetScreen, Text, space } from '../../ui';
+import { Button, SheetScreen, Text, space, useExclusive } from '../../ui';
 import {
   checkAffordable,
   fetchBtcFeeRate,
@@ -43,8 +43,9 @@ import {
   type SendResult,
 } from '../../wallet';
 import { AssetPicker, isPayableAsset, type PayableAsset } from './AssetPicker';
+import { OpenPaymentNotice } from './OpenPaymentNotice';
 import { AddressRecipientField } from './send/AddressRecipientField';
-import { AmountField } from './send/AmountField';
+import { AMOUNT_ERRORS, AmountField } from './send/AmountField';
 import type { SendRecipient } from './send/recipient';
 import { SendReview } from './send/SendReview';
 import { SendSuccess } from './send/SendSuccess';
@@ -57,13 +58,6 @@ type Step =
   | { name: 'review'; draft: SendDraft; quote: FeeQuote; outcomeUnknown?: boolean }
   | { name: 'sent'; draft: SendDraft; result: SendResult };
 
-const PARSE_ERRORS = {
-  empty: undefined,
-  invalid: 'Enter a number, like 0.0005 or 12.50.',
-  'too-many-decimals': 'That has more decimal places than this asset allows.',
-  ambiguous: 'Is that one or a thousand? Use a point for decimals (1.5) and leave out thousands separators.',
-} as const;
-
 export function SendScreen({ navigation, route }: RootScreenProps<'Send'>) {
   const wallet = useSend();
   const { balances, refresh } = useWalletBalances();
@@ -75,10 +69,8 @@ export function SendScreen({ navigation, route }: RootScreenProps<'Send'>) {
   /** The BTC amount Max filled in and the fee rate it was sized at; the quote reuses that rate. */
   const [maxSizing, setMaxSizing] = useState<{ amount: bigint; feeRate?: bigint }>();
   const [step, setStep] = useState<Step>({ name: 'compose' });
-  const [busy, setBusy] = useState<'max' | 'quote' | 'send' | null>(null);
+  const { running: busy, exclusive } = useExclusive<'max' | 'quote' | 'send'>();
   const [error, setError] = useState<string>();
-  /** Set synchronously at the top of each handler: a second tap before React re-renders must not run it twice. */
-  const inFlight = useRef(false);
 
   const parsed = parseTypedAmount(amountText, asset);
   const amount = parsed.ok ? parsed.value : undefined;
@@ -88,19 +80,6 @@ export function SendScreen({ navigation, route }: RootScreenProps<'Send'>) {
   const changeAsset = (next: PayableAsset) => {
     setAsset(next);
     setError(undefined);
-  };
-
-  /** Run `task` unless another one is running; `busy` drives the spinners and locks the inputs. */
-  const exclusive = async (kind: NonNullable<typeof busy>, task: () => Promise<void>) => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    setBusy(kind);
-    try {
-      await task();
-    } finally {
-      inFlight.current = false;
-      setBusy(null);
-    }
   };
 
   const onMax = () =>
@@ -165,7 +144,7 @@ export function SendScreen({ navigation, route }: RootScreenProps<'Send'>) {
     ? preQuoteProblem?.kind === 'amount' || preQuoteProblem?.kind === 'gas'
       ? undefined
       : preQuoteProblem?.message
-    : PARSE_ERRORS[parsed.reason];
+    : AMOUNT_ERRORS[parsed.reason];
   // USD₮ pays its network fee in ETH. Say so before anything is typed, so a
   // wallet with USD₮ but no ETH learns why it cannot send.
   const noGas = asset === 'usdt' && balances.eth === 0n;
@@ -246,6 +225,7 @@ export function SendScreen({ navigation, route }: RootScreenProps<'Send'>) {
           maxLoading={busy === 'max'}
           error={amountError ?? error}
         />
+        <OpenPaymentNotice asset={asset} />
         {noGas ? (
           <Text color="alert" testID="send-no-gas">
             Not enough ETH for gas. USD₮ transfers pay their network fee in {EVM_CHAIN.gasCoin}, and this wallet has none. Get some for

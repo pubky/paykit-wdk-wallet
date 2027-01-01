@@ -24,6 +24,11 @@ import { withTimeLimit } from './timeLimit';
  */
 export const LONGEST_COMPLETION_MS = 24 * 60 * 60 * 1000;
 
+/** Whether an open payment that started then may still be sent again. */
+export function mayBeSentAgain(startedAtMs: number): boolean {
+  return Date.now() - startedAtMs < LONGEST_COMPLETION_MS;
+}
+
 /** Paykit waits 30 seconds for `pay`, and 10 for a lookup. */
 const PAY_LIMIT_MS = 20_000;
 const LOOK_UP_LIMIT_MS = 8_000;
@@ -161,8 +166,9 @@ export class Payer {
   /** Asks the network, and sends the transaction again when that makes sense. Nobody waits for the sending. */
   private async progressOf(attempt: SignedAttempt, rail: PaymentRail): Promise<Progress> {
     const progress = await this.askNetwork(attempt.payment, attempt.signed, rail, LOOK_UP_LIMIT_MS);
-    const mayStillComplete = Date.now() - attempt.startedAtMs < LONGEST_COMPLETION_MS;
-    if (progress.state === 'waiting' && progress.sendAgain && mayStillComplete) void this.sendAgain(attempt, rail).catch(() => {});
+    if (progress.state === 'waiting' && progress.sendAgain && mayBeSentAgain(attempt.startedAtMs)) {
+      void this.sendAgain(attempt, rail).catch(() => {});
+    }
     return progress;
   }
 

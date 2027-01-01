@@ -1,17 +1,22 @@
 // Keeps an open wallet up to date while the app is in front: reads what comes
-// in, settles open payments, waits for more, and sends what is queued.
+// in, acts on it, settles open payments, waits for more, and sends what is queued.
 //
-// Paykit keeps its "duty" events and the outcomes of payments until the app
-// acknowledges them. This version stores neither, so it acknowledges none.
+// Paykit keeps its "duty" events until the app acknowledges them. The app stores
+// none: what it shows comes from Paykit's own lists. So it acknowledges them as
+// soon as it has stored what follows from those lists.
 import {
+  DeliveryEvent_Tags,
   FeedWake,
   PaymentStage,
+  ReconciliationFinish_Tags,
   WalletError,
   WalletError_Tags,
+  WalletEventData_Tags,
   type NativeWalletInterface,
+  type WalletEvent,
 } from '@synonymdev/react-native-paykit';
 
-import { failureFrom } from './paykitErrors';
+import { failureFrom, logPaykitError } from './paykitErrors';
 
 /** Paykit shortens this to the longest wait that the Dispatch allows, which is 25 seconds now. */
 const FEED_WAIT_SECONDS = 60;
@@ -21,13 +26,13 @@ const FIRST_FLUSH_PAUSE_MS = 60_000;
 const LONGEST_FLUSH_PAUSE_MS = 60 * 60_000;
 
 /**
- * An open payment is looked up again after this long, then after twice as long
- * each time. A new open payment starts this again. The loop checks this only
- * between waits for the feed, so a pause can be one wait longer: on a quiet feed
- * the first takes about 50 seconds.
+ * An open payment, and one to us that cannot be confirmed yet, is looked up again
+ * after this long, then after twice as long each time. A new one starts this
+ * again. The loop checks this only between waits for the feed, so a pause can be
+ * one wait longer: on a quiet feed the first takes about 50 seconds.
  */
-const FIRST_RESUME_PAUSE_MS = 30_000;
-const LONGEST_RESUME_PAUSE_MS = 10 * 60_000;
+const FIRST_PAYMENT_PAUSE_MS = 30_000;
+const LONGEST_PAYMENT_PAUSE_MS = 10 * 60_000;
 
 /** iOS gives an app about this long after it leaves the front. */
 const BACKGROUND_FLUSH_MS = 5_000;
@@ -47,8 +52,29 @@ export type FeedState = 'online' | 'offline' | 'removed' | StopReason;
 
 export type LoopWallet = Pick<
   NativeWalletInterface,
-  'receive' | 'payments' | 'resumePayments' | 'flush' | 'feedWait' | 'failedReadPauseMs'
+  | 'receive'
+  | 'finishReconciliation'
+  | 'unacknowledgedEvents'
+  | 'acknowledgeEvents'
+  | 'payments'
+  | 'resumePayments'
+  | 'flush'
+  | 'feedWait'
+  | 'failedReadPauseMs'
 >;
+
+/** What the app does with what came in. Each one can be repeated at any time. */
+export type HostDuties = {
+  /** `wholeRead` is false while Paykit still holds messages of ours back. */
+  matchOrders(wholeRead: boolean): Promise<void>;
+  /** `waits` says that a payment to us still waits for a confirmation, and `unchecked` that one was never looked at. */
+  credit(): Promise<{ waits: boolean; unchecked: boolean; changed: boolean }>;
+  /** This and `takeOutcomes` answer whether they changed something that the screens show. */
+  syncContacts(): Promise<boolean>;
+  takeOutcomes(): Promise<boolean>;
+  /** Brings the screens up to date. */
+  refresh(): Promise<void>;
+};
 
 export class HostLoop {
   private abort: AbortController | undefined;
@@ -58,15 +84,25 @@ export class HostLoop {
   private readonly flushPause = new GrowingPause(FIRST_FLUSH_PAUSE_MS, LONGEST_FLUSH_PAUSE_MS);
   /** Resume after the next whole read, also when no payment is known to be open. */
   private resumeOwed = true;
-  private readonly resumePause = new GrowingPause(FIRST_RESUME_PAUSE_MS, LONGEST_RESUME_PAUSE_MS);
+  private readonly resumePause = new GrowingPause(FIRST_PAYMENT_PAUSE_MS, LONGEST_PAYMENT_PAUSE_MS);
   /** The attempt IDs of the payments that were open at the last check. */
   private openPayments: string[] = [];
+  private resumeAsked = false;
+  private creditsWait = false;
+  /** One pass checks only a few payments to us. This says that some had no turn yet. */
+  private creditsUnchecked = false;
+  private readonly creditPause = new GrowingPause(FIRST_PAYMENT_PAUSE_MS, LONGEST_PAYMENT_PAUSE_MS);
+  /** Whether a flush has ended since the last syncContacts. It may have reached a contact. */
+  private hasFlushed = false;
+  /** Whether something has changed since the last refresh. */
+  private refreshOwed = false;
   /** Settles when no call of the loop runs any more. */
   ended: Promise<void> = Promise.resolve();
 
   /** `onState` runs when the state changes. */
   constructor(
     private readonly wallet: LoopWallet,
+    private readonly duties: HostDuties,
     private readonly onState: (state: FeedState) => void,
   ) {}
 
@@ -83,6 +119,11 @@ export class HostLoop {
   /** Ends the wait for the feed. The wallet stays open. */
   stop(): void {
     this.abort?.abort();
+  }
+
+  /** Resumes open payments when the current wait for the feed ends, which takes 25 seconds at most. */
+  resumeSoon(): void {
+    this.resumeAsked = true;
   }
 
   /** Call it when the app leaves the front. */
@@ -119,33 +160,108 @@ export class HostLoop {
 
   private async readAll(signal: AbortSignal): Promise<void> {
     let report;
-    let resumed = false;
+    let heldBack = false;
+    let hasQueued = false;
     do {
       report = await this.wallet.receive();
+      heldBack ||= report.events.some(isKeptBatchesWaiting);
     } while (report.more && !report.stopped && !signal.aborted);
 
     if (!signal.aborted) {
       this.report(report.stopped ? 'account-problem' : 'online');
-      if (!report.stopped) {
-        if (this.resumeOwed) {
-          await this.resume();
-          this.resumePause.restart();
-          resumed = true;
-        } else {
-          resumed = await this.resumeIfDue();
-        }
-      }
+      if (!report.stopped) hasQueued = await this.doDuties(heldBack);
     }
 
     // Reading can queue messages. Without news there is nothing to send, and
     // each flush asks every contact that could not be reached again.
     const position = `${report.generation}:${report.sequence}`;
-    if (resumed || position !== this.flushedAt) {
+    if (hasQueued || position !== this.flushedAt) {
       this.flushedAt = position;
       this.flushNow();
     } else {
       this.flushIfDue();
     }
+  }
+
+  /**
+   * What is due after each whole read. Like the read, it runs to its end when the
+   * loop stops. True if it queued messages that only a flush sends.
+   */
+  private async doDuties(heldBack: boolean): Promise<boolean> {
+    let hasFinished = false;
+    await this.attempt(async () => {
+      const finish = await this.wallet.finishReconciliation();
+      // Without a report there was nothing to finish.
+      hasFinished = finish.tag === ReconciliationFinish_Tags.Done && finish.inner.report !== undefined;
+    });
+    // Before the duties: what comes in during them is not acknowledged this time.
+    let events: WalletEvent[] = [];
+    await this.attempt(async () => {
+      events = await this.wallet.unacknowledgedEvents();
+    });
+
+    const hasMatched = await this.attempt(() => this.duties.matchOrders(!heldBack));
+    // What the read brought shows now, because the next steps can take long.
+    await this.refresh();
+    // Nothing is acknowledged before each payment to us was checked once.
+    const hasCredited = (await this.credit()) && !this.creditsUnchecked;
+    // The read may have brought a new payment, so start with the short pause.
+    this.creditPause.restart();
+    const hasSynced = await this.syncContacts();
+    const resumed = await this.resumeIfDue({ afterWholeRead: true });
+    const hasTaken = await this.takeOutcomes();
+    if (this.refreshOwed) await this.refresh();
+
+    const lastEvent = events.at(-1)?.id;
+    if (lastEvent && hasMatched && hasCredited && hasSynced && hasTaken) {
+      await this.attempt(() => this.wallet.acknowledgeEvents(lastEvent));
+    }
+    return hasFinished || resumed;
+  }
+
+  /** True if `duty` worked. One that failed is due again after the next read, and does not stop the others. */
+  private async attempt(duty: () => Promise<void>): Promise<boolean> {
+    try {
+      await duty();
+      return true;
+    } catch (error) {
+      // If the wallet was closed, the loop's next call says so.
+      if (!isClosed(error)) logPaykitError(error);
+      // It may have done a part of its work.
+      this.refreshOwed = true;
+      return false;
+    }
+  }
+
+  private credit(): Promise<boolean> {
+    return this.attempt(async () => {
+      // Stays true if this fails.
+      this.creditsWait = true;
+      const { waits, unchecked, changed } = await this.duties.credit();
+      this.creditsWait = waits;
+      this.creditsUnchecked = unchecked;
+      this.refreshOwed ||= changed;
+    });
+  }
+
+  private syncContacts(): Promise<boolean> {
+    this.hasFlushed = false;
+    return this.attempt(async () => {
+      const changed = await this.duties.syncContacts();
+      this.refreshOwed ||= changed;
+    });
+  }
+
+  private takeOutcomes(): Promise<boolean> {
+    return this.attempt(async () => {
+      const changed = await this.duties.takeOutcomes();
+      this.refreshOwed ||= changed;
+    });
+  }
+
+  private refresh(): Promise<boolean> {
+    this.refreshOwed = false;
+    return this.attempt(() => this.duties.refresh());
   }
 
   /**
@@ -156,10 +272,28 @@ export class HostLoop {
     while (!signal.aborted) {
       const wake = await this.wallet.feedWait(FEED_WAIT_SECONDS, { signal });
       if (wake !== FeedWake.Quiet) return;
-      // A new block brings no news on the feed.
-      if (await this.resumeIfDue()) this.flushNow();
-      else this.flushIfDue();
+      await this.doQuietDuties();
     }
+  }
+
+  /** A new block, and a contact that took our message, bring no news on the feed. */
+  private async doQuietDuties(): Promise<void> {
+    const resumed = await this.resumeIfDue();
+    if (resumed) await this.takeOutcomes();
+
+    if (this.creditsUnchecked) {
+      await this.credit();
+      this.creditPause.restart();
+    } else if (this.creditsWait && this.creditPause.isOver()) {
+      await this.credit();
+      this.creditPause.grow();
+    }
+
+    if (this.hasFlushed) await this.syncContacts();
+
+    if (this.refreshOwed) await this.refresh();
+    if (resumed) this.flushNow();
+    else this.flushIfDue();
   }
 
   /**
@@ -170,13 +304,21 @@ export class HostLoop {
    */
   private async resume(): Promise<void> {
     this.resumeOwed = false;
+    this.resumeAsked = false;
+    this.refreshOwed = true;
     // The next one tries again. If the wallet was closed, the loop's next call says so.
     await this.wallet.resumePayments().catch(() => {});
   }
 
   /** Each resume goes through every payment that Paykit keeps, so only while one is open. True if it resumed. */
-  private async resumeIfDue(): Promise<boolean> {
-    if (this.resumeOwed || !(this.resumePause.isOver() || this.resumePause.hasGrown())) return false;
+  private async resumeIfDue({ afterWholeRead = false } = {}): Promise<boolean> {
+    if (this.resumeOwed && !afterWholeRead) return false;
+    if (this.resumeOwed || this.resumeAsked) {
+      await this.resume();
+      this.resumePause.restart();
+      return true;
+    }
+    if (!(this.resumePause.isOver() || this.resumePause.hasGrown())) return false;
     const before = this.openPayments;
     this.openPayments = await this.findOpenPayments();
     // A payment that stays open for ever must not slow down a new one.
@@ -214,7 +356,12 @@ export class HostLoop {
 
   /** A message that could not be sent stays queued for the next flush. */
   private async flush(signal?: AbortSignal): Promise<void> {
-    await this.wallet.flush(signal && { signal }).catch(() => {});
+    try {
+      await this.wallet.flush(signal && { signal });
+      this.hasFlushed = true;
+    } catch {
+      // The next flush tries again.
+    }
   }
 
   private report(state: FeedState): void {
@@ -259,6 +406,11 @@ class GrowingPause {
     this.ms = ms;
     this.endsAt = performance.now() + ms;
   }
+}
+
+/** Paykit still holds back what it could not send, such as a request of ours. */
+function isKeptBatchesWaiting({ data }: WalletEvent): boolean {
+  return data.tag === WalletEventData_Tags.Delivery && data.inner.event.tag === DeliveryEvent_Tags.KeptBatchesWaiting;
 }
 
 function isClosed(error: unknown): boolean {

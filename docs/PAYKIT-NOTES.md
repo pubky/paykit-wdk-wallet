@@ -16,6 +16,9 @@ The reference for hosts is Paykit's
 - **Android: API 28 or later, 64-bit only.** An app with a lower
   `minSdkVersion` fails in the manifest merger. This app uses 29 and builds
   arm64 only.
+- **Put no `await` inside an object or array literal that is a branch of `? :` or
+  an operand of `&&`, `||` or `??`.** The Hermes compiler of React Native 0.85.3
+  can give an empty object there in Release builds. An ESLint rule reports it.
 - **No polyfills were added.** Our code needs `TextEncoder`, `TextDecoder`,
   `BigInt`, `AbortController` and a `fetch` with a streaming body, which Expo installs.
   Random bytes come from `getRandomValues` in `expo-crypto`. Jest runs on
@@ -28,6 +31,11 @@ Importing Paykit installs its native library. `jest.setup.js` replaces only
 that step and the check after it. Tests then use the package's real enums,
 records and errors. `@synonymdev` and `uniffi-bindgen-react-native` must be
 in `transformIgnorePatterns`, because they ship untranspiled modules.
+
+The package has libraries for iOS and Android only, so no Jest test can run the
+real Paykit. `twoWallets.test.ts` lets two scripted wallets ask and pay each
+other. It proves this app's code against that script. Only two devices prove the
+rest.
 
 ## Values and errors
 
@@ -149,6 +157,97 @@ is easy to get wrong:
 - **A feed wait ends after 25 seconds at most**, also when you ask for more. A
   pause that is checked between waits can take that much longer.
 
+## Contacts
+
+- **Contacts need the scope `manageContacts`.** Without it, `keepPeer` and
+  `removePeers` answer `scope_missing`. Scopes are signed when the app enrols.
+  This app has no step that adds one later, so an older install must sign out
+  and set up Pubky again.
+- **Share lists with `queueLists`, also for one contact.** It does the same as
+  `publishListTo`, and also answers the ID of the message. With that ID,
+  `messageDelivery` tells whether the contact's wallet took it.
+- **Publish each list once per launch.** The same list again sends nothing, and
+  Paykit renews it by itself.
+- **A first list that is refused is not stored.** Publish it again later.
+- **Send queued messages with `flush`.** Do not wait for it on a screen: a
+  contact that does not answer can hold it for a minute.
+
+## Requests and credits
+
+- **Save the order before you call `sendRequest`**, with a Payment Reference
+  that nothing else uses. After a crash, only the reference finds the request
+  again.
+- **An error does not always mean "not sent".** After `maybe_sent`, `Closed`, or
+  an error with a `keptBatch()`, the request may exist or go out later. Do not
+  send it again. Look for the reference in `payeeActivity()`.
+- **Not in the list is not "not sent".** It counts only after a whole read
+  without a `KeptBatchesWaiting` event, with `complete` true and `leftOut` 0.
+- **`ProofReceived` is a claim, not money.** Credit only when `confirmPayment`
+  answers a receipt ID. It answers the same one each time, so a repeat after a
+  crash is safe.
+- **Call `confirmPayment` again after a pause.** A new block is not news. Check
+  only a few payments at a time: each call can take 10 seconds, and some proofs
+  can never be checked.
+- **Stop after `maybe_credited`, `settlement_bucket_full` and
+  `payment_time_outside`.** Show what happened, and ask nothing. Try the first
+  two again only at the next start or when the record changes.
+- **A cancel can cross a payment.** That payment still counts, so credit it.
+
+## Paying a contact
+
+- **Ask for the preview first, then pay exactly that.** Give `endpoint`,
+  `listApp`, `expectedPayloadHash` and `expectedAmount` from the preview to the
+  payment. If something changed, Paykit refuses and nothing is paid.
+- **Keep `publicEndpointsConfirmed` false** if you want to pay only to private
+  lists and requests.
+- **Show every confirmation that the preview names**, and pass it back in
+  `confirmedRefusals`. Offer no payment for a kind that you do not know.
+- **Show "paid" when your payment method has it.** The call can stay open long
+  after the money moved.
+- **After any unclear answer, do not pay again.** Read `payments()` and
+  `paymentOutcomes()`, and call `resumePayments`.
+- **Save an outcome before you acknowledge it.** You cannot take an
+  acknowledgement back. The same goes for events: `acknowledgeEvents` takes the
+  ID of the last one and confirms all before it.
+- **Most of what happened is in Paykit's own lists.** So this app stores no
+  events. It acknowledges them once it has saved what follows from the lists.
+
+## Limits of this app
+
+- **Bitcoin from contacts is not in the balance, and cannot be spent here.**
+  Each Bitcoin request has an address of its own, on account 1 and up. The
+  request page says so. The recovery phrase controls the coins, at
+  `m/84'/1'/0'/0/1` and up.
+- **Only this install's own requests are credited.** The orders are in the
+  database that a sign-out deletes and a reinstall loses. A payment for an older
+  request then arrives, but the app does not show or credit it. A backup will
+  close this.
+- **Signing out does not take the shared lists back.** Contacts can still see
+  the USD₮ address. The host guide asks for a withdrawal before the app leaves.
+- **Without a request, only USD₮.** A USD₮ proof is signed by the sender, so it
+  shows who paid. A Bitcoin payment shows only its address, so Paykit opens no
+  record for it, and nobody could credit it.
+- **A manual send or a mint can disturb an open payment.** If the network does
+  not show that payment yet, the new transaction can take its coins or its
+  nonce, and the payment to the contact never arrives. Both screens say so, and
+  do not block. The notice ends after 24 hours, when this app no longer sends the
+  earlier transaction again.
+- **An earlier payment may never get a clear end.** For 24 hours the app then
+  refuses another payment without a request to the same contact. After that it
+  warns that the earlier one may have been made, and pays only if the user
+  accepts.
+- **Some requests that may be paid already cannot be paid here.** If a payment
+  was still open when its app left, Paykit refuses a new one with
+  `may_be_paid_reconcile`. The host must then call `reconcile` and
+  `resolveConfirmedAttempt`, which this app does not do.
+- **Removing a contact hides what is still open.** They can still pay an open
+  request, but the app does not see or credit it. A payment to them may still go
+  out, and the contacts do not show it. The dialog warns about both. Adding the
+  person again brings everything back into view.
+- **Contacts sync only while the app is in front.** There are no push messages.
+- **Names stay on the phone.** They are not sent to the contact or to another
+  device.
+
 ## Enrolment when the app holds the identity key
 
 `enrol.ts` runs these steps, and saves its progress between them:
@@ -187,6 +286,26 @@ The order matters:
 4. Close the database.
 5. End the homeserver session, and delete it from the phone.
 6. Delete the database and its key. Keep the signer ID.
+
+## Gaps in the Paykit binding
+
+What we missed in `@synonymdev/react-native-paykit` 0.2.0-rc22. The app works
+around each one in its own code, without a fork or a patch.
+
+| Gap | What this app does |
+|---|---|
+| Nothing says that both people have added each other | Shows "linked" once the contact's wallet has accepted a message, and keeps that. |
+| `publishListTo` answers no message ID | Uses `queueLists`, which does. |
+| The preview has no network fee | Asks WDK for an estimate. The payment sets its own fee later. |
+| `payWithoutRequest` does not stop a second payment to the same contact | Allows one call at a time for each contact, and none while an earlier payment is open or unclear. After 24 hours it asks the user instead. |
+| A new block brings no news on the feed | Calls `resumePayments` and `confirmPayment` again, with growing pauses. |
+| Paykit keeps only its duty events. A crash loses the others | Reads Paykit's lists after each read, and uses one other event only: `KeptBatchesWaiting`. |
+| `payments()` can forget a finished payment | Copies each payment to a table of its own. |
+| The outcome `Resolved` does not say how the payment ended | Goes by the payment's stage and by its own payment journal. |
+| `confirmPayment` answers undefined without a reason | Looks for a `CreditedElsewhere` notice. Without one, shows "We are checking it" and tries again later. |
+| A Bitcoin payment without a request can never be credited, not even by hand | Puts no Bitcoin address in a list, and offers only USD₮ without a request. |
+| A refusal has a code for the program and no text for the person | `paykitErrors.ts` maps the codes, and `paymentText.ts` has the sentences. |
+| No build for Node | The tests use scripted wallets. See [Jest](#jest). |
 
 ## Gaps in the Pubky binding
 

@@ -1,1 +1,1 @@
-export { createPaymentMethod } from './paymentMethod';
+export { createPaymentMethod, type JournalView } from './paymentMethod';

@@ -11,7 +11,7 @@
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { Button, RecoveryWords, Text, confirm, space, useForegroundSecret } from '../../ui';
+import { Button, ProblemText, RecoveryWords, Text, confirm, space, useForegroundSecret } from '../../ui';
 import { useWalletLifecycle } from '../../wallet';
 
 function confirmReveal(): Promise<boolean> {
@@ -51,7 +51,7 @@ export function RecoveryPhraseSection() {
       ) : (
         <Button label="Show recovery phrase" variant="secondary" compact onPress={onReveal} testID="show-phrase" />
       )}
-      {error ? <Text color="alert">{error}</Text> : null}
+      <ProblemText>{error}</ProblemText>
     </View>
   );
 }

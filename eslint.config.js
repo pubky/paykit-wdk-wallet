@@ -11,6 +11,12 @@ const noImportsMatching = (regex) => ({
   ],
 });
 
+// An object or array literal with an await of its own (not one in a function
+// inside it) that is a branch of `? :` or an operand of `&&`, `||` or `??`.
+const LITERAL_WITH_AWAIT = ':matches(ObjectExpression, ArrayExpression):has(AwaitExpression:not(:function AwaitExpression))';
+const CHOICE = ':matches(ConditionalExpression, LogicalExpression)';
+const TYPE_ASSERTION = ':matches(TSAsExpression, TSSatisfiesExpression)';
+
 module.exports = defineConfig([
   expoConfig,
   {
@@ -21,6 +27,13 @@ module.exports = defineConfig([
       // Logs end up in device logs and screenshots, and secrets (the
       // mnemonic above all) must never be printed.
       'no-console': ['error', { allow: ['warn', 'error'] }],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: `${CHOICE} > ${LITERAL_WITH_AWAIT}, ${CHOICE} > ${TYPE_ASSERTION} > ${LITERAL_WITH_AWAIT}`,
+          message: 'Hermes miscompiles an await inside this literal in Release builds. Use if/return, or await into a const first.',
+        },
+      ],
     },
   },
   {

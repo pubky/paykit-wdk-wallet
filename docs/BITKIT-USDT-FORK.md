@@ -9,8 +9,8 @@ pointed at the same copy can share it, without real money.
 > whether Bitkit can *send* USD₮ on the fork (see "Start the bundler and
 > paymaster").
 
-> **Addresses only for now.** Paying Bitkit by pubky, and payment proofs,
-> return with Paykit 0.2 ([PLAN.md](PLAN.md)).
+> **Use addresses.** This wallet can now pay contacts through Paykit 0.2, with
+> payment proofs, but nobody has tried that with Bitkit.
 
 ## What changes in this mode
 
@@ -105,8 +105,7 @@ receipt. Bitkit reads that position from a `receiptLogIndex` field, which
 its own RPC gateway adds and plain Anvil does not. The shim is a proxy that
 adds the field to every receipt and passes everything else through.
 
-Plain payments do not need the field. The shim matters once payment proofs
-return, and using it now keeps Bitkit's setup the same.
+Plain payments do not need the field. Only payment proofs do.
 
 It listens on `127.0.0.1` only, forwards only to `127.0.0.1`, and refuses
 requests from a browser. The wallet does not use it.
@@ -194,7 +193,8 @@ The wallet's address is on You > Test funds.
 - It warns when the fork's clock is more than 5 minutes from your Mac's.
   `--sync-time` moves a fork that is behind to the current time. A fork
   cannot go back: if it is ahead, restart Anvil. Plain payments do not
-  depend on the clock, but payment proofs will.
+  depend on the clock, but payments for a request do: Paykit checks when they
+  were made.
 
 Then send to an address from either app. Anvil mines each transaction as it
 arrives.

@@ -103,6 +103,21 @@ it('gives nothing out, and uses nothing up, when the chain cannot be asked', asy
   expect(await addresses.issue('ana', 'request')).toBe('address-1');
 });
 
+it('stops waiting for WDK, so that the next one can get an address', async () => {
+  const { addressAt } = source;
+  source.addressAt = () => new Promise(() => {});
+  jest.useFakeTimers();
+  try {
+    const refused = expect(addresses.issue('ana', 'request')).rejects.toThrow('Took too long');
+    await jest.advanceTimersByTimeAsync(5_000);
+    await refused;
+  } finally {
+    jest.useRealTimers();
+  }
+  source.addressAt = addressAt;
+  expect(await addresses.issue('ana', 'request')).toBe('address-1');
+});
+
 it('gives nothing out when the record cannot be saved', async () => {
   database.beforeStatement = (sql) => {
     if (sql.startsWith('INSERT')) throw new Error('database or disk is full');

@@ -5,7 +5,7 @@
 //
 // A mint that fails in a way that may have reached the network keeps the
 // button disabled (sendFailureFor): a second mint would cost gas twice.
-// A ref guards against a double tap before React re-renders.
+// useExclusive stops a double tap.
 //
 // Used on Receive (next to USD₮), on the Wallet tab when USD₮ is empty, and
 // in You &gt; Test funds. Only builds whose USD₮ comes from Aave's faucet
@@ -13,12 +13,13 @@
 // screens checks that before rendering it, with the text around it.
 // (useUsdtFaucet also refuses to mint on any other build.)
 import * as Haptics from 'expo-haptics';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { EVM_CHAIN } from '../../config/evmChain';
-import { Button, ExplorerButton, Text, space } from '../../ui';
+import { Button, ExplorerButton, Text, space, useExclusive } from '../../ui';
 import { DEFAULT_FAUCET_MINT_UNITS, formatAssetAmount, sendFailureFor, useUsdtFaucet, useWalletBalances } from '../../wallet';
+import { OpenPaymentNotice } from './OpenPaymentNotice';
 
 /** "Get 1,000 test USD₮". */
 const MINT_LABEL = `Get ${formatAssetAmount(DEFAULT_FAUCET_MINT_UNITS, 'usdt').replace(/\.00$/, '')} test USD₮`;
@@ -28,36 +29,31 @@ type GetTestUsdtButtonProps = { compact?: boolean; /** In You > Test funds, wher
 export function GetTestUsdtButton({ compact, faucetBelow }: GetTestUsdtButtonProps) {
   const faucet = useUsdtFaucet();
   const { balances, refresh } = useWalletBalances();
-  const [minting, setMinting] = useState(false);
+  const { running, exclusive } = useExclusive<'mint'>();
+  const minting = running !== null;
   const [result, setResult] = useState<{ explorerUrl?: string }>();
   const [error, setError] = useState<string>();
   const [outcomeUnknown, setOutcomeUnknown] = useState(false);
-  const inFlight = useRef(false);
 
   const noGas = balances.eth === 0n;
-  const onMint = async () => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    setMinting(true);
-    setError(undefined);
-    setResult(undefined);
-    try {
-      const minted = await faucet.mint();
-      setResult(minted);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      void refresh();
-    } catch (e) {
-      const failure = sendFailureFor(e, 'usdt');
-      setError(failure.message);
-      if (failure.outcome === 'unknown') {
-        setOutcomeUnknown(true);
+  const onMint = () =>
+    exclusive('mint', async () => {
+      setError(undefined);
+      setResult(undefined);
+      try {
+        const minted = await faucet.mint();
+        setResult(minted);
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         void refresh();
+      } catch (e) {
+        const failure = sendFailureFor(e, 'usdt');
+        setError(failure.message);
+        if (failure.outcome === 'unknown') {
+          setOutcomeUnknown(true);
+          void refresh();
+        }
       }
-    } finally {
-      inFlight.current = false;
-      setMinting(false);
-    }
-  };
+    });
 
   return (
     <View style={styles.root}>
@@ -70,6 +66,7 @@ export function GetTestUsdtButton({ compact, faucetBelow }: GetTestUsdtButtonPro
         disabled={!faucet.isReady || noGas || outcomeUnknown}
         testID="get-test-usdt"
       />
+      <OpenPaymentNotice asset="usdt" />
       {noGas && !result ? (
         <Text variant="caption" color="graphite" testID="faucet-needs-gas">
           Minting needs a little {EVM_CHAIN.gasCoin} for gas, and this wallet has none. {faucetBelow ? `Get some from the ${EVM_CHAIN.gasCoin} faucet below.` : 'Get some for your Ethereum address in You > Test funds.'}

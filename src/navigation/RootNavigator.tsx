@@ -14,6 +14,12 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { useOnboardingComplete } from '../settings/appSettings';
+import { AddContactScreen } from '../features/contacts/AddContactScreen';
+import { AskScreen } from '../features/contacts/AskScreen';
+import { ContactScreen } from '../features/contacts/ContactScreen';
+import { MyPubkyScreen } from '../features/contacts/MyPubkyScreen';
+import { PayScreen } from '../features/contacts/PayScreen';
+import { RequestScreen } from '../features/contacts/RequestScreen';
 import { ActivityDetailScreen } from '../features/wallet/ActivityDetailScreen';
 import { ReceiveScreen } from '../features/wallet/ReceiveScreen';
 import { SendScreen } from '../features/wallet/SendScreen';
@@ -87,11 +93,17 @@ export function RootNavigator() {
         <>
           <Stack.Screen name="Main" component={MainTabs} />
           <Stack.Screen name="ActivityDetail" component={ActivityDetailScreen} />
+          <Stack.Screen name="Contact" component={ContactScreen} />
+          <Stack.Screen name="Request" component={RequestScreen} />
           <Stack.Screen name="PubkySetup" component={PubkySetupScreen} />
           <Stack.Group screenOptions={{ presentation: 'modal' }}>
             <Stack.Screen name="Send" component={SendScreen} />
             <Stack.Screen name="Receive" component={ReceiveScreen} />
             <Stack.Screen name="ScanQr" component={ScanQrScreen} />
+            <Stack.Screen name="AddContact" component={AddContactScreen} />
+            <Stack.Screen name="MyPubky" component={MyPubkyScreen} />
+            <Stack.Screen name="Ask" component={AskScreen} />
+            <Stack.Screen name="Pay" component={PayScreen} />
           </Stack.Group>
         </>
       ) : (

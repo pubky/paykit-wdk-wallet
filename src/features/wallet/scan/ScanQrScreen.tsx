@@ -1,6 +1,6 @@
-// Scan a code (modal): a payment link, or a Bitcoin / Ethereum test
-// address. It goes to Send; see ./parseScannedCode.ts for what is accepted
-// and why.
+// Scan a code (modal): a payment link or a Bitcoin / Ethereum test address
+// goes to Send, and a pubky to Add contact. See ./parseScannedCode.ts for what
+// is accepted and why.
 //
 // Three ways in, because simulators have no camera (the iOS simulator
 // shows a black preview):
@@ -12,15 +12,14 @@
 // Everything scanned is untrusted and never logged. Nothing is paid from
 // here: Send opens with the recipient filled in, and the person still
 // chooses the amount and reviews the fee.
-import * as Clipboard from 'expo-clipboard';
 import { CameraView, scanFromURLAsync, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { useRef, useState } from 'react';
-import { Linking, Pressable, StyleSheet, View } from 'react-native';
+import { Linking, StyleSheet, View } from 'react-native';
 
 import { BTC_CHAIN } from '../../../config/btcChain';
 import type { RootScreenProps } from '../../../navigation/types';
-import { Button, Input, SheetScreen, Text, colors, radii, space } from '../../../ui';
+import { Button, Input, PasteButton, ProblemText, SheetScreen, Text, colors, radii, space } from '../../../ui';
 import { parseScannedCode } from './parseScannedCode';
 
 export function ScanQrScreen({ navigation }: RootScreenProps<'ScanQr'>) {
@@ -36,7 +35,8 @@ export function ScanQrScreen({ navigation }: RootScreenProps<'ScanQr'>) {
       setError(code.message);
       return false;
     }
-    navigation.replace('Send', { to: code.to, asset: code.asset });
+    if (code.kind === 'contact') navigation.replace('AddContact', { pubky: code.pubky });
+    else navigation.replace('Send', { to: code.to, asset: code.asset });
     return true;
   };
 
@@ -49,9 +49,8 @@ export function ScanQrScreen({ navigation }: RootScreenProps<'ScanQr'>) {
     }
   };
 
-  const onPaste = async () => {
-    const text = await Clipboard.getStringAsync();
-    setPasted(text.trim());
+  const changePasted = (text: string) => {
+    setPasted(text);
     setError(undefined);
   };
 
@@ -74,33 +73,20 @@ export function ScanQrScreen({ navigation }: RootScreenProps<'ScanQr'>) {
       <View style={styles.body}>
         <CameraArea permission={permission} onRequest={requestPermission} onScanned={onScanned} />
 
-        {error ? (
-          <Text color="alert" testID="scan-error">
-            {error}
-          </Text>
-        ) : null}
+        <ProblemText testID="scan-error">{error}</ProblemText>
 
         <Button label="Choose a photo of a code" variant="secondary" onPress={onPhoto} testID="scan-photo" />
 
         <Input
           label="Or paste a code"
           value={pasted}
-          onChangeText={(text) => {
-            setPasted(text);
-            setError(undefined);
-          }}
-          placeholder={`${BTC_CHAIN.bech32Prefix}… or 0x…`}
+          onChangeText={changePasted}
+          placeholder={`${BTC_CHAIN.bech32Prefix}…, 0x… or a pubky`}
           mono
           multiline
           blurOnSubmit
           returnKeyType="done"
-          accessory={
-            <Pressable accessibilityRole="button" accessibilityLabel="Paste" onPress={onPaste} hitSlop={8} testID="scan-paste">
-              <Text variant="bodyStrong" color="seal">
-                Paste
-              </Text>
-            </Pressable>
-          }
+          accessory={<PasteButton onPaste={changePasted} testID="scan-paste" />}
           testID="scan-text"
         />
         <Button label="Continue" onPress={() => handle(pasted)} disabled={!pasted.trim()} testID="scan-continue" />
@@ -148,7 +134,7 @@ function CameraArea({ permission, onRequest, onScanned }: CameraAreaProps) {
       <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={onScanned} />
       <View style={styles.frame} pointerEvents="none" />
       <Text variant="caption" color="sheet" style={styles.cameraHint}>
-        Point at a payment address.
+        Point at a payment address or a pubky.
       </Text>
     </View>
   );
