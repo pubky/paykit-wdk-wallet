@@ -170,7 +170,7 @@ export function useActivity(options: { pollMs?: number } = {}): WalletActivity {
       await Promise.all([
         retryIfElectrumDropped(() => extension().getTransfers({ limit: BTC_HISTORY_FETCH_LIMIT }))
           .then((transfers) => {
-            lastFetched.btc = newestItems(parseBtcTransfers(transfers, 0), HISTORY_LIMIT);
+            lastFetched.btc = newestItems(parseBtcTransfers(transfers), HISTORY_LIMIT);
             setBtcItems(lastFetched.btc);
             track('btc', true);
           })

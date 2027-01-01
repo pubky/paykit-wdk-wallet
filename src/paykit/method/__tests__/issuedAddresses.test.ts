@@ -30,15 +30,20 @@ it('gives each payer another address, and never the spending account’s', async
 });
 
 it('remembers who got an address', async () => {
-  await addresses.issue('ana', 'request 7');
-  expect(addresses.wasIssuedTo('ana', 'script of address-1')).toBe(true);
-  expect(addresses.wasIssuedTo('ben', 'script of address-1')).toBe(false);
-  expect(addresses.wasIssuedTo('ana', 'script of address-2')).toBe(false);
+  await addresses.issue('ana', 'list');
+  expect(addresses.wasGivenInList('ana', 'script of address-1')).toBe(true);
+  expect(addresses.wasGivenInList('ben', 'script of address-1')).toBe(false);
+  expect(addresses.wasGivenInList('ana', 'script of address-2')).toBe(false);
   expect(database.get('SELECT account_index, address, purpose FROM issued_addresses')).toEqual({
     account_index: 1,
     address: 'address-1',
-    purpose: 'request 7',
+    purpose: 'list',
   });
+});
+
+it('tells the address of a request from one in a list', async () => {
+  await addresses.issue('ana', 'request');
+  expect(addresses.wasGivenInList('ana', 'script of address-1')).toBe(false);
 });
 
 it('never gives an address twice, also after the database was deleted', async () => {
@@ -56,8 +61,8 @@ it('goes on after the highest record when the setting is lost', async () => {
 
 it('skips an address that was used on the chain', async () => {
   used = new Set(['address-1', 'address-2']);
-  expect(await addresses.issue('ana', 'request')).toBe('address-3');
-  expect(addresses.wasIssuedTo('ana', 'script of address-1')).toBe(false);
+  expect(await addresses.issue('ana', 'list')).toBe('address-3');
+  expect(addresses.wasGivenInList('ana', 'script of address-1')).toBe(false);
 });
 
 it('gives nothing out, and uses nothing up, when the chain cannot be asked', async () => {

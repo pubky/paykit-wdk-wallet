@@ -8,7 +8,7 @@ import {
 import { AAVE_FAUCET_FUNDING, EVM_CHAIN, evmChainFromEnv } from '../evmChain';
 import { withEvmChain } from './withEnv';
 
-// USD₮0 on Arbitrum One, in lowercase, exactly as Bitkit publishes it.
+// USD₮0 on Arbitrum One.
 const USDT0 = '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9';
 
 describe('evmChainFromEnv', () => {
@@ -18,13 +18,11 @@ describe('evmChainFromEnv', () => {
         id: 'sepolia',
         chainId: 11155111,
         rpc: SEPOLIA_RPC,
-        // Checksum form: it goes into the published endpoint payload as written.
         usdtToken: '0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0',
         explorer: SEPOLIA_EXPLORER,
         activityApi: SEPOLIA_BLOCKSCOUT_API,
         endpointId: 'usdt-sepolia-address',
         funding: { kind: 'aave-faucet', ethFaucetUrl: SEPOLIA_ETH_FAUCET_URL, testNetwork: 'Sepolia' },
-        paymentTime: 'slot-bound',
         buildSwitch: undefined,
         // These key WDK's balance cache: changing them would orphan existing installs' balances.
         ethAssetId: 'eth-sepolia',
@@ -57,7 +55,6 @@ describe('evmChainFromEnv', () => {
       activityApi: undefined,
       endpointId: 'usdt-arbitrum-address',
       funding: { kind: 'anvil-fork' },
-      paymentTime: 'block-timestamp',
       buildSwitch: 'EXPO_PUBLIC_EVM_CHAIN=arbitrum-fork',
       ethAssetId: 'eth-arbitrum-fork',
       usdtAssetId: 'usdt-arbitrum-fork',

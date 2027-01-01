@@ -4,7 +4,7 @@ import { MUTINYNET_API, MUTINYNET_ELECTRUM, MUTINYNET_FAUCET_URL } from '../chai
 describe('btcChainFromEnv', () => {
   it('runs on Mutinynet when the variable is unset or empty', () => {
     for (const value of [undefined, '']) {
-      expect(btcChainFromEnv(value)).toMatchObject({ id: 'mutinynet', wdkNetwork: 'testnet', bech32Prefix: 'tb1', proofFormat: 'paykit-wdk' });
+      expect(btcChainFromEnv(value)).toMatchObject({ id: 'mutinynet', wdkNetwork: 'testnet', bech32Prefix: 'tb1' });
     }
     expect(btcChainFromEnv(undefined)).toMatchObject({
       electrum: MUTINYNET_ELECTRUM,
@@ -27,7 +27,6 @@ describe('btcChainFromEnv', () => {
       pendingUntil: 'the next block, which comes only when someone mines one',
       endpointId: 'btc-regtest-p2wpkh',
       bech32Prefix: 'bcrt1',
-      proofFormat: 'bitkit',
       assetId: 'btc-regtest',
     });
   });

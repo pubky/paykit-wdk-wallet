@@ -1,9 +1,8 @@
 // Keeps an open wallet up to date while the app is in front: reads what comes
-// in, waits for more, and sends what is queued.
+// in, settles open payments, waits for more, and sends what is queued.
 //
-// Paykit keeps its "duty" events until the app acknowledges them. This version
-// stores no events, so it acknowledges none. A wallet that pays must also call
-// resumePayments, after the first whole read and before flush.
+// Paykit keeps its "duty" events and the outcomes of payments until the app
+// acknowledges them. This version stores neither, so it acknowledges none.
 import {
   FeedWake,
   WalletError,
@@ -36,7 +35,7 @@ export type StopReason =
 /** How the last read went. Only `removed` is final: the loop goes on after all others. */
 export type FeedState = 'online' | 'offline' | 'removed' | StopReason;
 
-export type LoopWallet = Pick<NativeWalletInterface, 'receive' | 'flush' | 'feedWait' | 'failedReadPauseMs'>;
+export type LoopWallet = Pick<NativeWalletInterface, 'receive' | 'resumePayments' | 'flush' | 'feedWait' | 'failedReadPauseMs'>;
 
 export class HostLoop {
   private abort: AbortController | undefined;
@@ -49,9 +48,10 @@ export class HostLoop {
   /** Settles when no call of the loop runs any more. */
   ended: Promise<void> = Promise.resolve();
 
-  /** `onState` runs when the state changes. */
+  /** `hasOpenPayments` says whether a payment still waits for its outcome. `onState` runs when the state changes. */
   constructor(
     private readonly wallet: LoopWallet,
+    private readonly hasOpenPayments: () => boolean,
     private readonly onState: (state: FeedState) => void,
   ) {}
 
@@ -106,6 +106,11 @@ export class HostLoop {
       report = await this.wallet.receive();
     } while (report.more && !report.stopped && !signal.aborted);
 
+    if (!signal.aborted) {
+      this.report(report.stopped ? 'account-problem' : 'online');
+      if (!report.stopped) await this.resumePayments();
+    }
+
     // Reading can queue messages. Without news there is nothing to send, and
     // each flush asks every contact that could not be reached again.
     const position = `${report.generation}:${report.sequence}`;
@@ -115,7 +120,6 @@ export class HostLoop {
     } else {
       this.flushIfDue();
     }
-    if (!signal.aborted) this.report(report.stopped ? 'account-problem' : 'online');
   }
 
   /**
@@ -126,7 +130,28 @@ export class HostLoop {
     while (!signal.aborted) {
       const wake = await this.wallet.feedWait(FEED_WAIT_SECONDS, { signal });
       if (wake !== FeedWake.Quiet) return;
+      // A new block brings no news on the feed.
+      if (this.paymentsAreOpen()) await this.resumePayments();
       this.flushIfDue();
+    }
+  }
+
+  /**
+   * Paykit asks the payment method about each open payment, and sends the proof
+   * of one that is settled. It repeats no payment before the feed was read to its
+   * end. Like a read, this runs to its end when the loop stops.
+   */
+  private async resumePayments(): Promise<void> {
+    // The next one tries again. If the wallet was closed, the loop's next call says so.
+    await this.wallet.resumePayments().catch(() => {});
+  }
+
+  private paymentsAreOpen(): boolean {
+    try {
+      return this.hasOpenPayments();
+    } catch {
+      // The database failed or was closed. Paykit uses the same one, and reports it.
+      return false;
     }
   }
 

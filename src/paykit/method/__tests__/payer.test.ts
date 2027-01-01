@@ -2,6 +2,8 @@
 // and open again, as after a crash.
 import { MethodError, MethodOutcome, MethodOutcome_Tags } from '@synonymdev/react-native-paykit';
 
+import { sentTransactions } from '../../../wallet/sentTransactions';
+import { inSpendingTurn } from '../../../wallet/spendingQueue';
 import { makeTemporaryFolder, openNodeDatabase, type NodeDatabase } from '../../store/__tests__/nodeDatabase';
 import { AttemptJournal } from '../attemptJournal';
 import { Payer } from '../payer';
@@ -115,6 +117,27 @@ describe('pay', () => {
     expect(await resultOf(payer.pay(paymentFor('2', 'usdt-test')))).toBe('Paid');
     await jest.advanceTimersByTimeAsync(20_000);
     await stuck;
+  });
+
+  it('shows the payment in Activity, also when the broadcast failed, but not one that was never sent', async () => {
+    rail.network = async () => PAID;
+    rail.broadcasting = async () => {
+      throw new Error('connection lost');
+    };
+    await payer.pay(paymentFor('shown'));
+    rail.signing = async () => {
+      throw new Error('no money');
+    };
+    await resultOf(payer.pay(paymentFor('not-shown')));
+    expect(sentTransactions()[0]).toMatchObject({
+      chain: 'bitcoin',
+      asset: 'btc',
+      direction: 'out',
+      hash: 'tx-shown',
+      counterpartyAddress: 'address-shown',
+      amount: 2n ** 70n,
+      status: 'pending',
+    });
   });
 
   it('refuses while an earlier payment is open, and goes on when that is settled', async () => {
@@ -276,6 +299,35 @@ describe('lookUp', () => {
     await leaveSigned('1');
     payer = new Payer(journal, [new FakeRail('usdt-test')]);
     expect(await resultOf(payer.lookUp('1'))).toBe('Pending');
+  });
+});
+
+describe('with a send from the Send screen', () => {
+  it('waits for that send, and the next send waits for the payment', async () => {
+    rail.network = async () => PAID;
+    let finishSend = () => {};
+    const send = inSpendingTurn('bitcoin', () => new Promise<void>((resolve) => (finishSend = resolve)));
+    const result = resultOf(payer.pay(paymentFor('1')));
+    const nextSend = inSpendingTurn('bitcoin', async () => void rail.calls.push('next send'));
+    await settle();
+    expect(rail.calls).toEqual([]);
+    finishSend();
+    await Promise.all([send, nextSend]);
+    expect(await result).toBe('Paid');
+    expect(rail.calls).toEqual(['sign 1', 'broadcast raw-1', 'progress tx-1', 'next send']);
+  });
+
+  it('gives up after 20 seconds, and does not pay when that send ends later', async () => {
+    let finishSend = () => {};
+    const send = inSpendingTurn('bitcoin', () => new Promise<void>((resolve) => (finishSend = resolve)));
+    const result = resultOf(payer.pay(paymentFor('1')));
+    await jest.advanceTimersByTimeAsync(20_000);
+    expect(await result).toBe('NotSubmitted');
+    finishSend();
+    await send;
+    await settle();
+    expect(rail.calls).toEqual([]);
+    expect(await resultOf(payer.lookUp('1'))).toBe('Failed');
   });
 });
 

@@ -8,8 +8,8 @@
 //
 // The profile holds everything that differs between the two: WDK's network
 // name, the Electrum server, the esplora API and explorer, the address
-// prefix, the Paykit endpoint id and the payment proof format. The EVM
-// chain is a separate switch (./evmChain.ts, EXPO_PUBLIC_EVM_CHAIN).
+// prefix and the Paykit endpoint id. The EVM chain is a separate switch
+// (./evmChain.ts, EXPO_PUBLIC_EVM_CHAIN).
 //
 // Expo inlines EXPO_PUBLIC_* variables into the JS bundle. To switch
 // chains, restart Metro with the new value (Debug), or rebuild the app
@@ -64,17 +64,10 @@ export type BtcChainProfile = {
   /** Block explorer base: `/tx/<txid>` and `/address/<address>`. */
   readonly explorer: string;
   readonly funding: BtcFunding;
-  /** The Paykit endpoint id for our P2WPKH address; unused until Paykit is back. */
+  /** The Paykit endpoint id for our P2WPKH address. */
   readonly endpointId: BtcEndpointId;
   /** Bech32 human-readable part plus separator: the only addresses this wallet pays. */
   readonly bech32Prefix: string;
-  /**
-   * The Bitcoin payment proof this wallet sends; unused
-   * until Paykit is back.
-   * Our own format names Mutinynet, so only a 'paykit-wdk' build also reads
-   * it; every build reads Bitkit's.
-   */
-  readonly proofFormat: 'paykit-wdk' | 'bitkit';
   /** WDK's asset id; it keys WDK's balance cache. */
   readonly assetId: string;
   /**
@@ -105,7 +98,6 @@ const MUTINYNET: BtcChainProfile = {
   funding: { kind: 'faucet', url: MUTINYNET_FAUCET_URL },
   endpointId: 'btc-mutinynet-p2wpkh',
   bech32Prefix: 'tb1',
-  proofFormat: 'paykit-wdk',
   assetId: 'btc-mutinynet',
   buildSwitch: undefined,
   // Mutinynet makes a block every 30 s.
@@ -128,7 +120,6 @@ const BITKIT_REGTEST: BtcChainProfile = {
   // Bitkit's own id for this endpoint, so each wallet finds the other's address.
   endpointId: 'btc-regtest-p2wpkh',
   bech32Prefix: 'bcrt1',
-  proofFormat: 'bitkit',
   assetId: 'btc-regtest',
   buildSwitch: 'EXPO_PUBLIC_BTC_CHAIN=bitkit-regtest',
   // Blocktank's staging regtest mines only when asked (scripts/fund-btc.mjs

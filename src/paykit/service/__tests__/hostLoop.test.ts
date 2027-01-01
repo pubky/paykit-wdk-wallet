@@ -9,8 +9,9 @@ const settle = () => jest.advanceTimersByTimeAsync(0);
 function setUp() {
   const wallet = new FakeWallet();
   const states: FeedState[] = [];
-  const loop = new HostLoop(wallet, (state) => states.push(state));
-  return { wallet, states, loop };
+  const hasOpenPayments = jest.fn(() => false);
+  const loop = new HostLoop(wallet, hasOpenPayments, (state) => states.push(state));
+  return { wallet, states, hasOpenPayments, loop };
 }
 
 async function setUpWaiting() {
@@ -29,7 +30,7 @@ describe('reading', () => {
     const { wallet, states, loop } = setUp();
     loop.start();
     await settle();
-    expect(wallet.calls).toEqual(['flush', 'receive', 'flush', 'feedWait']);
+    expect(wallet.calls).toEqual(['flush', 'receive', 'resumePayments', 'flush', 'feedWait']);
     expect(wallet.feedWait).toHaveBeenCalledWith(60, { signal: expect.anything() });
     expect(states).toEqual(['online']);
   });
@@ -39,7 +40,7 @@ describe('reading', () => {
     wallet.reads.push(report({ sequence: 2n, more: true }), report({ sequence: 3n, more: true }), report({ sequence: 4n }));
     wallet.wake(FeedWake.Ready);
     await settle();
-    expect(wallet.calls).toEqual(['receive', 'receive', 'receive', 'flush', 'feedWait']);
+    expect(wallet.calls).toEqual(['receive', 'receive', 'receive', 'resumePayments', 'flush', 'feedWait']);
     loop.stop();
   });
 
@@ -60,7 +61,7 @@ describe('reading', () => {
     wallet.reads.push(report(position));
     wallet.wake(FeedWake.Ready);
     await settle();
-    expect(wallet.calls).toEqual(['receive', 'flush', 'feedWait']);
+    expect(wallet.calls).toEqual(['receive', 'resumePayments', 'flush', 'feedWait']);
   });
 
   it('does not wait for a slow flush', async () => {
@@ -82,7 +83,7 @@ describe('after a wait', () => {
     const { wallet } = await setUpWaiting();
     wallet.wake(wake);
     await settle();
-    expect(wallet.calls).toEqual(['receive', 'feedWait']);
+    expect(wallet.calls).toEqual(['receive', 'resumePayments', 'feedWait']);
   });
 
   it('Quiet waits again', async () => {
@@ -90,6 +91,44 @@ describe('after a wait', () => {
     wallet.wake(FeedWake.Quiet);
     await settle();
     expect(wallet.calls).toEqual(['feedWait']);
+  });
+});
+
+describe('open payments', () => {
+  it('are settled before the flush, which waits for them', async () => {
+    const { wallet, loop } = setUp();
+    let finish = (_: never[]) => {};
+    wallet.resumePayments.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    loop.start();
+    await settle();
+    expect(wallet.calls).toEqual(['flush', 'receive']);
+    finish([]);
+    await settle();
+    expect(wallet.calls).toEqual(['flush', 'receive', 'flush', 'feedWait']);
+  });
+
+  it('are looked up after each quiet wait, until there are none', async () => {
+    const { wallet, hasOpenPayments } = await setUpWaiting();
+    hasOpenPayments.mockReturnValueOnce(true);
+    wallet.wake(FeedWake.Quiet);
+    await settle();
+    wallet.wake(FeedWake.Quiet);
+    await settle();
+    expect(wallet.calls).toEqual(['resumePayments', 'feedWait', 'feedWait']);
+  });
+
+  it('end nothing when they cannot be settled or counted', async () => {
+    const { wallet, states, hasOpenPayments } = await setUpWaiting();
+    wallet.resumePayments.mockRejectedValue(new WalletError.RetryLater(failure('transport_no_answer')));
+    wallet.wake(FeedWake.Ready);
+    await settle();
+    hasOpenPayments.mockImplementationOnce(() => {
+      throw new StorageError.Unavailable();
+    });
+    wallet.wake(FeedWake.Quiet);
+    await settle();
+    expect(wallet.calls).toEqual(['receive', 'feedWait', 'feedWait']);
+    expect(states).toEqual(['online']);
   });
 });
 
@@ -132,7 +171,7 @@ describe('without news', () => {
     await jest.advanceTimersByTimeAsync(MINUTE);
     wallet.wake(FeedWake.ReadLater);
     await settle();
-    expect(wallet.calls).toEqual(['receive', 'flush', 'feedWait']);
+    expect(wallet.calls).toEqual(['receive', 'resumePayments', 'flush', 'feedWait']);
   });
 });
 
@@ -152,7 +191,7 @@ describe('after a failed read', () => {
     await jest.advanceTimersByTimeAsync(999);
     expect(wallet.calls).toEqual(['receive']);
     await jest.advanceTimersByTimeAsync(1);
-    expect(wallet.calls).toEqual(['receive', 'receive', 'flush', 'feedWait']);
+    expect(wallet.calls).toEqual(['receive', 'receive', 'resumePayments', 'flush', 'feedWait']);
     expect(states).toEqual(['online', state, 'online']);
 
     wallet.wake(FeedWake.Ready);
@@ -224,7 +263,7 @@ describe('in the background', () => {
 
     finishRead(report());
     await settle();
-    expect(wallet.calls).toEqual(['receive', 'flush', 'receive', 'feedWait']);
+    expect(wallet.calls).toEqual(['receive', 'flush', 'receive', 'resumePayments', 'feedWait']);
   });
 });
 

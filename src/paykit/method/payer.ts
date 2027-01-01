@@ -9,7 +9,9 @@
 // fails at the save, and sends nothing.
 import { MethodError, MethodOutcome } from '@synonymdev/react-native-paykit';
 
-import { createSerialQueue, type SerialQueue } from '../homeserver/serialQueue';
+import { ASSETS } from '../../wallet/assets';
+import { recordSentTransaction } from '../../wallet/sentTransactions';
+import { inSpendingTurn } from '../../wallet/spendingQueue';
 import type { Attempt, AttemptJournal } from './attemptJournal';
 import type { Payment, PaymentRail, SignedTransaction } from './rail';
 import { withTimeLimit } from './timeLimit';
@@ -20,7 +22,7 @@ const LOOK_UP_LIMIT_MS = 8_000;
 const PROGRESS_PAUSE_MS = 3_000;
 
 export class Payer {
-  private readonly rails: Map<string, { rail: PaymentRail; inTurn: SerialQueue }>;
+  private readonly rails: Map<string, PaymentRail>;
   /** The attempts that a `pay` of this object is working on. */
   private readonly running = new Set<string>();
 
@@ -28,7 +30,7 @@ export class Payer {
     private readonly journal: AttemptJournal,
     rails: readonly PaymentRail[],
   ) {
-    this.rails = new Map(rails.map((rail) => [rail.identifier, { rail, inTurn: createSerialQueue() }]));
+    this.rails = new Map(rails.map((rail) => [rail.identifier, rail]));
   }
 
   /** Pays on the rail that `payment.endpoint` names. An attempt that is already known is only looked up. */
@@ -37,15 +39,15 @@ export class Payer {
     // No await between this lookup and the insert, or two calls could both start the attempt.
     const known = this.find(attemptId);
     if (known) return this.outcomeOf(known);
-    const entry = this.rails.get(endpoint);
-    if (!entry) throw notSubmitted('this app does not pay this endpoint');
+    const rail = this.rails.get(endpoint);
+    if (!rail) throw notSubmitted('this app does not pay this endpoint');
 
     // The wait for this payment's turn counts too.
     const timeLeft = startClock(PAY_LIMIT_MS);
     this.running.add(attemptId);
     try {
       this.journal.start(payment);
-      return await entry.inTurn(() => this.signSendAndWait(payment, entry.rail, timeLeft));
+      return await takeTurn(rail, timeLeft, () => this.signSendAndWait(payment, rail, timeLeft));
     } catch (error) {
       return this.giveUp(attemptId, error);
     } finally {
@@ -71,7 +73,9 @@ export class Payer {
     this.journal.saveSigned(payment.attemptId, signed);
 
     // Not a failure when this throws: the transaction may have gone out.
-    await withTimeLimit(timeLeft(), () => rail.broadcast(signed)).catch(() => {});
+    await withTimeLimit(timeLeft(), () => rail.broadcast(signed))
+      .finally(() => showInActivity(payment, signed, rail))
+      .catch(() => {});
 
     let outcome = await this.askNetwork(payment, signed, rail, timeLeft());
     while (isPending(outcome) && timeLeft() > PROGRESS_PAUSE_MS) {
@@ -116,7 +120,7 @@ export class Payer {
     }
 
     // A build for another network cannot say anything about this payment.
-    const rail = this.rails.get(endpoint)?.rail;
+    const rail = this.rails.get(endpoint);
     if (!rail) return new MethodOutcome.Pending();
     const timeLeft = startClock(LOOK_UP_LIMIT_MS);
     const outcome = await this.askNetwork(attempt.payment, attempt.signed, rail, timeLeft());
@@ -163,6 +167,39 @@ export class Payer {
 function startClock(limitMs: number): () => number {
   const end = performance.now() + limitMs;
   return () => end - performance.now();
+}
+
+/**
+ * Waits until nothing else spends from the rail's account, but no longer than
+ * the time left: a send from the Send screen has no time limit.
+ */
+function takeTurn<T>(rail: PaymentRail, timeLeft: () => number, work: () => Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const tooLate = () => notSubmitted('another payment is still being made');
+    const timer = setTimeout(() => reject(tooLate()), timeLeft());
+    inSpendingTurn(ASSETS[rail.asset].chain, async () => {
+      clearTimeout(timer);
+      // The attempt was given up, so it must not start now.
+      if (timeLeft() <= 0) throw tooLate();
+      return work();
+    }).then(resolve, reject);
+  });
+}
+
+/** Activity shows the payment from now on, before a history server lists it. */
+function showInActivity({ address, amount }: Payment, { id }: SignedTransaction, { asset }: PaymentRail): void {
+  const { chain } = ASSETS[asset];
+  recordSentTransaction({
+    id: `${chain}:${id}:local:${asset}`,
+    chain,
+    asset,
+    direction: 'out',
+    amount,
+    hash: id,
+    counterpartyAddress: address,
+    timestamp: Date.now(),
+    status: 'pending',
+  });
 }
 
 function paid(proof: Record<string, string>, paidAtMs: number | undefined): MethodOutcome {

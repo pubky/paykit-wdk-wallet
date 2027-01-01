@@ -9,6 +9,9 @@ import type { SqlDatabase } from '../store';
 // Not from ../store: that loads expo-sqlite, which unit tests do not have.
 import { withStorageErrors } from '../store/storageErrors';
 
+/** What an address is given out in: one Payment Request, or one version of a Private Payment List. */
+export type AddressPurpose = 'request' | 'list';
+
 /** What issuing needs to know about addresses. */
 export type AddressSource = {
   /** The address of a Bitcoin account. */
@@ -39,10 +42,10 @@ export class IssuedAddresses {
   }
 
   /**
-   * A new address for one payment of `payer`, a bare z-base-32 pubky. `purpose`
-   * says what it is for. The record is on disk when this returns.
+   * A new address for one payment of `payer`, a bare z-base-32 pubky. The
+   * record is on disk when this returns.
    */
-  issue(payer: string, purpose: string): Promise<string> {
+  issue(payer: string, purpose: AddressPurpose): Promise<string> {
     return this.inTurn(async () => {
       for (;;) {
         const accountIndex = this.highestIndex() + 1;
@@ -58,11 +61,12 @@ export class IssuedAddresses {
     });
   }
 
-  /** Whether the address with this output script was given to `payer`. */
-  wasIssuedTo(payer: string, script: string): boolean {
-    return withStorageErrors(
-      () => this.database.get('SELECT 1 FROM issued_addresses WHERE script = ? AND payer = ?', [script, payer]) !== undefined,
+  /** Whether the address with this output script was given to `payer` in a Private Payment List. */
+  wasGivenInList(payer: string, script: string): boolean {
+    const row = withStorageErrors(() =>
+      this.database.get(`SELECT 1 FROM issued_addresses WHERE script = ? AND payer = ? AND purpose = 'list'`, [script, payer]),
     );
+    return row !== undefined;
   }
 
   /** Account 0 is the spending account, so the first address is that of account 1. */
@@ -73,7 +77,7 @@ export class IssuedAddresses {
     return Math.max(row?.highest ?? 0, getHighestIssuedAddress());
   }
 
-  private record(accountIndex: number, address: string, payer: string, purpose: string): void {
+  private record(accountIndex: number, address: string, payer: string, purpose: AddressPurpose): void {
     const script = this.source.scriptOf(address);
     withStorageErrors(() =>
       this.database.run(

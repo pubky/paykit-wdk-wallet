@@ -1,5 +1,5 @@
 import { EVM_CHAIN } from '../../../config/evmChain';
-import { erc20PaymentTypedData } from '../../../wallet/erc20PaymentProof';
+import { erc20PaymentTypedData } from '../usdt/proof';
 import {
   addressAt,
   sendBitcoinTransaction,

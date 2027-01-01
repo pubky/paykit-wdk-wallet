@@ -6,11 +6,15 @@ import {
   LeaveOutcome,
   StorageError,
   WalletError,
+  WalletHost,
   type NativeWalletInterface,
   type WalletHomeserver,
 } from '@synonymdev/react-native-paykit';
 
+import { BTC_CHAIN } from '../../../config/btcChain';
+import { EVM_CHAIN } from '../../../config/evmChain';
 import { clearSetUpPubky, getSetUpPubky, saveSetUpPubky } from '../../../settings/appSettings';
+import { AttemptJournal } from '../../method/attemptJournal';
 import { openNodeDatabase } from '../../store/__tests__/nodeDatabase';
 import type { SqlDatabase } from '../../store';
 import { EnrolmentRecords } from '../enrolmentRecord';
@@ -95,6 +99,10 @@ jest.mock('react-native-mmkv', () => ({
 jest.mock('expo-crypto', () => ({
   getRandomValues: (bytes: Uint8Array<ArrayBuffer>) => globalThis.crypto.getRandomValues(bytes),
 }));
+
+// The wallet's accounts. No test here pays.
+jest.mock('@tetherto/wdk-react-native-core', () => ({ BaseAsset: class {} }));
+jest.mock('../../../../node_modules/@tetherto/wdk-react-native-core/src/services/accountService', () => ({ AccountService: {} }));
 
 jest.mock('../../store', () => ({
   SqliteWalletStore: jest.fn(),
@@ -349,6 +357,27 @@ describe('a wallet that is open', () => {
     await settle();
     expect(wallet().isWaiting).toBe(true);
     expect(wallet().shutdown).not.toHaveBeenCalled();
+  });
+
+  it('pays through WDK, and settles an open payment while the feed is quiet', async () => {
+    const { wallet } = await setUpReady();
+    const [, , method, declaration, endpoints] = jest.mocked(WalletHost).mock.lastCall ?? [];
+    expect(endpoints?.map(({ identifier }) => identifier)).toEqual([BTC_CHAIN.endpointId, EVM_CHAIN.endpointId]);
+    expect(declaration?.idempotent).toBe(true);
+    expect(await method?.payment('1')).toBeUndefined();
+
+    new AttemptJournal(mockDatabase!.connection).start({
+      attemptId: '1',
+      endpoint: BTC_CHAIN.endpointId,
+      payer: ANA,
+      payee: BEN,
+      address: 'address',
+      amount: 1n,
+    });
+    wallet().calls.length = 0;
+    wallet().wake(FeedWake.Quiet);
+    await settle();
+    expect(wallet().calls).toEqual(['resumePayments', 'feedWait']);
   });
 
   it('does not start its work when it opens in the background', async () => {

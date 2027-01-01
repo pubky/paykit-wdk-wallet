@@ -10,7 +10,6 @@ const base: ActivityItem = {
   amount: 1n,
   hash: '0x1',
   status: 'confirmed',
-  accountIndex: 0,
 };
 
 const btcItem: ActivityItem = { ...base, chain: 'bitcoin', asset: 'btc' };

@@ -8,11 +8,9 @@ export { ASSETS, feeAssetFor, type AssetId, type AssetInfo, type Chain } from '.
 export {
   formatAssetAmount,
   formatUnits,
-  fromPaykitDecimal,
   parseAssetAmount,
   parseBaseUnits,
   parseUnits,
-  toPaykitDecimal,
   type ParseResult,
 } from './amounts';
 export { chainOfAddress, isAddressForChain, isPayableBtcAddress, isEvmAddress } from './addressFormat';

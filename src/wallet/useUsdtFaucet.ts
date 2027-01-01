@@ -14,6 +14,7 @@ import { EVM_NETWORK } from '../config/wdk';
 import { DEFAULT_FAUCET_MINT_UNITS, isAllowedContractCall, usdtFaucetTransaction } from './faucet';
 import { transactionUrl } from './explorers';
 import { recordSentTransaction } from './sentTransactions';
+import { inSpendingTurn } from './spendingQueue';
 
 type EvmAccountExtension = {
   sendTransaction: (tx: { to: string; value: string; data: string }) => Promise<{ hash: string; fee: string }>;
@@ -30,7 +31,7 @@ export function useUsdtFaucet() {
       if (!address) throw new Error('The wallet is not ready yet.');
       const tx = usdtFaucetTransaction(address, amount);
       if (!isAllowedContractCall(tx)) throw new Error('Refusing a contract call other than the faucet mint.');
-      const result = await extension().sendTransaction(tx);
+      const result = await inSpendingTurn('ethereum', () => extension().sendTransaction(tx));
       if (!result?.hash) throw new Error('The faucet transaction was not sent.');
       recordSentTransaction({
         id: `ethereum:${result.hash}:local:faucet`,
@@ -41,7 +42,6 @@ export function useUsdtFaucet() {
         hash: result.hash,
         timestamp: Date.now(),
         status: 'pending',
-        accountIndex: 0,
       });
       return { hash: result.hash, explorerUrl: transactionUrl('ethereum', result.hash) };
     },

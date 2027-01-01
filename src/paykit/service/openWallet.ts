@@ -10,12 +10,12 @@ import { createWalletHomeserver } from '../homeserver';
 import { pubkyClient } from '../homeserver/pubkyClient';
 import { sessionIsCurrent } from '../homeserver/sessionIsCurrent/sessionIsCurrent';
 import { z32 } from '../homeserver/z32';
+import { createPaymentMethod, type WdkPaymentMethod } from '../method';
 import { openWalletDatabase, SqliteWalletStore, type SqlDatabase } from '../store';
 import { enrol, type EnrolmentSetup } from './enrol';
 import { EnrolmentRecords } from './enrolmentRecord';
 import { HostLoop, type FeedState } from './hostLoop';
 import { failureFrom } from './paykitErrors';
-import { placeholderDeclaration, placeholderEndpoints, placeholderMethod } from './placeholderMethod';
 import { resumeAppApprovals, takeOverSigning } from './signer';
 import { loadSignerId, saveSignerId } from './signerIdStorage';
 
@@ -54,9 +54,10 @@ export class OpenWallet {
     private readonly database: SqlDatabase,
     private readonly homeserver: WalletHomeserver,
     private readonly readPhrase: () => Promise<string>,
+    method: WdkPaymentMethod,
     onFeedState: (state: FeedState) => void,
   ) {
-    this.loop = new HostLoop(wallet, onFeedState);
+    this.loop = new HostLoop(wallet, () => method.hasOpenPayments(), onFeedState);
   }
 
   /** Enrols the wallet first if that is not finished. */
@@ -73,9 +74,10 @@ export class OpenWallet {
         sessionIsCurrent,
         onSessionRejected: options.onSessionRejected,
       });
+      const { method } = createPaymentMethod(database);
       const setup: EnrolmentSetup = {
         enrollment: new WalletEnrollment(store),
-        host: new WalletHost(store, homeserver, placeholderMethod, placeholderDeclaration, placeholderEndpoints),
+        host: new WalletHost(store, homeserver, method, method.declaration, method.endpoints),
         records: new EnrolmentRecords(database),
         loadSignerId,
         saveSignerId,
@@ -94,7 +96,7 @@ export class OpenWallet {
       }
       // The bindings return the class, which also has uniffiDestroy.
       const wallet = (await enrol(setup, identity)) as NativeWallet;
-      return new OpenWallet(wallet, setup, database, homeserver, options.readPhrase, options.onFeedState);
+      return new OpenWallet(wallet, setup, database, homeserver, options.readPhrase, method, options.onFeedState);
     } catch (error) {
       database.close();
       throw error;

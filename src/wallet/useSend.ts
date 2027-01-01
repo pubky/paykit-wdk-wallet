@@ -25,6 +25,7 @@ import { ASSETS, feeAssetFor, type AssetId } from './assets';
 import { transactionUrl } from './explorers';
 import { fetchBtcFeeRate } from './esplora';
 import { recordSentTransaction } from './sentTransactions';
+import { inSpendingTurn } from './spendingQueue';
 
 export type SendRequest = {
   asset: AssetId;
@@ -142,14 +143,14 @@ export function useSend() {
       const chain = ASSETS[request.asset].chain;
       const to = request.to.trim();
       const value = request.amount.toString();
-      let result: { success: boolean; hash?: string; fee?: string; error?: string };
-      if (request.asset === 'btc' && request.feeRate !== undefined) {
-        // The rate the person approved on the review step (see the header).
-        const sent = await btcAccount.extension().sendTransaction({ to, value, feeRate: Number(request.feeRate) });
-        result = { success: !!sent?.hash, ...sent };
-      } else {
-        result = await accountFor(request.asset).send({ to, asset: WDK_ASSETS[request.asset], amount: value });
-      }
+      const result = await inSpendingTurn(chain, async (): Promise<{ success: boolean; hash?: string; fee?: string; error?: string }> => {
+        if (request.asset === 'btc' && request.feeRate !== undefined) {
+          // The rate the person approved on the review step (see the header).
+          const sent = await btcAccount.extension().sendTransaction({ to, value, feeRate: Number(request.feeRate) });
+          return { success: !!sent?.hash, ...sent };
+        }
+        return accountFor(request.asset).send({ to, asset: WDK_ASSETS[request.asset], amount: value });
+      });
       if (!result.success || !result.hash) throw new Error(result.error ?? 'The transaction was not sent.');
       const fee = parseBaseUnits(String(result.fee));
       const feeIsMaximum = chain === 'ethereum';
@@ -165,7 +166,6 @@ export function useSend() {
         counterpartyAddress: to,
         timestamp: Date.now(),
         status: 'pending',
-        accountIndex: 0,
       });
       return { hash: result.hash, fee, feeIsMaximum, explorerUrl: transactionUrl(chain, result.hash) };
     },

@@ -56,10 +56,7 @@ export const SEPOLIA_USDT = '0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0';
 export const ARBITRUM_ONE_CHAIN_ID = 42161;
 export const ARBITRUM_FORK_RPC = 'http://127.0.0.1:18545';
 
-/**
- * USD₮0 on Arbitrum One (6 decimals). Lowercase on purpose: it goes into
- * our published endpoint payload exactly as Bitkit writes it (PaykitUsdt.token).
- */
+/** USD₮0 on Arbitrum One (6 decimals). */
 export const ARBITRUM_USDT0 = '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9';
 
 /**

@@ -44,7 +44,6 @@ describe('activity parsing', () => {
         { txid: 'aa', address: 'tb1q', vout: 0, height: 0, value: '1500', direction: 'incoming' },
         { txid: 'bb', address: 'tb1q', vout: 1, height: 10, value: '700', direction: 'outgoing', fee: '141', recipient: 'tb1qx' },
       ],
-      0,
     );
     expect(items[0]).toMatchObject({ direction: 'in', amount: 1500n, status: 'pending' });
     expect(items[1]).toMatchObject({ direction: 'out', amount: 700n, fee: 141n, counterpartyAddress: 'tb1qx', status: 'confirmed' });
@@ -59,7 +58,6 @@ describe('activity parsing', () => {
         { txid: 'new', address: 'tb1q', vout: 0, height: 12, value: '3', direction: 'incoming' },
         { txid: 'mempool', address: 'tb1q', vout: 0, height: 0, value: '4', direction: 'incoming' },
       ],
-      0,
     );
     expect(newestItems(items, 2).map((item) => item.hash)).toEqual(['mempool', 'new']);
   });
@@ -87,7 +85,6 @@ describe('activity parsing', () => {
       amount: 1n,
       hash: '0x1',
       status: 'pending',
-      accountIndex: 0,
       timestamp: 1,
     };
     expect(mergeActivity([[]], [local])).toEqual([local]);

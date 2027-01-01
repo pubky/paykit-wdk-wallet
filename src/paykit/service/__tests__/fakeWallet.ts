@@ -50,6 +50,11 @@ export class FakeWallet {
     return next;
   });
 
+  resumePayments = jest.fn(async () => {
+    this.begin('resumePayments');
+    return [];
+  });
+
   flush = jest.fn(async (_options?: AsyncOptions) => this.begin('flush'));
 
   feedWait = jest.fn(async (_seconds: number, options?: AsyncOptions) => {

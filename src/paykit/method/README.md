@@ -1,0 +1,121 @@
+# WDK as Paykit's payment method
+
+Gives Paykit its `PaymentMethod` on top of Tether WDK. It pays and checks
+payments in Bitcoin and in USD₮ on an EVM chain.
+
+```ts
+const { method, addresses } = createPaymentMethod(database);
+const host = new WalletHost(store, homeserver, method, method.declaration, method.endpoints);
+
+// For a Payment Request, or for one version of a contact's Private Payment List:
+const address = await addresses.issue(payerPubky, 'request'); // or 'list'
+```
+
+`database` is the same encrypted database that holds Paykit's own state. The
+journal of payments and Paykit's state must be kept or lost together.
+
+## The files
+
+| File | What it does |
+|---|---|
+| `paymentMethod.ts` | Translates between Paykit's types and the rest. |
+| `payer.ts` | Makes each payment once, and answers how it stands. |
+| `attemptJournal.ts` | Remembers every payment, with its signed transaction. |
+| `issuedAddresses.ts` | Gives out Bitcoin addresses, and remembers who got which. |
+| `rail.ts` | The interface of one way to pay. |
+| `bitcoin/`, `usdt/` | The two rails: addresses, transactions and proofs. |
+| `wdkAccounts.ts` | Every call to WDK. |
+
+To add another way to pay, write a `PaymentRail` and pass it to
+`WdkPaymentMethod`.
+
+## Use it in another app
+
+The folder is not self-contained. Copy it, and replace these imports:
+
+- `src/config`: the networks, servers, token and endpoint IDs.
+- `src/wallet`: amounts, the fee rate, HTTP, reading token transfers, the queue
+  for spending, and the list of sent transactions.
+- `src/settings`: one number, the highest address that was given out.
+- `../store` and `../homeserver`: the database type, its errors, and the
+  text form of a pubky. You can copy those two folders as they are.
+
+Your app must also do this:
+
+- **Allow the WDK methods.** `signTransaction` for both chains, and for the
+  EVM chain `signTypedData`. Both can spend money, so call them only from
+  `wdkAccounts.ts`. WDK must be unlocked, or a payment ends as "not submitted".
+- **Send everything through one queue.** Wrap each other send from the same
+  account in `inSpendingTurn`. Two transactions made at once can use the same
+  coins or the same nonce.
+- **Call `resumePayments`** after the feed was read to its end, and from time
+  to time while `method.hasOpenPayments()` is true. A new block is not news
+  that Paykit hears about.
+- **Never show an issued address as a receive address**, and never send your
+  own money to one. Everything that it receives counts as that payer's payment.
+
+## Sign, save, then broadcast
+
+1. **Start.** Write the attempt ID to the journal.
+2. **Sign.** WDK signs, and nothing is sent.
+3. **Save.** Write the raw transaction to the journal.
+4. **Broadcast.** Send the saved bytes.
+5. **Ask the network** until it has the payment, for at most 20 seconds in all.
+
+If the app stops before step 3 is done, nothing was sent, and the attempt has
+failed. After step 3 the network may have the transaction, whatever an error
+says. So a repeat sends the same bytes again, and never signs a new
+transaction. If the wallet closes while a payment is being signed, the save
+fails and nothing is sent.
+
+## What it answers
+
+| Situation | `pay` | `payment` |
+|---|---|---|
+| The ID was never used | Pays | Undefined |
+| It cannot be paid: amount, address, balance, fee, or an earlier payment is still open | Throws `NotSubmitted` | Undefined if the payment itself was not valid, otherwise `Failed` |
+| The app stopped before the transaction was saved | `Failed` | `Failed` |
+| Another call is making this payment now | `Pending` | `Pending` |
+| Saved, but the network does not show it, or cannot be asked | `Pending` | `Pending`, and sends the same bytes again |
+| Bitcoin: in the mempool or in a block | `Paid` | `Paid` |
+| USD₮: in a block on the current chain | `Paid` | `Paid` |
+| Bitcoin: a confirmed transaction spent one of its coins | `Failed` | `Failed` |
+| USD₮: reverted, or a final transaction used its nonce | `Failed` | `Failed` |
+| The journal cannot be read | Throws `Unknown` | Throws `Unknown` |
+
+| Proof | `verify` |
+|---|---|
+| Confirmed | The time of the block |
+| Wrong format, address, signer, asset or amount | Undefined, which refuses it |
+| Not confirmed yet, no answer within 8 seconds, or an endpoint of another build | Throws `Unknown`, so Paykit asks again later |
+
+`paidBy` is true only for a USD₮ proof that `verify` confirms. Bitcoin is
+declared with `statesPayer: false`, so Paykit does not ask there.
+
+`selectEndpoints` puts the requested asset first. It leaves out addresses that
+it cannot read, a public Bitcoin address for a request or a billing period, and
+a Bitcoin address that this wallet has already paid. It never answers
+"undecided", because everything that decides is on the phone.
+
+## Limits
+
+- **One open payment for each rail.** The next one is refused until the earlier
+  one is settled.
+- **A Bitcoin address is paid once.** That includes a public one, so a second
+  payment without a request to the same public address is refused.
+- **No fee bump.** A Bitcoin transaction with a fee that is too low stays
+  pending.
+- **A cap on fees.** 500 sats per vbyte for Bitcoin, and 0.01 ETH for USD₮.
+- **Bitcoin counts with one confirmation, USD₮ with its block.** A
+  reorganization can take a credited payment back.
+- **A payment to a list's address needs the record of `addresses`.** There is no
+  backup of it yet, so after a restore such a payment cannot be credited.
+- **No account-wide history.** `allowanceHistory` is undefined.
+- **The networks are the build's.** An open payment of another build stays
+  pending until that build runs again.
+
+## Tests
+
+The specs' own test vectors are in `bitcoin/__tests__/fixtures` and
+`usdt/__tests__/fixtures`. The tests use no network and no WDK, so check real
+payments on a device.
