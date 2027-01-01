@@ -216,17 +216,6 @@ describe('pay and payment', () => {
     expect(await method.payment('2')).toBeUndefined();
   });
 
-  it('has an open payment until the network has it', async () => {
-    jest.useFakeTimers();
-    const paying = method.pay(payment());
-    await jest.advanceTimersByTimeAsync(20_000);
-    expect(tagOf(await paying)).toBe('Pending');
-    expect(method.hasOpenPayments()).toBe(true);
-    btc.network = async () => ({ state: 'paid', proof: {} });
-    expect(tagOf(await method.payment('1'))).toBe('Paid');
-    expect(method.hasOpenPayments()).toBe(false);
-  });
-
   it('looks up a known attempt even when it can no longer read it', async () => {
     jest.useFakeTimers();
     const paying = method.pay(payment());

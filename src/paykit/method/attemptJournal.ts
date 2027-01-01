@@ -64,11 +64,6 @@ export class AttemptJournal {
     return this.read(`WHERE state = 'signed' AND endpoint = ? ORDER BY created_at`, [endpoint]);
   }
 
-  /** Whether any attempt is not settled. */
-  hasOpen(): boolean {
-    return this.read(`WHERE state IN ('started', 'signed') LIMIT 1`).length > 0;
-  }
-
   /** Whether a payment to this address was made or may still be. */
   hasPaidTo(endpoint: string, address: string): boolean {
     return this.read(`WHERE state != 'failed' AND endpoint = ? AND address = ? LIMIT 1`, [endpoint, address]).length > 0;

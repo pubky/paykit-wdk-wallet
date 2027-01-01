@@ -80,11 +80,6 @@ export class WdkPaymentMethod implements PaymentMethod {
     );
   }
 
-  /** Whether a payment is not settled, so that Paykit should look it up again. */
-  hasOpenPayments(): boolean {
-    return this.payer.hasOpenPayments();
-  }
-
   selectEndpoints(candidates: EndpointCandidate[], requestedAmount: Amount | undefined): SelectedEndpoints {
     return withMethodErrors(() => {
       const isAsked = ({ identifier }: EndpointCandidate) => this.rails.get(identifier)?.asset === requestedAmount?.asset;

@@ -121,9 +121,14 @@ is easy to get wrong:
   from the proof.
 - **Paykit asks for a proof once.** Check your own signature before you return
   it.
-- **Call `resumePayments` yourself.** Call it after the feed was read to its end
-  and before `flush`. Call it again while a payment is open: nothing else tells
-  Paykit about a new block.
+- **Call `resumePayments` yourself, but not after every read.** It goes through
+  every payment that the wallet keeps. Call it after the first whole read of each
+  start, of each return to the front, and after the network was away. Otherwise
+  call it with growing pauses while `payments()` lists one whose stage is neither
+  `Finished` nor `Abandoned`: nothing else tells Paykit about a new block. Make one
+  call at a time, and `flush` after it.
+- **A feed wait ends after 25 seconds at most**, also when you ask for more. A
+  pause that is checked between waits can take that much longer.
 
 ## Enrolment when the app holds the identity key
 

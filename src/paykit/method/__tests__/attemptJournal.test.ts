@@ -63,15 +63,12 @@ it('refuses an attempt that it knows', () => {
 
 it('finds the payments that are not settled, by endpoint', () => {
   const journal = newJournal();
-  expect(journal.hasOpen()).toBe(false);
   journal.start(paymentFor('1'));
-  expect(journal.hasOpen()).toBe(true);
   expect(journal.signed('btc-test')).toEqual([]);
   journal.saveSigned('1', SIGNED);
   expect(journal.signed('btc-test').map((attempt) => attempt.payment.attemptId)).toEqual(['1']);
   expect(journal.signed('usdt-test')).toEqual([]);
   journal.markFailed('1');
-  expect(journal.hasOpen()).toBe(false);
 });
 
 it('knows an address until the payment to it has failed', () => {

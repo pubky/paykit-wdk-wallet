@@ -257,14 +257,20 @@ without asking for the code again.
 ### While it runs
 
 `HostLoop` reads what came in, settles open payments, waits for more, and sends
-what is queued. It calls `resumePayments` after each whole read. While a payment
-is open, it also does so after each quiet wait of up to a minute, because a new
-block brings no news on the feed. In
-the background it stops, but the wallet stays open. After a failed read it
-waits as long as Paykit asks, then tries again. It sends what is queued when
-it starts, when the feed has moved, and after the first good read that follows
-a failed one. Otherwise it tries again after 1 minute, then after pauses that
-double up to 1 hour.
+what is queued. In the background it stops, but the wallet stays open. After a
+failed read it waits as long as Paykit asks, then tries again.
+
+It settles open payments with `resumePayments`: after the first whole read of each
+start, and after the first one that follows a failed read. A new block brings no
+news on the feed, so while `payments()` lists an open payment the loop also does
+this after 30 seconds, then after pauses that double up to 10 minutes. It checks
+this between waits for the feed, which take up to 25 seconds, so a pause can be
+that much longer.
+
+It sends what is queued when it starts, when the feed has moved, after each
+`resumePayments`, and after the first good read that follows a failed one.
+Otherwise it tries again after 1 minute, then after pauses that double up to 1
+hour.
 
 Paykit keeps its duty events and the outcomes of payments until the app
 acknowledges them. This version acknowledges none, because it does not store

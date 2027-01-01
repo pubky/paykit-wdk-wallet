@@ -74,7 +74,6 @@ describe('pay', () => {
     expect(JSON.parse(new TextDecoder().decode(outcome.inner.proofJson))).toEqual({ type: 'test' });
     expect(outcome.inner.paidAtMs).toBe(1_800_000_000_000n);
     expect(rail.calls).toEqual(['sign 1', 'broadcast raw-1', 'progress tx-1']);
-    expect(payer.hasOpenPayments()).toBe(false);
   });
 
   it('asks again until the network has the payment', async () => {
@@ -185,7 +184,6 @@ describe('pay', () => {
   it('reports a payment that the network has ruled out', async () => {
     rail.network = async () => ({ state: 'failed' });
     expect(await resultOf(payer.pay(paymentFor('1')))).toBe('Failed');
-    expect(payer.hasOpenPayments()).toBe(false);
   });
 });
 
@@ -269,9 +267,7 @@ describe('lookUp', () => {
   it('fails an attempt that the app did not live to sign', async () => {
     journal.start(paymentFor('1'));
     restartApp();
-    expect(payer.hasOpenPayments()).toBe(true);
     expect(await resultOf(payer.lookUp('1'))).toBe('Failed');
-    expect(payer.hasOpenPayments()).toBe(false);
     expect(await resultOf(payer.pay(paymentFor('1')))).toBe('Failed');
     expect(rail.calls).toEqual([]);
   });

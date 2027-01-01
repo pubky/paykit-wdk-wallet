@@ -48,9 +48,11 @@ Your app must also do this:
 - **Send everything through one queue.** Wrap each other send from the same
   account in `inSpendingTurn`. Two transactions made at once can use the same
   coins or the same nonce.
-- **Call `resumePayments`** after the feed was read to its end, and from time
-  to time while `method.hasOpenPayments()` is true. A new block is not news
-  that Paykit hears about.
+- **Call `resumePayments`**, and `flush` after it. Call it once the feed was read
+  to its end: at each start, on each return to the front, and when the network is
+  back. Otherwise call it with growing pauses, and only while the wallet's
+  `payments()` lists one whose stage is neither `Finished` nor `Abandoned`. A new
+  block is not news that Paykit hears about. `HostLoop` in `../service` does this.
 - **Never show an issued address as a receive address**, and never send your
   own money to one. Everything that it receives counts as that payer's payment.
 

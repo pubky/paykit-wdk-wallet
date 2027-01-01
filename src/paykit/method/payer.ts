@@ -61,11 +61,6 @@ export class Payer {
     return attempt && this.outcomeOf(attempt);
   }
 
-  /** Whether a payment still needs to be looked up. */
-  hasOpenPayments(): boolean {
-    return this.journal.hasOpen();
-  }
-
   /** Throws only when nothing was sent. */
   private async signSendAndWait(payment: Payment, rail: PaymentRail, timeLeft: () => number): Promise<MethodOutcome> {
     await this.requireNoOpenPayment(rail);

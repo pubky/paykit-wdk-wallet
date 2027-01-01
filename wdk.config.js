@@ -49,7 +49,7 @@ module.exports = {
         // permit, for one), and the worklet signs whatever it is given. The
         // app uses it for payment proofs only: its one call, in
         // src/paykit/method/wdkAccounts.ts, is behind isErc20PaymentTypedData
-        // (src/wallet/erc20PaymentProof.ts).
+        // (src/paykit/method/usdt/proof.ts).
         'signTypedData',
       ],
     },
