@@ -116,6 +116,10 @@ export function fromPaykitDecimal(text: string, asset: AssetId): ParseResult {
   return parseUnits(text, ASSETS[asset].decimals);
 }
 
+export function toPaykitDecimal(amount: bigint, asset: AssetId): string {
+  return formatUnits(amount, ASSETS[asset].decimals);
+}
+
 /** Parse a base-unit string from WDK ("12345") into bigint; undefined if it is not one. */
 export function parseBaseUnits(text: string | null | undefined): bigint | undefined {
   if (text == null || !/^\d+$/.test(text)) return undefined;

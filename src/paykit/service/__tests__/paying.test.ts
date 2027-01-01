@@ -17,6 +17,7 @@ import { identityToPubky } from '../../homeserver/z32';
 import { AttemptJournal } from '../../method/attemptJournal';
 import { openNodeDatabase, type NodeDatabase } from '../../store/__tests__/nodeDatabase';
 import { toHex } from '../bytes';
+import { PaykitError } from '../paykitErrors';
 import { Paying, type PaymentPreview } from '../paying';
 import { PaymentRecords } from '../paymentRecords';
 import { bytes32, failure, FakeWallet, paymentResult, receivedRequest, refusal } from './fakeWallet';
@@ -448,9 +449,35 @@ describe('paying', () => {
   );
 });
 
+describe('a preview after a change', () => {
+  it('asks again about the same payment, and its review works once', async () => {
+    const review = await reviewRequest();
+    wallet.payRequest.mockResolvedValueOnce(paymentResult(needsUser('destination_changed')));
+    expect(await paying.pay(review)).toBe('changed');
+
+    wallet.destinations = [toBitcoin];
+    const next = reviewIn(await paying.previewAgain(review));
+    expect(next).toMatchObject({ payee: ANA, asset: 'btc', amount: 10_000n });
+    expect(wallet.requestDestinationPreview.mock.lastCall).toEqual([REQUEST, PRIVATE_ONLY]);
+    expect(await paying.pay(review)).toBe('changed');
+    expect(await paying.pay(next)).toBe('paid');
+  });
+
+  it('keeps the amount of a payment without a request', async () => {
+    const review = await reviewContact();
+    await paying.previewAgain(review);
+    expect(wallet.contactDestinationPreview.mock.lastCall).toEqual([bytes32(2), USDT, PRIVATE_ONLY]);
+  });
+
+  it('takes no review that it did not make', async () => {
+    const copy = { ...(await reviewContact()) };
+    expect(await paying.previewAgain(copy)).toEqual({ step: 'failed', failure: 'changed' });
+  });
+});
+
 describe('rejecting a request', () => {
   it('gives no reason', async () => {
-    expect(await paying.reject(REQUEST_ID)).toBe('rejected');
+    await paying.reject(REQUEST_ID);
     expect(wallet.rejectRequest.mock.calls).toEqual([[REQUEST, undefined]]);
   });
 
@@ -458,17 +485,28 @@ describe('rejecting a request', () => {
     wallet.rejectRequest.mockRejectedValueOnce(
       new WalletError.OutcomeUnknown(failure('transport_no_answer', { keptBatch: bytes32(1) })),
     );
-    expect(await paying.reject(REQUEST_ID)).toBe('rejected');
+    await paying.reject(REQUEST_ID);
     expect(wallet.rejectRequest).toHaveBeenCalledTimes(1);
   });
 
   it('says why it failed', async () => {
-    wallet.rejectRequest.mockRejectedValueOnce(new WalletError.Permanent(failure('already_paid')));
-    expect(await paying.reject(REQUEST_ID)).toBe('already-paid');
+    wallet.rejectRequest.mockRejectedValueOnce(new WalletError.RetryLater(failure('transport')));
+    await expect(paying.reject(REQUEST_ID)).rejects.toEqual(new PaykitError('try-again'));
   });
 });
 
 describe('our own table', () => {
+  it('is written only when a payment has changed', async () => {
+    const save = jest.spyOn(records, 'save');
+    wallet.entries.push(entry('a1'), entry('a2'));
+    await paying.refresh();
+    await paying.refresh();
+    expect(save).toHaveBeenCalledTimes(2);
+    wallet.entries[0]!.paidByMethod = true;
+    await paying.refresh();
+    expect(save).toHaveBeenCalledTimes(3);
+  });
+
   it('keeps what moved, also after Paykit forgets the payment', async () => {
     wallet.entries.push(
       entry('a1', { requestHash: REQUEST.requestHash, amount: EURO, paid: USDT, paidByMethod: true }),

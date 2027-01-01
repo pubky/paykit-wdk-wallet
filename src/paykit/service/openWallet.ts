@@ -4,16 +4,13 @@
 import { WalletEnrollment, WalletHost, type NativeWallet, type WalletHomeserver } from '@synonymdev/react-native-paykit';
 import { getRandomValues } from 'expo-crypto';
 
-import { EVM_NETWORK } from '../../config/wdk';
 import { withIdentitySecret, type PubkyIdentity } from '../../pubky/identity';
 import { loadSession } from '../../pubky/sessionStorage';
 import { createWalletHomeserver } from '../homeserver';
 import { pubkyClient } from '../homeserver/pubkyClient';
 import { sessionIsCurrent } from '../homeserver/sessionIsCurrent/sessionIsCurrent';
-import { z32 } from '../homeserver/z32';
+import { pubkyToIdentity } from '../homeserver/z32';
 import { createPaymentMethod } from '../method';
-import { withTimeLimit } from '../method/timeLimit';
-import { addressAt } from '../method/wdkAccounts';
 import { openWalletDatabase, SqliteWalletStore, type SqlDatabase } from '../store';
 import { enrol, type EnrolmentSetup } from './enrol';
 import { EnrolmentRecords } from './enrolmentRecord';
@@ -25,9 +22,6 @@ import { loadSignerId, saveSignerId } from './signerIdStorage';
 
 /** The longest that Paykit takes to leave. */
 const LEAVE_LIMIT_MS = 5_000n;
-
-/** WDK has no time limit of its own. */
-const ADDRESS_LIMIT_MS = 5_000;
 
 /** How often the host guide ("Approve an app") wants resumeAppApprovals on a return to the front. */
 const APPROVALS_INTERVAL_MS = 60 * 60 * 1000;
@@ -84,7 +78,7 @@ export class OpenWallet {
         sessionIsCurrent,
         onSessionRejected: options.onSessionRejected,
       });
-      const { method, addresses, journal } = createPaymentMethod(database);
+      const { method, addresses, journal, ownUsdtAddress } = createPaymentMethod(database);
       const setup: EnrolmentSetup = {
         enrollment: new WalletEnrollment(store),
         host: new WalletHost(store, homeserver, method, method.declaration, method.endpoints),
@@ -110,7 +104,7 @@ export class OpenWallet {
         ownPubky: identity.publicKey,
         addresses,
         journal,
-        ownUsdtAddress: () => withTimeLimit(ADDRESS_LIMIT_MS, () => addressAt(EVM_NETWORK, 0)),
+        ownUsdtAddress,
         randomBytes,
       });
     } catch (error) {
@@ -135,8 +129,7 @@ export class OpenWallet {
    * `close` does not wait for it.
    */
   checkSession(publicKey: string): void {
-    const identity = z32.decode(publicKey).buffer as ArrayBuffer;
-    void this.homeserver.sessionIsCurrent(identity).catch(() => {});
+    void this.homeserver.sessionIsCurrent(pubkyToIdentity(publicKey)).catch(() => {});
   }
 
   /** The wallet stays open. */

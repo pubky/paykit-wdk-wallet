@@ -200,7 +200,7 @@ describe.each(['btc', 'usdt'] as const)('a request in %s', (asset) => {
 describe('a request that is not paid', () => {
   it('can be rejected by the payer', async () => {
     await addEachOther();
-    expect(await ben.people.rejectRequest(await askBen())).toBe('rejected');
+    await ben.people.rejectRequest(await askBen());
     await settle();
     expect(received()).toMatchObject([{ state: 'rejected' }]);
     expect(sent()).toMatchObject([{ state: 'rejected' }]);

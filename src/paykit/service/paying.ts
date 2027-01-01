@@ -22,17 +22,23 @@ import {
 
 import { BTC_CHAIN } from '../../config/btcChain';
 import { EVM_CHAIN } from '../../config/evmChain';
-import { formatUnits, fromPaykitDecimal } from '../../wallet/amounts';
-import { ASSETS } from '../../wallet/assets';
-import { identityToPubky, z32 } from '../homeserver/z32';
+import { toPaykitDecimal } from '../../wallet/amounts';
+import { identityToPubky, pubkyToIdentity } from '../homeserver/z32';
 import type { JournalView } from '../method';
+import { readAmount } from './amounts';
 import { toHex } from './bytes';
-import { codeOf, isSavedForLater, logPaykitError, paymentFailureFrom } from './paykitErrors';
+import {
+  codeOf,
+  isSavedForLater,
+  logPaykitError,
+  PaykitError,
+  paymentFailureFrom,
+  withPaykitErrors,
+} from './paykitErrors';
 import type { PaymentRecord, PaymentRecords } from './paymentRecords';
 import { readNote, readPeerText } from './peerText';
 import type {
   OutgoingPayment,
-  PaymentAsset,
   PaymentConfirmation,
   PaymentFailure,
   PaymentReview,
@@ -92,6 +98,8 @@ const PRIVATE_ONLY: PaymentOptions = {
 export class Paying {
   /** By payee. Dropping a payee's entry also voids the reviews whose preview is still under way. */
   private readonly reviews = new Map<string, WeakMap<PaymentReview, Approved>>();
+  /** What each review is about. Unlike `reviews`, this is never voided. */
+  private readonly targets = new WeakMap<PaymentReview, Target>();
   private readonly warnings = new WeakMap<PaymentConfirmation, { target: Target; confirmed: Confirmed[] }>();
   /** The payees of the pay calls that Paykit has not answered yet. */
   private readonly unanswered = new Set<string>();
@@ -153,8 +161,8 @@ export class Paying {
 
   /** For a payment without a request, which is always in USD₮. */
   previewContact(pubky: string, usdtAmount: bigint): Promise<PaymentPreview> {
-    const payee = z32.decode(pubky).buffer as ArrayBuffer;
-    const amount: Amount = { asset: 'usdt', value: formatUnits(usdtAmount, ASSETS.usdt.decimals) };
+    const payee = pubkyToIdentity(pubky);
+    const amount: Amount = { asset: 'usdt', value: toPaykitDecimal(usdtAmount, 'usdt') };
     return this.preview({
       payee: pubky,
       requestHash: null,
@@ -168,6 +176,12 @@ export class Paying {
   async confirmWarning(warning: PaymentConfirmation): Promise<PaymentPreview> {
     const next = this.warnings.get(warning);
     return next ? this.preview(next.target, next.confirmed) : { step: 'failed', failure: 'changed' };
+  }
+
+  /** A new preview of the same payment, for when `pay` answered `changed`. */
+  async previewAgain(review: PaymentReview): Promise<PaymentPreview> {
+    const target = this.targets.get(review);
+    return target ? this.preview(target) : { step: 'failed', failure: 'changed' };
   }
 
   /** Pays what the review shows, and nothing else. A review works once: after any answer, the next try needs a new one. */
@@ -196,7 +210,7 @@ export class Paying {
     }
     const { requestHash } = approved.target;
     // Paykit pays a request only once. Without a request, each call is a new payment, so only we can stop a second one.
-    if (requestHash === null && earlier.some(({ state }) => state === 'on-its-way' || state === 'unsure')) {
+    if (requestHash === null && earlier.some(isOpenPayment)) {
       end();
       return 'in-progress';
     }
@@ -230,28 +244,30 @@ export class Paying {
     });
   }
 
-  async reject(id: string): Promise<'rejected' | PaymentFailure> {
-    try {
+  /** Throws a PaykitError if it fails. */
+  reject(id: string): Promise<void> {
+    return withPaykitErrors(async () => {
       const request = await this.find(id);
-      if (!request) return 'other';
-      await this.wallet.rejectRequest(request.id, undefined);
-      return 'rejected';
-    } catch (error) {
-      if (isSavedForLater(error)) return 'rejected';
-      logPaykitError(error);
-      return paymentFailureFrom(error);
-    }
+      if (!request) throw new PaykitError('try-again');
+      try {
+        await this.wallet.rejectRequest(request.id, undefined);
+      } catch (error) {
+        if (!isSavedForLater(error)) throw error;
+      }
+    });
   }
 
   /** Copies Paykit's payments to our own table. */
   async refresh(): Promise<void> {
     const payments = await this.wallet.payments();
-    const unsure = new Set(this.records.all().flatMap(({ attemptId, state }) => (state === 'unsure' ? [attemptId] : [])));
+    const saved = new Map(this.records.all().map(({ attemptId, state }) => [attemptId, state]));
     for (const payment of payments) {
       const { attemptId, payee, requestHash, amount, paid } = payment;
       const state = this.stateOf(payment);
+      const before = saved.get(attemptId);
+      if (state === before) continue;
       // Only an outcome tells that a payment is unsure. The list goes on to show it as open.
-      if (state === 'on-its-way' && unsure.has(attemptId)) continue;
+      if (state === 'on-its-way' && before === 'unsure') continue;
       const moved = paid ?? amount;
       this.records.save({
         attemptId,
@@ -264,8 +280,11 @@ export class Paying {
     }
   }
 
-  /** Saves how payments ended, and only then tells Paykit to forget it. If anything fails, Paykit gives it again. */
-  async takeOutcomes(): Promise<void> {
+  /**
+   * Saves how payments ended, and only then tells Paykit to forget it. If anything
+   * fails, Paykit gives it again. True if there was something to save.
+   */
+  async takeOutcomes(): Promise<boolean> {
     const outcomes = await this.wallet.paymentOutcomes();
     await this.refresh();
     const records = new Map(this.records.all().map((payment) => [payment.attemptId, payment]));
@@ -277,6 +296,7 @@ export class Paying {
       if (state) this.records.save({ ...records.get(inner.attemptId)!, state });
     }
     for (const outcome of known) await this.wallet.acknowledgePaymentOutcome(outcome);
+    return known.length > 0;
   }
 
   private async find(id: string): Promise<OneTimeRequest | undefined> {
@@ -332,6 +352,7 @@ export class Paying {
       confirmedRefusals: [...confirmedRefusals, ...destination.confirmations],
     };
     reviews.set(review, { target, options });
+    this.targets.set(review, target);
     return { step: 'review', review };
   }
 
@@ -343,7 +364,7 @@ export class Paying {
       const { tag, inner } = decision.inner.outcome;
       if (tag === PaymentOutcome_Tags.Failed) return 'failed';
       if (tag !== PaymentOutcome_Tags.Paid) this.resumeSoon();
-      if (stateFromOutcome(tag) === 'paid' || this.journal.stateOf(inner.attemptId)?.state === 'paid') return 'paid';
+      if (stateFromOutcome(tag) === 'paid' || this.journal.stateOf(inner.attemptId) === 'paid') return 'paid';
       return tag === PaymentOutcome_Tags.Pending ? 'on-its-way' : 'unsure';
     } catch (error) {
       logPaykitError(error);
@@ -354,7 +375,7 @@ export class Paying {
   }
 
   private stateOf({ attemptId, paidByMethod, stage }: PaymentEntry): PaymentRecord['state'] {
-    const attempt = this.journal.stateOf(attemptId)?.state;
+    const attempt = this.journal.stateOf(attemptId);
     if (paidByMethod || attempt === 'paid') return 'paid';
     switch (stage) {
       case PaymentStage.Recorded:
@@ -373,6 +394,11 @@ export class Paying {
         return 'unsure';
     }
   }
+}
+
+/** Whether the payment may still be made. */
+export function isOpenPayment({ state }: Pick<OutgoingPayment, 'state'>): boolean {
+  return state === 'on-its-way' || state === 'unsure';
 }
 
 /** Undefined when the outcome alone does not tell. */
@@ -435,10 +461,4 @@ function failureBeforePaying(error: unknown): PaymentFailure {
   logPaykitError(error);
   const failure = paymentFailureFrom(error);
   return failure === 'unsure' && !codeOf(error)?.startsWith('may_be_paid') ? 'other' : failure;
-}
-
-function readAmount({ asset, value }: Amount): { asset: PaymentAsset; amount: bigint } | undefined {
-  if (asset !== 'btc' && asset !== 'usdt') return undefined;
-  const parsed = fromPaykitDecimal(value, asset);
-  return parsed.ok ? { asset, amount: parsed.value } : undefined;
 }

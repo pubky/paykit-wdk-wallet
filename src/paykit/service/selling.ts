@@ -18,12 +18,14 @@ import {
 
 import { BTC_CHAIN } from '../../config/btcChain';
 import { EVM_CHAIN } from '../../config/evmChain';
-import { formatUnits, fromPaykitDecimal } from '../../wallet/amounts';
-import { ASSETS } from '../../wallet/assets';
-import { identityToPubky, z32 } from '../homeserver/z32';
+import { toPaykitDecimal } from '../../wallet/amounts';
+import { identityToPubky, pubkyToIdentity } from '../homeserver/z32';
 import type { IssuedAddresses } from '../method/issuedAddresses';
+// Not from ../store: that loads expo-sqlite, which unit tests do not have.
+import { copyToBuffer } from '../store/copyToBuffer';
+import { readAmount } from './amounts';
 import { toHex } from './bytes';
-import type { CreditRecords } from './creditRecords';
+import type { Credit, CreditRecords } from './creditRecords';
 import type { Order, OrderRecords } from './orderRecords';
 import { codeOf, isSavedForLater, logPaykitError, PaykitError, withPaykitErrors } from './paykitErrors';
 import { readPeerText } from './peerText';
@@ -57,8 +59,6 @@ export class Selling {
   private readonly asking = new Set<string>();
   /** Those, and the ones that ended after the last matchOrders. The last read may be older than their end. */
   private asked = new Set<string>();
-  /** The references of the requests that Paykit held back, and that were then refused. Each whole read finds them again. */
-  private readonly neverSent = new Set<string>();
   /** By record. Kept until the app starts again or the record changes. */
   private readonly refused = new Map<string, { refusal: Refusal; version: string }>();
 
@@ -79,9 +79,8 @@ export class Selling {
     return withPaykitErrors(async () => {
       const endpoint = await this.endpointFor(payer, asset);
       const reference = bytesToHex(this.randomBytes(16));
-      const value = formatUnits(amount, ASSETS[asset].decimals);
-      const { identifier, payload } = endpoint;
-      this.orders.save({ reference, payer, asset, amount: value, note, endpoint: identifier, address: payload });
+      const value = toPaykitDecimal(amount, asset);
+      this.orders.save({ reference, payer, asset, amount: value, note });
 
       const draft = RequestDraft.create({
         amount: { asset, value },
@@ -117,52 +116,54 @@ export class Selling {
   async matchOrders(wholeRead: boolean): Promise<void> {
     const { asked } = this;
     this.asked = new Set(this.asking);
-    // A request that Paykit held back can still be refused. Then no record of it ever shows.
-    const unclear = this.orders.all().filter(({ state, batchId }) => state === 'saved' || (state === 'sent' && batchId));
+    const unclear = this.orders.all().filter(({ state }) => state === 'saved');
     if (unclear.length === 0) return;
 
     const { entries, complete, leftOut } = await this.wallet.payeeActivity();
     const showsEveryRequest = wholeRead && complete && leftOut === 0n;
-    for (const { reference, state } of unclear) {
-      const requestHash = findRequest(entries, reference)?.requestHash;
-      if (requestHash) this.orders.markSent(reference, toHex(requestHash), null);
-      else if (!showsEveryRequest || asked.has(reference)) continue;
-      else if (state === 'saved') this.orders.markNotSent(reference);
-      else this.neverSent.add(reference);
+    for (const { reference } of unclear) {
+      if (findRequest(entries, reference)) this.orders.markSent(reference);
+      else if (showsEveryRequest && !asked.has(reference)) this.orders.markNotSent(reference);
     }
   }
 
   /**
-   * Credits each payment that Paykit confirms. True if one still waits: call it
-   * again after a pause then, because a new block brings no news on the feed.
+   * Credits each payment that Paykit confirms. If one still `waits`, call it again
+   * after a pause, because a new block brings no news on the feed. `changed` says
+   * that a payment was credited or refused.
    */
-  async credit(): Promise<boolean> {
+  async credit(): Promise<{ waits: boolean; changed: boolean }> {
     const references = new Set(this.orders.all().map(({ reference }) => reference));
     const { entries } = await this.wallet.payeeActivity();
-    let waits = false;
-    for (const entry of this.uncredited(entries)) {
-      // A request that this install did not send belongs to another app of the user.
-      if (entry.requestHash && !references.has(entry.paymentReference ?? '')) continue;
-      if (this.refusalOf(entry)) continue;
-      try {
-        if (!(await this.settle(entry))) waits = true;
-      } catch (error) {
-        if (!WalletError.instanceOf(error)) throw error;
-        logPaykitError(error);
-        const refusal = REFUSALS[codeOf(error) ?? ''];
-        if (refusal) this.refuse(entry, refusal);
-        else waits = true;
-      }
+    const due = this.uncredited(entries).filter(
+      (entry) =>
+        // A request that this install did not send belongs to another app of the user.
+        (!entry.requestHash || references.has(entry.paymentReference ?? '')) && !this.refusalOf(entry),
+    );
+    const unconfirmed: PayeeRequest[] = [];
+    for (const entry of due) {
+      if (!(await this.settle(entry))) unconfirmed.push(entry);
     }
-    return waits;
+    if (unconfirmed.length > 0) await this.refuseCreditedElsewhere(unconfirmed);
+    const waiting = unconfirmed.filter((entry) => !this.refusalOf(entry));
+    return { waits: waiting.length > 0, changed: waiting.length < due.length };
+  }
+
+  /** What we asked for and what we received, read once for both lists. */
+  async activity(): Promise<{ requests: SentRequest[]; paymentsWithoutRequest: IncomingPayment[] }> {
+    const { entries } = await this.wallet.payeeActivity();
+    const credits = this.credits.all();
+    return {
+      requests: this.requests(entries, credits),
+      paymentsWithoutRequest: this.paymentsWithoutRequest(entries, credits),
+    };
   }
 
   /** The requests that this install sent, the newest first. */
-  async requests(): Promise<SentRequest[]> {
-    const { entries } = await this.wallet.payeeActivity();
-    const paid = new Set(this.credits.all().map(({ reference }) => reference));
+  private requests(entries: PayeeRequest[], credits: Credit[]): SentRequest[] {
+    const paid = new Set(credits.map(({ reference }) => reference));
     return this.orders.all().flatMap((order) => {
-      const money = readMoney(order.asset, order.amount);
+      const money = readAmount({ asset: order.asset, value: order.amount });
       if (!money) return [];
       const { reference, payer, note, createdAtMs } = order;
       const entry = findRequest(entries, reference);
@@ -179,16 +180,15 @@ export class Selling {
   }
 
   /** The payments that came without a request. Those that are not credited yet come first, then the newest. */
-  async paymentsWithoutRequest(): Promise<IncomingPayment[]> {
-    const { entries } = await this.wallet.payeeActivity();
+  private paymentsWithoutRequest(entries: PayeeRequest[], credits: Credit[]): IncomingPayment[] {
     const waiting = this.uncredited(entries).flatMap((entry): IncomingPayment[] => {
-      const money = entry.amount && readMoney(entry.amount.asset, entry.amount.value);
+      const money = entry.amount && readAmount(entry.amount);
       if (entry.requestHash || !money) return [];
       const state = this.refusalOf(entry) ? 'not-confirmed' : 'confirming';
       return [{ id: toHex(entry.record), payer: identityToPubky(entry.payer), ...money, state, receivedAtMs: null }];
     });
-    const received = this.credits.all().flatMap((credit): IncomingPayment[] => {
-      const money = readMoney(credit.asset, credit.amount);
+    const received = credits.flatMap((credit): IncomingPayment[] => {
+      const money = readAmount({ asset: credit.asset, value: credit.amount });
       if (credit.reference !== null || !money) return [];
       const { record, payer, creditedAtMs } = credit;
       return [{ id: record, payer, ...money, state: 'received', receivedAtMs: creditedAtMs }];
@@ -211,7 +211,7 @@ export class Selling {
     this.asked.add(reference);
     let sent;
     try {
-      sent = await this.wallet.sendRequest(z32.decode(payer).buffer as ArrayBuffer, draft);
+      sent = await this.wallet.sendRequest(pubkyToIdentity(payer), draft);
     } catch (error) {
       if (!mayBeSent(error)) {
         this.orders.markNotSent(reference);
@@ -224,11 +224,9 @@ export class Selling {
       this.asking.delete(reference);
     }
 
-    const { request, delivery } = sent;
-    // Paykit always gives it here. If not, matchOrders finds it.
-    if (!request) return;
-    const batchId = delivery.tag === MessageDelivery_Tags.Kept ? toHex(delivery.inner.batchId) : null;
-    this.orders.markSent(reference, toHex(request.requestHash), batchId);
+    // Paykit keeps it for later, and can still refuse it. matchOrders finds out.
+    if (sent.delivery.tag === MessageDelivery_Tags.Kept) return;
+    this.orders.markSent(reference);
   }
 
   /** What was paid and has no credit. A receipt without one means that the app stopped before it saved the credit. */
@@ -239,32 +237,39 @@ export class Selling {
 
   /** True once the payment is credited or refused. Paykit answers the same receipt each time, so a repeat is safe. */
   private async settle(entry: PayeeRequest): Promise<boolean> {
-    const { amount, payer, paymentReference } = entry;
-    const receiptId = await this.wallet.confirmPayment(entry.record, undefined);
-    const record = toHex(entry.record);
-    if (receiptId !== undefined && amount) {
-      this.credits.add({
-        record,
-        receiptId,
-        payer: identityToPubky(payer),
-        reference: paymentReference ?? null,
-        asset: amount.asset,
-        amount: amount.value,
-      });
-      return true;
+    const { record, amount, payer, paymentReference } = entry;
+    let receiptId;
+    try {
+      receiptId = await this.wallet.confirmPayment(record, undefined);
+    } catch (error) {
+      if (!WalletError.instanceOf(error)) throw error;
+      logPaykitError(error);
+      const refusal = REFUSALS[codeOf(error) ?? ''];
+      if (refusal) this.refuse(entry, refusal);
+      return refusal !== undefined;
     }
-    if (!(await this.isCreditedElsewhere(record))) return false;
-    this.refuse(entry, 'not-confirmed');
+    if (receiptId === undefined || !amount) return false;
+    this.credits.add({
+      record: toHex(record),
+      payer: identityToPubky(payer),
+      reference: paymentReference ?? null,
+      asset: amount.asset,
+      amount: amount.value,
+    });
     return true;
   }
 
-  /** Whether the same money was already credited as another payment. */
-  private async isCreditedElsewhere(record: string): Promise<boolean> {
+  /** Refuses those whose money was already credited as another payment. */
+  private async refuseCreditedElsewhere(unconfirmed: PayeeRequest[]): Promise<void> {
     const notices = await this.wallet.notices();
-    return notices.some(
-      ({ settlement }) =>
-        settlement?.tag === NoticeSubject_Tags.CreditedElsewhere && toHex(settlement.inner.record) === record,
+    const elsewhere = new Set(
+      notices.flatMap(({ settlement }) =>
+        settlement?.tag === NoticeSubject_Tags.CreditedElsewhere ? [toHex(settlement.inner.record)] : [],
+      ),
     );
+    for (const entry of unconfirmed) {
+      if (elsewhere.has(toHex(entry.record))) this.refuse(entry, 'not-confirmed');
+    }
   }
 
   private refuse(entry: PayeeRequest, refusal: Refusal): void {
@@ -277,10 +282,10 @@ export class Selling {
   }
 
   private stateOf(order: Order, entry: PayeeRequest | undefined): SentRequest['state'] {
-    if (order.state === 'not-sent') return 'not-sent';
-    // Paykit has no record of a request while it holds it back.
-    if (!entry && this.neverSent.has(order.reference)) return 'not-sent';
-    if (!entry) return order.state === 'saved' || order.batchId ? 'sending' : 'waiting';
+    if (!entry) {
+      if (order.state === 'not-sent') return 'not-sent';
+      return order.state === 'saved' ? 'sending' : 'waiting';
+    }
     if (hasProof(entry)) return this.refusalOf(entry) ?? 'confirming';
     if (entry.status === PayeeStatus.Rejected) return 'rejected';
     if (entry.status === PayeeStatus.Cancelled) return 'cancelled';
@@ -290,7 +295,7 @@ export class Selling {
 
 /** Paykit's specs name no field for a note, so `note` is this app's own convention. */
 function noteMetadata(note: string): ArrayBuffer {
-  return new Uint8Array(new TextEncoder().encode(JSON.stringify({ note }))).buffer;
+  return copyToBuffer(new TextEncoder().encode(JSON.stringify({ note })));
 }
 
 /** After every other error the request does not exist, and never goes out. */
@@ -311,11 +316,4 @@ function hasProof({ status }: PayeeRequest): boolean {
 /** Differs when something about the payment has changed. */
 function versionOf({ status, attemptId, stoppedBy, divergent }: PayeeRequest): string {
   return [status, attemptId, stoppedBy, divergent].join();
-}
-
-/** Undefined for an asset that this app does not know. */
-function readMoney(asset: string, value: string): { asset: PaymentAsset; amount: bigint } | undefined {
-  if (asset !== 'btc' && asset !== 'usdt') return undefined;
-  const parsed = fromPaykitDecimal(value, asset);
-  return parsed.ok ? { asset, amount: parsed.value } : undefined;
 }

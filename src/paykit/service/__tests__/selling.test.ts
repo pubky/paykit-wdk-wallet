@@ -51,7 +51,7 @@ function restart() {
 
 const orders = () => new OrderRecords(database).all();
 const credits = () => new CreditRecords(database).all();
-const stateOf = async (id: string) => (await selling.requests()).find((request) => request.id === id)?.state;
+const stateOf = async (id: string) => (await selling.activity()).requests.find((request) => request.id === id)?.state;
 
 /** What Paykit keeps of the first request. Change it to play the payer. */
 function entry(): PayeeRequest {
@@ -111,9 +111,7 @@ describe('asking for a payment', () => {
     ]);
     const sentMetadata = wallet.sendRequest.mock.calls[0]![1].metadataJson!;
     expect(new TextDecoder().decode(sentMetadata)).toBe('{"note":"Lunch 🍜"}');
-    expect(orders()).toMatchObject([
-      { reference: id, state: 'sent', requestHash: toHex(entry().requestHash!), batchId: null },
-    ]);
+    expect(orders()).toMatchObject([{ reference: id, state: 'sent' }]);
     expect(issue).not.toHaveBeenCalled();
   });
 
@@ -142,7 +140,7 @@ describe('asking for a payment', () => {
       throw offline();
     });
     await expect(selling.ask(USDT)).rejects.toThrow(PaykitError);
-    expect(savedFirst).toMatchObject([{ state: 'saved', address: USDT_ADDRESS, amount: '2.5', note: 'Lunch 🍜' }]);
+    expect(savedFirst).toMatchObject([{ state: 'saved', amount: '2.5', note: 'Lunch 🍜' }]);
   });
 
   it('sends nothing when the order cannot be saved', async () => {
@@ -167,7 +165,7 @@ describe('asking for a payment', () => {
   ])('is not sent after %s', async (_name, error) => {
     wallet.sendRequest.mockRejectedValueOnce(error);
     await expect(selling.ask(USDT)).rejects.toThrow(PaykitError);
-    expect(await selling.requests()).toMatchObject([{ state: 'not-sent' }]);
+    expect((await selling.activity()).requests).toMatchObject([{ state: 'not-sent' }]);
   });
 
   it.each([
@@ -182,14 +180,14 @@ describe('asking for a payment', () => {
     expect(wallet.sendRequest).toHaveBeenCalledTimes(1);
   });
 
-  it('remembers the batch that Paykit holds back', async () => {
+  it('may be sent when Paykit holds it back, and cannot be cancelled then', async () => {
     wallet.sendRequest.mockResolvedValueOnce({
       msgId: 'message-1',
       delivery: new MessageDelivery.Kept({ batchId: bytes32(7) }),
       request: { payee: bytes32(1), requestHash: bytes32(8) },
     });
     const id = await selling.ask(USDT);
-    expect(orders()).toMatchObject([{ state: 'sent', requestHash: toHex(bytes32(8)), batchId: toHex(bytes32(7)) }]);
+    expect(orders()).toMatchObject([{ state: 'saved' }]);
     expect(await stateOf(id)).toBe('sending');
     await expect(selling.cancel(id)).rejects.toEqual(new PaykitError('try-again'));
   });
@@ -216,7 +214,6 @@ describe('a request whose sending had no clear end', () => {
     await new Promise(setImmediate);
     restart();
     expect(await isDecided()).toBe('sent');
-    expect(orders()).toMatchObject([{ requestHash: toHex(entry().requestHash!) }]);
   });
 
   it('is sent when the app could not save the answer', async () => {
@@ -286,7 +283,7 @@ describe('a request that the payer answers', () => {
     const id = await selling.ask(USDT);
     const stopReason = `No\n\u202e${'x'.repeat(5_000)}`;
     Object.assign(entry(), { status: PayeeStatus.Rejected, stoppedBy: StoppedBy.Payer, stopReason });
-    const [request] = await selling.requests();
+    const [request] = (await selling.activity()).requests;
     expect(request).toMatchObject({ id, state: 'rejected' });
     expect(request?.stopReason).toMatch(/^No x{197}$/);
   });
@@ -301,7 +298,7 @@ describe('a request that the payer answers', () => {
     async (_name, metadata) => {
       await selling.ask(USDT);
       entry().metadataJson = new Uint8Array(new TextEncoder().encode(metadata)).buffer;
-      expect(await selling.requests()).toMatchObject([{ note: 'Lunch 🍜', state: 'waiting' }]);
+      expect((await selling.activity()).requests).toMatchObject([{ note: 'Lunch 🍜', state: 'waiting' }]);
     },
   );
 
@@ -310,7 +307,7 @@ describe('a request that the payer answers', () => {
     Object.assign(entry(), { status: PayeeStatus.ProofReceived, stopReason: 'private text' });
     wallet.confirmPayment.mockRejectedValueOnce(offline());
     await selling.credit();
-    await selling.requests();
+    await selling.activity();
     expect(warn.mock.calls).toEqual([['Paykit failed: RetryLater transport']]);
   });
 });
@@ -347,7 +344,7 @@ describe('cancelling', () => {
     const id = await selling.ask(USDT);
     await selling.cancel(id);
     entry().status = PayeeStatus.ProofReceived;
-    expect(await selling.credit()).toBe(false);
+    expect(await selling.credit()).toMatchObject({ waits: false });
     expect(credits()).toMatchObject([{ reference: id }]);
     expect(await stateOf(id)).toBe('paid');
   });
@@ -358,7 +355,7 @@ describe('crediting', () => {
 
   it('asks nothing before there is a proof', async () => {
     await selling.ask(USDT);
-    expect(await selling.credit()).toBe(false);
+    expect(await selling.credit()).toMatchObject({ waits: false });
     expect(wallet.confirmPayment).not.toHaveBeenCalled();
   });
 
@@ -369,13 +366,13 @@ describe('crediting', () => {
     await selling.credit();
     restart();
     Object.assign(entry(), { status: PayeeStatus.ProofReceived, attemptId: 'second' });
-    expect(await selling.credit()).toBe(false);
+    expect(await selling.credit()).toMatchObject({ waits: false });
     expect(wallet.confirmPayment.mock.calls).toEqual([[entry().record, undefined]]);
     const record = toHex(entry().record);
     expect(credits()).toMatchObject([
-      { record, receiptId: `receipt of ${record}`, payer: ANA, reference: id, asset: 'usdt', amount: '2.5' },
+      { record, payer: ANA, reference: id, asset: 'usdt', amount: '2.5' },
     ]);
-    expect(await selling.requests()).toMatchObject([{ id, state: 'paid', amount: 2_500_000n }]);
+    expect((await selling.activity()).requests).toMatchObject([{ id, state: 'paid', amount: 2_500_000n }]);
   });
 
   it('finishes a credit that could not be saved', async () => {
@@ -400,19 +397,30 @@ describe('crediting', () => {
     const id = await selling.ask(BTC);
     entry().status = PayeeStatus.ProofReceived;
     answer();
-    expect(await selling.credit()).toBe(true);
+    expect(await selling.credit()).toMatchObject({ waits: true });
     expect(credits()).toEqual([]);
     expect(await stateOf(id)).toBe('confirming');
 
-    expect(await selling.credit()).toBe(false);
+    expect(await selling.credit()).toMatchObject({ waits: false });
     expect(await stateOf(id)).toBe('paid');
+  });
+
+  it('says whether something changed, and looks for notices once, only while a payment waits', async () => {
+    addPayment(50);
+    addPayment(51);
+    wallet.confirmPayment.mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined);
+    expect(await selling.credit()).toEqual({ waits: true, changed: false });
+    expect(wallet.notices).toHaveBeenCalledTimes(1);
+    expect(await selling.credit()).toEqual({ waits: false, changed: true });
+    expect(await selling.credit()).toEqual({ waits: false, changed: false });
+    expect(wallet.notices).toHaveBeenCalledTimes(1);
   });
 
   it('goes on with the next payment after an error', async () => {
     addPayment(50);
     addPayment(51);
     wallet.confirmPayment.mockRejectedValueOnce(offline());
-    expect(await selling.credit()).toBe(true);
+    expect(await selling.credit()).toMatchObject({ waits: true });
     expect(credits()).toMatchObject([{ record: toHex(bytes32(51)) }]);
   });
 
@@ -436,11 +444,11 @@ describe('crediting', () => {
       id = await selling.ask(USDT);
       entry().status = PayeeStatus.ProofReceived;
       refuse();
-      expect(await selling.credit()).toBe(false);
+      expect(await selling.credit()).toMatchObject({ waits: false });
     });
 
     it('stops and credits nothing', async () => {
-      expect(await selling.credit()).toBe(false);
+      expect(await selling.credit()).toMatchObject({ waits: false });
       expect(wallet.confirmPayment).toHaveBeenCalledTimes(1);
       expect(credits()).toEqual([]);
       expect(await stateOf(id)).toBe(state);
@@ -462,26 +470,26 @@ describe('crediting', () => {
     entry().status = PayeeStatus.ProofReceived;
     database = openNodeDatabase(':memory:');
     restart();
-    expect(await selling.credit()).toBe(false);
+    expect(await selling.credit()).toMatchObject({ waits: false });
     expect(wallet.confirmPayment).not.toHaveBeenCalled();
-    expect(await selling.requests()).toEqual([]);
-    expect(await selling.paymentsWithoutRequest()).toEqual([]);
+    expect((await selling.activity()).requests).toEqual([]);
+    expect((await selling.activity()).paymentsWithoutRequest).toEqual([]);
   });
 });
 
 describe('payments without a request', () => {
-  const states = async () => (await selling.paymentsWithoutRequest()).map(({ state }) => state);
+  const states = async () => (await selling.activity()).paymentsWithoutRequest.map(({ state }) => state);
 
   it('are credited to the person who paid', async () => {
     const { record } = addPayment(50);
     const payment = { id: toHex(record), payer: ANA, asset: 'usdt', amount: 5_000_000n };
-    expect(await selling.paymentsWithoutRequest()).toEqual([{ ...payment, state: 'confirming', receivedAtMs: null }]);
+    expect((await selling.activity()).paymentsWithoutRequest).toEqual([{ ...payment, state: 'confirming', receivedAtMs: null }]);
     await selling.credit();
     expect(credits()).toMatchObject([{ reference: null, payer: ANA }]);
-    expect(await selling.paymentsWithoutRequest()).toEqual([
+    expect((await selling.activity()).paymentsWithoutRequest).toEqual([
       { ...payment, state: 'received', receivedAtMs: expect.any(Number) },
     ]);
-    expect(await selling.requests()).toEqual([]);
+    expect((await selling.activity()).requests).toEqual([]);
   });
 
   it('can stay without a confirmation', async () => {

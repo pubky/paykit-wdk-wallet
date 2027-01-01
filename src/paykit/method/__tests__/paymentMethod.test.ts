@@ -122,7 +122,7 @@ it('shows how a payment of the method stands', async () => {
   // The app ended before this payment was signed, so looking it up settles it.
   await real.payment('1');
   expect(changed).toHaveBeenCalledTimes(1);
-  expect(journal.stateOf('1')).toEqual({ state: 'failed', txId: null });
+  expect(journal.stateOf('1')).toBe('failed');
 });
 
 describe('selectEndpoints', () => {

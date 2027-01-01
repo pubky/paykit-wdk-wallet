@@ -66,7 +66,7 @@ export function failureFrom(error: unknown): PaykitFailure {
   }
 }
 
-/** Paykit's codes for a refused payment or request. The host guide lists them under "Wallet errors". */
+/** Paykit's codes for a refused payment. The host guide lists them under "Wallet errors". */
 const PAYMENT_FAILURES: Partial<Record<string, PaymentFailure>> = {
   waiting_for_list: 'waiting-for-list',
   waiting_for_list_clock_behind: 'waiting-for-list',
@@ -94,10 +94,7 @@ const PAYMENT_FAILURES: Partial<Record<string, PaymentFailure>> = {
   may_be_paid_reconcile: 'unsure',
 };
 
-/**
- * Why a payment, or a call about a request, failed. `unsure` when the call may
- * have taken effect all the same.
- */
+/** Why a payment, or its preview, failed. `unsure` when money may have moved all the same. */
 export function paymentFailureFrom(error: unknown): PaymentFailure {
   if (!WalletError.instanceOf(error)) return 'unsure';
   const code = codeOf(error);

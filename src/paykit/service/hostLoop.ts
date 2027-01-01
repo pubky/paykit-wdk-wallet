@@ -26,17 +26,13 @@ const FIRST_FLUSH_PAUSE_MS = 60_000;
 const LONGEST_FLUSH_PAUSE_MS = 60 * 60_000;
 
 /**
- * An open payment is looked up again after this long, then after twice as long
- * each time. A new open payment starts this again. The loop checks this only
- * between waits for the feed, so a pause can be one wait longer: on a quiet feed
- * the first takes about 50 seconds.
+ * An open payment, and one to us that cannot be confirmed yet, is looked up again
+ * after this long, then after twice as long each time. A new one starts this
+ * again. The loop checks this only between waits for the feed, so a pause can be
+ * one wait longer: on a quiet feed the first takes about 50 seconds.
  */
-const FIRST_RESUME_PAUSE_MS = 30_000;
-const LONGEST_RESUME_PAUSE_MS = 10 * 60_000;
-
-/** The same for payments to us that cannot be confirmed yet. */
-const FIRST_CREDIT_PAUSE_MS = 30_000;
-const LONGEST_CREDIT_PAUSE_MS = 10 * 60_000;
+const FIRST_PAYMENT_PAUSE_MS = 30_000;
+const LONGEST_PAYMENT_PAUSE_MS = 10 * 60_000;
 
 /** iOS gives an app about this long after it leaves the front. */
 const BACKGROUND_FLUSH_MS = 5_000;
@@ -71,10 +67,11 @@ export type LoopWallet = Pick<
 export type HostDuties = {
   /** `wholeRead` is false while Paykit still holds messages of ours back. */
   matchOrders(wholeRead: boolean): Promise<void>;
-  /** True if a payment to us still waits for a confirmation. */
-  credit(): Promise<boolean>;
-  syncContacts(): Promise<void>;
-  takeOutcomes(): Promise<void>;
+  /** `waits` says that a payment to us still waits for a confirmation. */
+  credit(): Promise<{ waits: boolean; changed: boolean }>;
+  /** This and `takeOutcomes` answer whether they changed something that the screens show. */
+  syncContacts(): Promise<boolean>;
+  takeOutcomes(): Promise<boolean>;
   /** Brings the screens up to date. */
   refresh(): Promise<void>;
 };
@@ -87,14 +84,16 @@ export class HostLoop {
   private readonly flushPause = new GrowingPause(FIRST_FLUSH_PAUSE_MS, LONGEST_FLUSH_PAUSE_MS);
   /** Resume after the next whole read, also when no payment is known to be open. */
   private resumeOwed = true;
-  private readonly resumePause = new GrowingPause(FIRST_RESUME_PAUSE_MS, LONGEST_RESUME_PAUSE_MS);
+  private readonly resumePause = new GrowingPause(FIRST_PAYMENT_PAUSE_MS, LONGEST_PAYMENT_PAUSE_MS);
   /** The attempt IDs of the payments that were open at the last check. */
   private openPayments: string[] = [];
   private resumeAsked = false;
   private creditsWait = false;
-  private readonly creditPause = new GrowingPause(FIRST_CREDIT_PAUSE_MS, LONGEST_CREDIT_PAUSE_MS);
+  private readonly creditPause = new GrowingPause(FIRST_PAYMENT_PAUSE_MS, LONGEST_PAYMENT_PAUSE_MS);
   /** Whether a flush has ended since the last syncContacts. It may have reached a contact. */
   private hasFlushed = false;
+  /** Whether something has changed since the last refresh. */
+  private refreshOwed = false;
   /** Settles when no call of the loop runs any more. */
   ended: Promise<void> = Promise.resolve();
 
@@ -200,16 +199,15 @@ export class HostLoop {
     });
 
     const hasMatched = await this.attempt(() => this.duties.matchOrders(!heldBack));
+    // What the read brought shows now, because the next steps can take long.
+    await this.refresh();
     const hasCredited = await this.credit();
     // The read may have brought a new payment, so start with the short pause.
     this.creditPause.restart();
     const hasSynced = await this.syncContacts();
-    // Before the payments are resumed, which can take long.
-    await this.attempt(() => this.duties.refresh());
-
     const resumed = await this.resumeIfDue({ afterWholeRead: true });
-    const hasTaken = await this.attempt(() => this.duties.takeOutcomes());
-    await this.attempt(() => this.duties.refresh());
+    const hasTaken = await this.takeOutcomes();
+    if (this.refreshOwed) await this.refresh();
 
     const lastEvent = events.at(-1)?.id;
     if (lastEvent && hasMatched && hasCredited && hasSynced && hasTaken) {
@@ -226,6 +224,8 @@ export class HostLoop {
     } catch (error) {
       // If the wallet was closed, the loop's next call says so.
       if (!isClosed(error)) logPaykitError(error);
+      // It may have done a part of its work.
+      this.refreshOwed = true;
       return false;
     }
   }
@@ -234,13 +234,30 @@ export class HostLoop {
     return this.attempt(async () => {
       // Stays true if this fails.
       this.creditsWait = true;
-      this.creditsWait = await this.duties.credit();
+      const { waits, changed } = await this.duties.credit();
+      this.creditsWait = waits;
+      this.refreshOwed ||= changed;
     });
   }
 
   private syncContacts(): Promise<boolean> {
     this.hasFlushed = false;
-    return this.attempt(() => this.duties.syncContacts());
+    return this.attempt(async () => {
+      const changed = await this.duties.syncContacts();
+      this.refreshOwed ||= changed;
+    });
+  }
+
+  private takeOutcomes(): Promise<boolean> {
+    return this.attempt(async () => {
+      const changed = await this.duties.takeOutcomes();
+      this.refreshOwed ||= changed;
+    });
+  }
+
+  private refresh(): Promise<boolean> {
+    this.refreshOwed = false;
+    return this.attempt(() => this.duties.refresh());
   }
 
   /**
@@ -258,18 +275,16 @@ export class HostLoop {
   /** A new block, and a contact that took our message, bring no news on the feed. */
   private async doQuietDuties(): Promise<void> {
     const resumed = await this.resumeIfDue();
-    if (resumed) await this.attempt(() => this.duties.takeOutcomes());
+    if (resumed) await this.takeOutcomes();
 
-    const creditIsDue = this.creditsWait && this.creditPause.isOver();
-    if (creditIsDue) {
+    if (this.creditsWait && this.creditPause.isOver()) {
       await this.credit();
       this.creditPause.grow();
     }
 
-    const syncIsDue = this.hasFlushed;
-    if (syncIsDue) await this.syncContacts();
+    if (this.hasFlushed) await this.syncContacts();
 
-    if (resumed || creditIsDue || syncIsDue) await this.attempt(() => this.duties.refresh());
+    if (this.refreshOwed) await this.refresh();
     if (resumed) this.flushNow();
     else this.flushIfDue();
   }
@@ -283,6 +298,7 @@ export class HostLoop {
   private async resume(): Promise<void> {
     this.resumeOwed = false;
     this.resumeAsked = false;
+    this.refreshOwed = true;
     // The next one tries again. If the wallet was closed, the loop's next call says so.
     await this.wallet.resumePayments().catch(() => {});
   }

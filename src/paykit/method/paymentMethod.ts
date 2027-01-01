@@ -21,7 +21,7 @@ import {
   type PaymentMethod,
 } from '@synonymdev/react-native-paykit';
 
-import { BTC_NETWORK } from '../../config/wdk';
+import { BTC_NETWORK, EVM_NETWORK } from '../../config/wdk';
 import { fromPaykitDecimal } from '../../wallet/amounts';
 import { ASSETS } from '../../wallet/assets';
 import { identityToPubky } from '../homeserver';
@@ -43,16 +43,23 @@ import { addressAt } from './wdkAccounts';
 /** Paykit waits 10 seconds for a check of a proof. */
 const CHECK_LIMIT_MS = 8_000;
 
+/** WDK has no time limit of its own. */
+const ADDRESS_LIMIT_MS = 5_000;
+
 const HOUR_MS = 60n * 60n * 1000n;
 
 /** What the app may see of the journal: how a payment stands, and when that changes. */
 export type JournalView = Pick<AttemptJournal, 'stateOf' | 'onChange'>;
 
-/** Give `method` to Paykit. `addresses` gives out the addresses for being paid in Bitcoin. */
+/**
+ * Give `method` to Paykit. `addresses` gives out the addresses for being paid in
+ * Bitcoin. In USD₮, every payment goes to `ownUsdtAddress`.
+ */
 export function createPaymentMethod(database: SqlDatabase): {
   method: WdkPaymentMethod;
   addresses: IssuedAddresses;
   journal: JournalView;
+  ownUsdtAddress: () => Promise<string>;
 } {
   const addresses = new IssuedAddresses(database, {
     addressAt: (accountIndex) => addressAt(BTC_NETWORK, accountIndex),
@@ -61,7 +68,12 @@ export function createPaymentMethod(database: SqlDatabase): {
   });
   const bitcoin = new BitcoinRail((payer, script) => addresses.wasGivenInList(payer, script));
   const journal = new AttemptJournal(database);
-  return { method: new WdkPaymentMethod(journal, [bitcoin, new UsdtRail()]), addresses, journal };
+  return {
+    method: new WdkPaymentMethod(journal, [bitcoin, new UsdtRail()]),
+    addresses,
+    journal,
+    ownUsdtAddress: () => withTimeLimit(ADDRESS_LIMIT_MS, () => addressAt(EVM_NETWORK, 0)),
+  };
 }
 
 export class WdkPaymentMethod implements PaymentMethod {

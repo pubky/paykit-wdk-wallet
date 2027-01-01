@@ -14,7 +14,7 @@ import { OrderRecords } from './orderRecords';
 import { logPaykitError } from './paykitErrors';
 import { Paying, type PayAnswer, type PaymentPreview } from './paying';
 import { PaymentRecords } from './paymentRecords';
-import type { AddContactResult, PaymentConfirmation, PaymentFailure, PaymentReview, PeopleSnapshot } from './peopleTypes';
+import type { AddContactResult, PaymentConfirmation, PaymentReview, PeopleSnapshot } from './peopleTypes';
 import { Selling, type NewRequest } from './selling';
 
 export type PeopleOptions = {
@@ -86,6 +86,8 @@ export class People {
   addContact(pubky: string, name: string): AddContactResult {
     const result = this.contacts.add(pubky, name);
     this.refreshSoon();
+    // Shares the list now. The host loop tries again if this fails.
+    if (result === 'added') void this.thenRefresh(this.contacts.sync()).catch(logPaykitError);
     return result;
   }
 
@@ -109,7 +111,8 @@ export class People {
     return this.thenRefresh(this.selling.cancel(id));
   }
 
-  rejectRequest(id: string): Promise<'rejected' | PaymentFailure> {
+  /** Throws a PaykitError if it fails. */
+  rejectRequest(id: string): Promise<void> {
     return this.thenRefresh(this.paying.reject(id));
   }
 
@@ -125,6 +128,11 @@ export class People {
   /** Goes on with a preview after the user agreed to its warning. */
   confirmWarning(warning: PaymentConfirmation): Promise<PaymentPreview> {
     return this.paying.confirmWarning(warning);
+  }
+
+  /** Shows the payment as it is now, after `pay` answered `changed`. */
+  previewAgain(review: PaymentReview): Promise<PaymentPreview> {
+    return this.paying.previewAgain(review);
   }
 
   /** Call it only when the user approves the review. */
@@ -145,20 +153,25 @@ export class People {
     this.nextRefresh ??= this.inTurn(async () => {
       this.nextRefresh = undefined;
       await this.paying.refresh();
-      const [sentRequests, incomingPayments, receivedRequests] = await Promise.all([
-        this.selling.requests(),
-        this.selling.paymentsWithoutRequest(),
-        this.paying.requests(),
-      ]);
-      this.snapshot = {
+      const [activity, receivedRequests] = await Promise.all([this.selling.activity(), this.paying.requests()]);
+      const next: PeopleSnapshot = {
         contacts: this.contacts.all(),
-        sentRequests,
+        sentRequests: activity.requests,
         receivedRequests,
         outgoingPayments: this.paying.payments(),
-        incomingPayments,
+        incomingPayments: activity.paymentsWithoutRequest,
       };
+      if (isSame(next, this.snapshot)) return;
+      this.snapshot = next;
       this.listeners.forEach((listener) => listener());
     });
     return this.nextRefresh;
   }
+}
+
+function isSame(a: PeopleSnapshot, b: PeopleSnapshot): boolean {
+  // JSON cannot hold a bigint.
+  const textOf = (snapshot: PeopleSnapshot) =>
+    JSON.stringify(snapshot, (_key, value: unknown) => (typeof value === 'bigint' ? value.toString() : value));
+  return textOf(a) === textOf(b);
 }

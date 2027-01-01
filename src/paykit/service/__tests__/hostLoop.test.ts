@@ -19,16 +19,19 @@ const settle = () => jest.advanceTimersByTimeAsync(0);
 function setUp() {
   const wallet = new FakeWallet();
   const states: FeedState[] = [];
-  const duty = (name: string) => jest.fn(async () => void wallet.calls.push(name));
+  const duty = (name: string) => jest.fn(async () => {
+      wallet.calls.push(name);
+      return false;
+    });
   const duties = {
     matchOrders: jest.fn(async (_wholeRead: boolean) => void wallet.calls.push('matchOrders')),
-    credit: jest.fn(async (): Promise<boolean> => {
+    credit: jest.fn(async () => {
       wallet.calls.push('credit');
-      return false;
+      return { waits: false, changed: false };
     }),
     syncContacts: duty('syncContacts'),
     takeOutcomes: duty('takeOutcomes'),
-    refresh: duty('refresh'),
+    refresh: jest.fn(async () => void wallet.calls.push('refresh')),
   } satisfies HostDuties;
   const loop = new HostLoop(wallet, duties, (state) => states.push(state));
   return { wallet, duties, states, loop };
@@ -39,13 +42,18 @@ const BEFORE_RESUME = [
   'finishReconciliation',
   'unacknowledgedEvents',
   'matchOrders',
+  'refresh',
   'credit',
   'syncContacts',
-  'refresh',
 ];
 
 /** The calls of a whole read. `resume` are those about open payments, if any are due. */
-const wholeRead = (...resume: string[]) => [...BEFORE_RESUME, ...resume, 'takeOutcomes', 'refresh'];
+const wholeRead = (...resume: string[]) => [
+  ...BEFORE_RESUME,
+  ...resume,
+  'takeOutcomes',
+  ...(resume.includes('resumePayments') ? ['refresh'] : []),
+];
 
 /** An event that Paykit keeps until it is acknowledged. */
 const dutyEvent = (number: number): WalletEvent => ({
@@ -130,7 +138,7 @@ describe('after a wait', () => {
     const { wallet } = await setUpWaiting();
     wallet.wake(FeedWake.Quiet);
     await settle();
-    expect(wallet.calls).toEqual(['syncContacts', 'refresh', 'feedWait']);
+    expect(wallet.calls).toEqual(['syncContacts', 'feedWait']);
     wallet.calls.length = 0;
     wallet.wake(FeedWake.Quiet);
     await settle();
@@ -163,7 +171,7 @@ describe('open payments', () => {
     expect(wallet.calls).toEqual(['flush', ...BEFORE_RESUME]);
     finish([]);
     await settle();
-    expect(wallet.calls).toEqual(['flush', ...wholeRead(), 'flush', 'feedWait']);
+    expect(wallet.calls).toEqual(['flush', ...wholeRead(), 'refresh', 'flush', 'feedWait']);
   });
 
   it('are resumed at the start only after a read that did not stop', async () => {
@@ -406,7 +414,7 @@ describe('in the background', () => {
 describe('payments to us that wait for a confirmation', () => {
   it('are checked after pauses that double, without resuming our own payments', async () => {
     const { wallet, duties } = await setUpWaiting();
-    duties.credit.mockResolvedValue(true);
+    duties.credit.mockResolvedValue({ waits: true, changed: false });
     wallet.wake(FeedWake.Ready);
     await settle();
     const checkedAt: number[] = [];
@@ -423,7 +431,7 @@ describe('payments to us that wait for a confirmation', () => {
 
   it('are checked no more once none waits', async () => {
     const { wallet, duties } = await setUpWaiting();
-    duties.credit.mockResolvedValueOnce(true);
+    duties.credit.mockResolvedValueOnce({ waits: true, changed: false });
     wallet.wake(FeedWake.Ready);
     await settle();
     for (let second = 0; second < 300; second += 10) {
@@ -455,12 +463,37 @@ describe('the duties after a whole read', () => {
     duties.matchOrders.mockRejectedValueOnce(new Error('private text'));
     wallet.wake(FeedWake.Ready);
     await settle();
-    expect(wallet.calls.slice(-5)).toEqual(['syncContacts', 'refresh', 'takeOutcomes', 'refresh', 'feedWait']);
+    expect(wallet.calls.slice(-5)).toEqual(['refresh', 'credit', 'syncContacts', 'takeOutcomes', 'feedWait']);
     expect(warn.mock.calls).toEqual([
       ['Paykit failed: RetryLater scope_keys_awaited'],
       ['Paykit failed: not a Paykit error'],
     ]);
     expect(states).toEqual(['online']);
+    warn.mockRestore();
+  });
+
+  it.each([
+    ['credit', { waits: false, changed: true }],
+    ['syncContacts', true],
+    ['takeOutcomes', true],
+  ] as const)('bring the screens up to date once more when %s changed something', async (name, answer) => {
+    const { wallet, duties } = await setUpWaiting();
+    (duties[name] as jest.Mock).mockResolvedValueOnce(answer);
+    wallet.wake(FeedWake.Ready);
+    await settle();
+    expect(wallet.count('refresh')).toBe(2);
+    wallet.wake(FeedWake.Ready);
+    await settle();
+    expect(wallet.count('refresh')).toBe(3);
+  });
+
+  it('try a failed refresh again at the next chance', async () => {
+    const { wallet, duties } = await setUpWaiting();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    duties.refresh.mockRejectedValueOnce(new Error('private text'));
+    wallet.wake(FeedWake.Ready);
+    await settle();
+    expect(wallet.calls.slice(-2)).toEqual(['refresh', 'feedWait']);
     warn.mockRestore();
   });
 
@@ -491,7 +524,7 @@ describe('duty events', () => {
     wallet.events.push(dutyEvent(1));
     duties.credit.mockImplementationOnce(async () => {
       wallet.events.push(dutyEvent(2));
-      return false;
+      return { waits: false, changed: false };
     });
     wallet.wake(FeedWake.Ready);
     await settle();

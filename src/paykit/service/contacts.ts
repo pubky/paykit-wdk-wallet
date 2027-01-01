@@ -7,7 +7,7 @@ import { KeptPeer, ListCall, MessageDelivery_Tags, WalletError, type NativeWalle
 
 import { EVM_CHAIN } from '../../config/evmChain';
 import { createSerialQueue } from '../../serialQueue';
-import { z32 } from '../homeserver/z32';
+import { pubkyToIdentity } from '../homeserver/z32';
 import type { ContactRecord, ContactRecords } from './contactRecords';
 import { codeOf, logPaykitError, withPaykitErrors } from './paykitErrors';
 import type { AddContactResult, Contact } from './peopleTypes';
@@ -35,13 +35,12 @@ export class Contacts {
     return this.records.all().map(({ pubky, name, linked }) => ({ pubky, name, state: linked ? 'linked' : 'linking' }));
   }
 
-  /** Works offline: the contact is saved at once, and gets the list as soon as that is possible. */
+  /** Works offline: this only saves the contact. The next sync shares the list. */
   add(pubky: string, name: string): AddContactResult {
     if (!isPubky(pubky)) return 'not-a-pubky';
     if (pubky === this.ownPubky) return 'own-pubky';
     if (this.records.all().some((contact) => contact.pubky === pubky)) return 'already-a-contact';
     this.records.add(pubky, name);
-    void this.sync().catch(logPaykitError);
     return 'added';
   }
 
@@ -53,7 +52,7 @@ export class Contacts {
   remove(pubky: string): Promise<void> {
     return this.inTurn(() =>
       withPaykitErrors(async () => {
-        const peer = identityOf(pubky);
+        const peer = pubkyToIdentity(pubky);
         this.shared.delete(pubky);
         await this.withdrawList(peer);
         const [answer] = await this.wallet.removePeers([peer]);
@@ -64,36 +63,47 @@ export class Contacts {
     );
   }
 
-  /** Shares the list with each contact that still needs it, and looks up who is linked. Call it after each whole read. */
-  sync(): Promise<void> {
+  /**
+   * Shares the list with each contact that still needs it, and looks up who is
+   * linked. Call it after each whole read. True if a contact is linked now.
+   */
+  sync(): Promise<boolean> {
     return this.inTurn(async () => {
+      let hasNewLink = false;
+      let usdtAddress: string | undefined;
       for (const contact of this.records.all()) {
         try {
-          if (!contact.linked) await this.checkLink(contact);
-          if (!this.shared.has(contact.pubky)) await this.shareList(contact);
+          if (!contact.linked && (await this.hasAcceptedList(contact))) {
+            this.records.markLinked(contact.pubky);
+            hasNewLink = true;
+          }
+          if (this.shared.has(contact.pubky)) continue;
+          usdtAddress ??= await this.ownUsdtAddress();
+          await this.shareList(contact, usdtAddress);
         } catch (error) {
           if (!WalletError.instanceOf(error)) throw error;
           // The other contacts go on. The next sync tries this one again.
           logPaykitError(error);
         }
       }
+      return hasNewLink;
     });
   }
 
-  private async checkLink({ pubky, listMessageId }: ContactRecord): Promise<void> {
-    if (!listMessageId) return;
+  private async hasAcceptedList({ listMessageId }: ContactRecord): Promise<boolean> {
+    if (!listMessageId) return false;
     const delivery = await this.wallet.messageDelivery(listMessageId);
-    if (delivery?.tag === MessageDelivery_Tags.Accepted) this.records.markLinked(pubky);
+    return delivery?.tag === MessageDelivery_Tags.Accepted;
   }
 
-  private async shareList({ pubky, listMessageId }: ContactRecord): Promise<void> {
-    const peer = identityOf(pubky);
+  private async shareList({ pubky, listMessageId }: ContactRecord, usdtAddress: string): Promise<void> {
+    const peer = pubkyToIdentity(pubky);
     const kept = await this.wallet.keptPeer(peer);
     // The user blocked them in another app. Paykit refuses the list until that ends.
     if (kept === KeptPeer.Blocked) return;
     if (kept !== KeptPeer.Kept) await this.wallet.keepPeer(peer);
 
-    const endpoint = { identifier: EVM_CHAIN.endpointId, payload: await this.ownUsdtAddress(), singleUse: false };
+    const endpoint = { identifier: EVM_CHAIN.endpointId, payload: usdtAddress, singleUse: false };
     // Like publishListTo, but this also tells the ID of the message. The same list again sends nothing.
     const [answer] = await this.wallet.queueLists([new ListCall.Publish({ recipient: peer, endpoints: [endpoint] })]);
     if (answer?.error) throw answer.error;
@@ -119,13 +129,9 @@ export class Contacts {
   }
 }
 
-function identityOf(pubky: string): ArrayBuffer {
-  return z32.decode(pubky).buffer as ArrayBuffer;
-}
-
 function isPubky(text: string): boolean {
   try {
-    return z32.decode(text).length === 32;
+    return pubkyToIdentity(text).byteLength === 32;
   } catch {
     return false;
   }

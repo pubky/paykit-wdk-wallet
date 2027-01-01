@@ -96,6 +96,7 @@ stay in memory until they are garbage collected.
 | `src/paykit/service/*Records.ts`, `enrolmentRecord.ts` | One database table each. |
 | `src/paykit/service/peopleTypes.ts` | The plain types that the screens get. |
 | `src/paykit/service/peerText.ts` | Reads notes and reasons that the other person wrote. |
+| `src/paykit/service/amounts.ts` | Reads Paykit's amounts in an asset that this wallet has. |
 | `src/paykit/service/paykitErrors.ts` | Turns Paykit's error codes into the few answers that the app treats differently. |
 | `src/paykit/service/usePaykit.ts` | The hooks: `usePaykitStatus` and `usePeople`. |
 | `src/ui/` | The design system from [DESIGN.md](DESIGN.md). |
@@ -282,8 +283,8 @@ Paykit forgets old deliveries. Removing a contact takes their list back first. I
 a step fails, the contact stays.
 
 **Asking.** `ask` saves an order with a new random reference before it sends the
-request. If nobody can say whether the request went out, the order stays
-`saved`. `matchOrders` then looks for the reference in Paykit's list. It says
+request. If nobody can say whether the request went out, or Paykit keeps it for
+later, the order stays `saved`. `matchOrders` then looks for the reference in Paykit's list. It says
 "not sent" only after a whole read, when Paykit holds nothing back and its list
 is complete. The app never sends a request again by itself, because both could
 be paid.
@@ -299,7 +300,7 @@ shows that, and asks again only after a restart or a change.
 
 - **Pay what was shown.** A review is a plain object that works once. Paykit
   gets its exact destination and amount, and refuses if they changed. Then the
-  screen shows a new review.
+  screen shows a new review (`previewAgain`).
 - **One call at a time for each contact.** Paykit starts a new payment for each
   call without a request. So the app refuses a second one while an earlier one
   is open or unclear.
@@ -349,13 +350,13 @@ After each whole read it does this, in this order:
 1. `finishReconciliation`, which does nothing when nothing is owed.
 2. Note the duty events that are not acknowledged yet.
 3. Find the requests whose sending had no clear end (`matchOrders`).
-4. Credit what was paid (`credit`).
-5. Share the list with contacts that still need it, and see who is linked.
-6. Bring the screens up to date.
+4. Bring the screens up to date, so that news shows before the slow steps.
+5. Credit what was paid (`credit`).
+6. Share the list with contacts that still need it, and see who is linked.
 7. Settle open payments, if that is due.
 8. Save how payments ended, then acknowledge those outcomes (`takeOutcomes`).
-9. Bring the screens up to date again.
-10. Acknowledge the events of step 2, but only if steps 3, 4, 5 and 8 worked.
+9. Bring the screens up to date again, if steps 5 to 8 changed something.
+10. Acknowledge the events of step 2, but only if steps 3, 5, 6 and 8 worked.
     Otherwise it acknowledges none, and the next read tries again.
 
 One step that fails does not stop the others. The events themselves are not

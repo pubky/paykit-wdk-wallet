@@ -23,26 +23,27 @@ export function RequestScreen({ navigation, route }: RootScreenProps<'Request'>)
   const title = direction === 'sent' ? 'Your request' : 'Their request';
   const back = () => navigation.goBack();
 
-  const cancel = async () => {
-    const message = 'They can no longer pay it then. A payment that is already on its way still counts.';
-    if (!(await confirm('Cancel this request?', message, 'Yes, cancel it'))) return;
+  /** Runs `action`, and shows `failed` if it throws. */
+  const stop = async (action: () => Promise<void> | undefined, failed: string) => {
     setProblem(undefined);
     setStopping(true);
     try {
-      await paykitService.people?.cancelRequest(id);
+      await action();
     } catch {
-      setProblem("Couldn't cancel this request. Check your connection, then try again.");
+      setProblem(`${failed} It may have changed meanwhile. If not, check your connection and try again.`);
     }
     setStopping(false);
   };
 
+  const cancel = async () => {
+    const message = 'They can no longer pay it then. A payment that is already on its way still counts.';
+    if (!(await confirm('Cancel this request?', message, 'Yes, cancel it'))) return;
+    await stop(() => paykitService.people?.cancelRequest(id), "Couldn't cancel this request.");
+  };
+
   const reject = async () => {
     if (!(await confirm('Reject this request?', 'You cannot pay it then. They can send you a new one.', 'Reject'))) return;
-    setProblem(undefined);
-    setStopping(true);
-    const answer = await paykitService.people?.rejectRequest(id);
-    if (answer !== 'rejected') setProblem("Couldn't reject this request. Check your connection, then try again.");
-    setStopping(false);
+    await stop(() => paykitService.people?.rejectRequest(id), "Couldn't reject this request.");
   };
 
   const request = sent ?? received;

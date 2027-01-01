@@ -77,6 +77,7 @@ describe('adding a contact', () => {
     await contacts.sync();
     expect(warn.mock.calls).toEqual([['Paykit failed: RetryLater transport']]);
     expect(contacts.all()).toHaveLength(1);
+    await contacts.sync();
     expect(wallet.lists.size).toBe(1);
   });
 });
@@ -89,6 +90,7 @@ describe('sharing the list', () => {
     await contacts.sync();
     expect(wallet.queueLists).toHaveBeenCalledTimes(2);
     expect(wallet.keepPeer).toHaveBeenCalledTimes(2);
+    expect(ownUsdtAddress).toHaveBeenCalledTimes(1);
   });
 
   it('happens again after a restart, which sends nothing', async () => {
@@ -107,6 +109,8 @@ describe('sharing the list', () => {
     wallet.queueLists.mockResolvedValueOnce([refused]);
     contacts.add(ANA, 'Ana');
     contacts.add(BEN, 'Ben');
+    await contacts.sync();
+    expect([...wallet.lists.keys()]).toEqual([toHex(bytes32(3))]);
     await contacts.sync();
     expect([...wallet.lists.keys()].sort()).toEqual([ANA_HEX, toHex(bytes32(3))]);
     expect(wallet.queueLists).toHaveBeenCalledTimes(3);
@@ -139,8 +143,9 @@ describe('a contact', () => {
     expect(contacts.all()).toMatchObject([{ state: 'linking' }]);
 
     wallet.deliveries.set('message-1', accepted);
-    await contacts.sync();
+    expect(await contacts.sync()).toBe(true);
     expect(contacts.all()).toMatchObject([{ state: 'linked' }]);
+    expect(await contacts.sync()).toBe(false);
 
     // Paykit forgets old deliveries.
     wallet.deliveries.clear();

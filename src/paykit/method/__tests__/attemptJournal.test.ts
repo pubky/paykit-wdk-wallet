@@ -113,15 +113,15 @@ it('knows an address until the payment to it has failed', () => {
   expect(journal.hasPaidTo(endpoint, address)).toBe(false);
 });
 
-it('tells the state and the transaction of an attempt, and nothing more', () => {
+it('tells the state of an attempt, and nothing more', () => {
   const journal = newJournal();
   expect(journal.stateOf('1')).toBeUndefined();
   journal.start(paymentFor('1'));
-  expect(journal.stateOf('1')).toEqual({ state: 'started', txId: null });
+  expect(journal.stateOf('1')).toBe('started');
   journal.saveSigned('1', SIGNED);
-  expect(journal.stateOf('1')).toEqual({ state: 'signed', txId: 'tx' });
+  expect(journal.stateOf('1')).toBe('signed');
   journal.markPaid('1', PROOF, undefined);
-  expect(journal.stateOf('1')).toEqual({ state: 'paid', txId: 'tx' });
+  expect(journal.stateOf('1')).toBe('paid');
 });
 
 it('signals each change once it is saved, also when a listener throws', () => {
@@ -130,7 +130,7 @@ it('signals each change once it is saved, also when a listener throws', () => {
   journal.onChange(() => {
     throw new Error('broken listener');
   });
-  const stop = journal.onChange(() => seen.push(journal.stateOf('1')?.state));
+  const stop = journal.onChange(() => seen.push(journal.stateOf('1')));
   journal.start(paymentFor('1'));
   journal.saveSigned('1', SIGNED);
   journal.markPaid('1', PROOF, undefined);

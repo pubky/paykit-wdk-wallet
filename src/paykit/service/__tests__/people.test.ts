@@ -61,8 +61,29 @@ describe('the snapshot', () => {
     expect(people.getSnapshot().contacts).toEqual([]);
   });
 
-  it('is the same object until something was read', () => {
-    expect(people.getSnapshot()).toBe(people.getSnapshot());
+  it('is the same object, and tells nobody, until something has changed', async () => {
+    await people.ask(REQUEST);
+    await settle();
+    const before = people.getSnapshot();
+    const listener = jest.fn();
+    people.subscribe(listener);
+    await people.duties.refresh();
+    expect(people.getSnapshot()).toBe(before);
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('reads what we asked for once for each refresh', async () => {
+    await people.duties.refresh();
+    expect(wallet.count('payeeActivity')).toBe(1);
+  });
+
+  it('shows a contact as linked when adding another one found that out', async () => {
+    people.addContact(BEN, 'Ben');
+    await settle();
+    wallet.deliveries.set('message-1', new MessageDelivery.Accepted({ acceptedAtMs: 1n }));
+    people.addContact(identityToPubky(bytes32(3)), 'Cleo');
+    await settle();
+    expect(people.getSnapshot().contacts).toMatchObject([{ state: 'linked' }, { state: 'linking' }]);
   });
 
   it('follows the journal with one refresh for many changes, and never holds it up', async () => {
@@ -84,7 +105,7 @@ describe('the snapshot', () => {
     await settle();
     expect(people.getSnapshot()).toBe(before);
     expect(console.warn).toHaveBeenCalledWith('Paykit failed: not a Paykit error');
-    people.refreshSoon();
+    await people.ask(REQUEST);
     await settle();
     expect(people.getSnapshot()).not.toBe(before);
   });

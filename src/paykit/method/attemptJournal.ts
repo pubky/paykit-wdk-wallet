@@ -20,9 +20,6 @@ export type Attempt = { payment: Payment; startedAtMs: number } & (
   | { state: 'failed' }
 );
 
-/** What the app may show of an attempt. It has no signed transaction in it. */
-export type AttemptStatus = { state: Attempt['state']; txId: string | null };
-
 export type SignedAttempt = Extract<Attempt, { state: 'signed' }>;
 
 type Row = {
@@ -70,10 +67,8 @@ export class AttemptJournal {
     return this.read('WHERE attempt_id = ?', [attemptId])[0];
   }
 
-  stateOf(attemptId: string): AttemptStatus | undefined {
-    return outsideTransaction(this.database, () =>
-      this.database.get<AttemptStatus>('SELECT state, tx_id AS txId FROM payment_attempts WHERE attempt_id = ?', [attemptId]),
-    );
+  stateOf(attemptId: string): Attempt['state'] | undefined {
+    return this.find(attemptId)?.state;
   }
 
   /**

@@ -1,8 +1,8 @@
 // What the screens show of contacts, requests and payments: plain data, and no
 // Paykit types.
 //
-// A pubky is bare z-base-32. An `id` is hex, unless it says otherwise. An
-// `amount` is in the asset's smallest unit.
+// A pubky is bare z-base-32. An `id` is hex. An `amount` is in the asset's
+// smallest unit.
 import type { AssetId } from '../../wallet/assets';
 
 /** The assets that Paykit payments use here. */
@@ -19,7 +19,7 @@ export type AddContactResult = 'added' | 'not-a-pubky' | 'own-pubky' | 'already-
 
 /** A Payment Request that we sent. */
 export type SentRequest = {
-  /** Its Payment Reference, which is not hex. */
+  /** Its Payment Reference. */
   id: string;
   payer: string;
   asset: PaymentAsset;

@@ -17,10 +17,8 @@ const ORDER = {
   asset: 'btc',
   amount: '0.0001',
   note: 'Lunch',
-  endpoint: 'btc-test',
-  address: 'address-1',
 };
-const CREDIT = { record: '01', receiptId: 'receipt-1', payer: 'ana', reference: 'order-1', asset: 'btc', amount: '0.0001' };
+const CREDIT = { record: '01', payer: 'ana', reference: 'order-1', asset: 'btc', amount: '0.0001' };
 const PAYMENT = { attemptId: '01', payee: 'ben', requestHash: '02', asset: 'usdt', amount: '2.5', state: 'on-its-way' } as const;
 
 const openRecords = (database: SqlDatabase) => ({
@@ -46,7 +44,7 @@ it('keeps every field after the database was closed', () => {
     contacts.saveListMessage('ana', 'message-1');
     contacts.markLinked('ana');
     orders.save(ORDER);
-    orders.markSent('order-1', '02', 'batch-1');
+    orders.markSent('order-1');
     credits.add(CREDIT);
     payments.save(PAYMENT);
     first.close();
@@ -54,10 +52,10 @@ it('keeps every field after the database was closed', () => {
     const second = openNodeDatabase(path);
     const reopened = openRecords(second);
     expect(reopened.contacts.all()).toEqual([
-      { pubky: 'ana', name: 'Ana', listMessageId: 'message-1', linked: true, addedAtMs: NOW },
+      { pubky: 'ana', name: 'Ana', listMessageId: 'message-1', linked: true },
     ]);
     expect(reopened.orders.all()).toEqual([
-      { ...ORDER, state: 'sent', requestHash: '02', batchId: 'batch-1', createdAtMs: NOW },
+      { ...ORDER, state: 'sent', createdAtMs: NOW },
     ]);
     expect(reopened.credits.all()).toEqual([{ ...CREDIT, creditedAtMs: NOW }]);
     expect(reopened.payments.all()).toEqual([{ ...PAYMENT, createdAtMs: NOW }]);
@@ -109,19 +107,19 @@ describe('orders', () => {
     const orders = newOrders();
     orders.save(ORDER);
     expect(() => orders.save({ ...ORDER, amount: '5' })).toThrow();
-    expect(orders.all()).toEqual([{ ...ORDER, state: 'saved', requestHash: null, batchId: null, createdAtMs: NOW }]);
+    expect(orders.all()).toEqual([{ ...ORDER, state: 'saved', createdAtMs: NOW }]);
   });
 
   it('stay sent once they were sent', () => {
     const orders = newOrders();
     orders.save(ORDER);
     orders.save({ ...ORDER, reference: 'order-2' });
-    orders.markSent('order-1', '02', null);
+    orders.markSent('order-1');
     orders.markNotSent('order-1');
     orders.markNotSent('order-2');
     expect(orders.all()).toMatchObject([
-      { reference: 'order-2', state: 'not-sent', requestHash: null },
-      { reference: 'order-1', state: 'sent', requestHash: '02', batchId: null },
+      { reference: 'order-2', state: 'not-sent' },
+      { reference: 'order-1', state: 'sent' },
     ]);
   });
 });
@@ -130,11 +128,11 @@ describe('credits', () => {
   it('count a record once', () => {
     const credits = new CreditRecords(openNodeDatabase(':memory:'));
     credits.add(CREDIT);
-    credits.add({ ...CREDIT, receiptId: 'receipt-2' });
+    credits.add({ ...CREDIT, amount: '5' });
     credits.add({ ...CREDIT, record: '02', reference: null });
     expect(credits.all()).toMatchObject([
       { record: '02', reference: null },
-      { record: '01', receiptId: 'receipt-1' },
+      { record: '01', amount: '0.0001' },
     ]);
   });
 });

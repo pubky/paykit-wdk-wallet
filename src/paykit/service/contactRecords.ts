@@ -11,15 +11,13 @@ export type ContactRecord = {
   listMessageId: string | null;
   /** Whether the contact's wallet has ever accepted a message of ours. */
   linked: boolean;
-  addedAtMs: number;
 };
 
 const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS contacts (
   pubky TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   list_message_id TEXT,
-  linked INTEGER NOT NULL DEFAULT 0 CHECK (linked IN (0, 1)),
-  added_at INTEGER NOT NULL
+  linked INTEGER NOT NULL DEFAULT 0 CHECK (linked IN (0, 1))
 )`;
 
 export class ContactRecords {
@@ -32,7 +30,7 @@ export class ContactRecords {
     return outsideTransaction(this.database, () =>
       this.database
         .all<Omit<ContactRecord, 'linked'> & { linked: number }>(
-          `SELECT pubky, name, list_message_id AS listMessageId, linked, added_at AS addedAtMs
+          `SELECT pubky, name, list_message_id AS listMessageId, linked
            FROM contacts ORDER BY name COLLATE NOCASE, pubky`,
         )
         .map((row) => ({ ...row, linked: row.linked === 1 })),
@@ -41,7 +39,7 @@ export class ContactRecords {
 
   /** Throws if the contact is already known. */
   add(pubky: string, name: string): void {
-    this.write('INSERT INTO contacts (pubky, name, added_at) VALUES (?, ?, ?)', [pubky, name, Date.now()]);
+    this.write('INSERT INTO contacts (pubky, name) VALUES (?, ?)', [pubky, name]);
   }
 
   rename(pubky: string, name: string): void {
