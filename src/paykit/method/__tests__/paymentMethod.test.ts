@@ -48,7 +48,7 @@ beforeEach(() => {
   database = openNodeDatabase(':memory:');
   btc = new FakeRail('btc-test');
   usdt = new FakeRail('usdt-test');
-  method = new WdkPaymentMethod(new AttemptJournal(database), [btc, usdt]);
+  method = new WdkPaymentMethod(new AttemptJournal(database), [btc, usdt], () => false);
 });
 afterEach(() => {
   database.close();
@@ -98,13 +98,13 @@ function breakDatabase() {
 }
 
 it('declares what the host guide asks for, and the endpoints of this build', () => {
-  const { method: real } = createPaymentMethod(database);
+  const { method: real } = createPaymentMethod(database, () => false);
   expect({ ...real.declaration }).toEqual({
     idempotent: true,
     idempotencyRetentionMs: undefined,
     history: true,
     historyRetentionMs: undefined,
-    historySurvivesRestore: false,
+    historySurvivesRestore: true,
     longestCompletionMs: 86_400_000n,
     paymentTimeToleranceMs: 7_200_000n,
   });
@@ -115,7 +115,7 @@ it('declares what the host guide asks for, and the endpoints of this build', () 
 });
 
 it('shows how a payment of the method stands', async () => {
-  const { method: real, journal } = createPaymentMethod(database);
+  const { method: real, journal } = createPaymentMethod(database, () => false);
   new AttemptJournal(database).start(paymentFor('1'));
   const changed = jest.fn();
   journal.onChange(changed);
@@ -127,7 +127,7 @@ it('shows how a payment of the method stands', async () => {
 
 it('pays an address again once the user called the payment to it not paid', () => {
   const calledNotPaid = new Set<string>();
-  const { method: real } = createPaymentMethod(database, (attemptId) => (calledNotPaid.has(attemptId) ? 'not-paid' : undefined));
+  const { method: real } = createPaymentMethod(database, () => false, (attemptId) => (calledNotPaid.has(attemptId) ? 'not-paid' : undefined));
   const address = 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx';
   const endpoint = BTC_CHAIN.endpointId;
   new AttemptJournal(database).start({ ...paymentFor('1', endpoint), address });
@@ -259,7 +259,7 @@ describe('pay and payment', () => {
     await jest.advanceTimersByTimeAsync(20_000);
     await paying;
     // The same database in a build for another network.
-    const other = new WdkPaymentMethod(new AttemptJournal(database), [usdt]);
+    const other = new WdkPaymentMethod(new AttemptJournal(database), [usdt], () => false);
     expect(tagOf(await other.pay(payment()))).toBe('Pending');
   });
 

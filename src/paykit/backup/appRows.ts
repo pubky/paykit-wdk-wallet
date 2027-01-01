@@ -117,8 +117,8 @@ const TABLES = {
         OR (state = 'signed' AND excluded.state = 'failed')
         OR (state != 'paid' AND excluded.state = 'paid')`,
     // For a started attempt the journal answers that nothing was sent. That is true only on the phone
-    // that wrote it: it may have paid after the backup. Without a row the journal answers "not known",
-    // and Paykit keeps the payment in doubt instead of paying it twice.
+    // that wrote it: it may have paid after the backup. Without a row, a restored phone answers
+    // "pending", and Paykit keeps the payment in doubt instead of paying it twice.
     isRestored: ({ state }) => state !== 'started',
     isValidRow: hasItsEvidence,
   },

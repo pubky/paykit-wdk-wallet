@@ -443,6 +443,11 @@ file is made. In this app:
   the signer ID if it is newer, restore Paykit, and put the app on record. After a
   crash in between, the next launch does it all again. The notes say [why in this
   order](PAYKIT-NOTES.md#the-order).
+- **Payments from before a restore.** The chain says how each one in the backup
+  ended, so its payee still gets the proof. For one that the backup lacks, the payment
+  method answers `Pending`, so Paykit keeps it in doubt. The enrolment
+  record remembers the restore ([what Paykit makes of
+  it](PAYKIT-NOTES.md#does-the-history-survive-a-restore)).
 - **Use this phone.** A phone that another one took over from shows this button.
   It restores the newest backup over its own state, and the other phone pauses.
   The app never does this by itself: two phones would take over in turns. If it

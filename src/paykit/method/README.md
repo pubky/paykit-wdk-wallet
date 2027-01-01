@@ -4,7 +4,7 @@ Gives Paykit its `PaymentMethod` on top of Tether WDK. It pays and checks
 payments in Bitcoin and in USD₮ on an EVM chain.
 
 ```ts
-const { method, addresses, journal, ownUsdtAddress } = createPaymentMethod(database, settledAs);
+const { method, addresses, journal, ownUsdtAddress } = createPaymentMethod(database, wasRestored, settledAs);
 const host = new WalletHost(store, homeserver, method, method.declaration, method.endpoints);
 
 // For a Payment Request, or for one version of a contact's Private Payment List:
@@ -20,6 +20,10 @@ const stop = journal.onChange(() => refreshSoon());
 
 `database` is the same encrypted database that holds Paykit's own state. The
 journal of payments and Paykit's state must be kept or lost together.
+
+`wasRestored()` says whether that database ever came from a backup. It must be true
+before you call `host.restore`, and stay true after a restart. The journal then
+lacks what was paid after the backup, so the method never says "not known".
 
 `settledAs(attemptId)` says how the user called a payment without a clear end:
 `paid`, `not-paid`, or undefined. After 24 hours, a payment with an answer holds up
@@ -88,7 +92,9 @@ Your app must also do this:
   backup, and call `addresses.skipAfterRestore` on every restore. Never restore an
   attempt in the state `started`, because that [could pay
   twice](../../../docs/PAYKIT-NOTES.md#a-started-payment-in-a-backup).
-  `../backup` and `../service/restore.ts` do this.
+  `../backup` and `../service/restore.ts` do this. The method declares
+  `historySurvivesRestore: true`, which is right only with the journal in the
+  backup and with `wasRestored`.
 - **Never show an issued address as a receive address**, and never send your
   own money to one. Everything that it receives counts as that payer's payment.
 
@@ -136,8 +142,8 @@ journal: for those, only the node's count helps.
 
 | Situation | `pay` | `payment` |
 |---|---|---|
-| The ID was never used | Pays | Undefined |
-| It cannot be paid: amount, address, balance, fee, another payment is still being sent, or for Bitcoin an earlier payment is still open or a coin is not confirmed | Throws `NotSubmitted` | Undefined if the payment itself was not valid, otherwise `Failed` |
+| The ID is not in the journal | Pays | Undefined. `Pending` if the phone was ever restored: the payment may have been made after the backup |
+| It cannot be paid: amount, address, balance, fee, another payment is still being sent, or for Bitcoin an earlier payment is still open or a coin is not confirmed | Throws `NotSubmitted` | As for an ID that is not in the journal if the payment itself was not valid, otherwise `Failed` |
 | The app stopped before the transaction was saved | `Failed` | `Failed` |
 | Another call is making this payment now | `Pending` | `Pending` |
 | Saved, but the network does not show it, or cannot be asked | `Pending` | `Pending`. In the first 24 hours it also sends the same bytes again if that can replace no other transaction, without waiting for that |

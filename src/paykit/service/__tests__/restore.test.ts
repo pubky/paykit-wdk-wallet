@@ -216,7 +216,7 @@ describe('takeAppBack', () => {
     const { setup, phone, database } = setUp({ joined: APP_ID, signer: OLDER_SIGNER });
     writeAppRows(database, { ...NO_ROWS, contacts: [{ pubky: 'cleo', name: 'Cleo', linked: 0 }] });
     await takeAppBack(setup, ANA);
-    expect(phone.steps).toEqual(STEPS.map((step) => step.replace('1 contacts', '2 contacts')));
+    expect(phone.steps).toEqual(['save joined', ...STEPS.map((step) => step.replace('1 contacts', '2 contacts'))]);
     expect(phone.signer).toEqual(BACKUP_SIGNER);
     expect(readAppRows(database).contacts).toEqual([{ pubky: 'cleo', name: 'Cleo', linked: 0 }, ...ROWS.contacts]);
   });
@@ -225,6 +225,13 @@ describe('takeAppBack', () => {
     const { setup, phone } = setUp({ joined: APP_ID, signer: NEWER_SIGNER });
     await takeAppBack(setup, ANA);
     expect(phone.signer).toEqual(NEWER_SIGNER);
+  });
+
+  it('has the restore on record before Paykit starts, for a launch after a crash', async () => {
+    const { setup, phone, records } = setUp({ joined: APP_ID });
+    phone.failAt = 'restore with 1 contacts';
+    await expect(takeAppBack(setup, ANA)).rejects.toThrow();
+    expect(records.load(ANA.publicKey)).toMatchObject({ step: 'joined', appId: APP_ID, restoredAtMs: expect.any(Number) });
   });
 
   it.each([

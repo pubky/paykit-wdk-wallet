@@ -103,7 +103,8 @@ is easy to get wrong:
   be, so Paykit may pay again. After a timeout or a lost connection, answer
   `Pending`.
 - **Undefined is an answer too.** From `payment` it means that `pay` was never
-  called with this ID, which allows a second payment. From `verify` it refuses
+  called with this ID, which allows a second payment. A restored phone [cannot know
+  that](#a-started-payment-in-a-backup). From `verify` it refuses
   the proof, and `false` from `paidBy` drops it for good. Throw `Unknown` when
   you cannot say.
 - **Save the signed transaction before you send it.** WDK's `sendTransaction` and
@@ -321,10 +322,35 @@ signed" in the journal means that nothing was sent, so the payment method answer
 `Failed`, and Paykit may pay again. In a backup it does not mean that: the phone
 may have signed and sent the payment a second later.
 
-So never restore such a row. The payment method then answers undefined, "not
-known". Declare `historySurvivesRestore: false` as well. Paykit then trusts no
-"failed" and no "not known" about a payment from before the restore, and keeps it
-in doubt until there is evidence or the user decides.
+So never restore such a row. A payment made after the backup has no row either. A
+phone that was ever restored must answer `Pending` for an attempt without a row,
+also while the restore runs. Undefined would mean "not made", and Paykit could
+pay again.
+
+### Does the history survive a restore?
+
+`historySurvivesRestore` decides what Paykit believes about an attempt from before
+the restore. This app declares true. The chain shows how each payment in the
+journal ended, and for the others the app answers `Pending`. Paykit then does this:
+
+| The payment method answers | With true | With false |
+|---|---|---|
+| `Paid` | Sends the proof to the payee, and ends the payment | Keeps it in doubt. The payee gets no proof until the user says "I paid this" |
+| `Failed` | Ends the payment. The request can be paid again | Keeps it in doubt |
+| `Pending` | Keeps it in doubt, and asks again at each `resumePayments` | The same, but for a payment that is not in Paykit's backup it asks only at each `reconcile` |
+| Undefined | Can take it as not made, so the request can be paid again | Keeps it in doubt |
+
+With false, a payment from just before the backup goes wrong without a word: the
+app shows it as paid, so nobody asks the user, and the payee waits for ever.
+
+Paykit never makes the payment of a restored attempt again. The user can pay the
+request again only after a warning that it may be paid. That is also so after the
+answer "I did not pay this", because the payment method still says `Pending`.
+
+The app cannot tell an attempt from before the restore from a later one that
+Paykit ended before it reached the journal. So on a restored phone such a request
+can show that warning too. That is one question too many, and never a second
+payment.
 
 ### One copy at a time
 
@@ -438,6 +464,7 @@ around each one in its own code, without a fork or a patch.
 | `confirmPayment` answers undefined without a reason | Looks for a `CreditedElsewhere` notice. Without one, shows "We are checking it" and tries again later. |
 | A Bitcoin payment without a request can never be credited, not even by hand | Puts no Bitcoin address in a list, and offers only USD₮ without a request. |
 | A refusal has a code for the program and no text for the person | `paykitErrors.ts` maps the codes, and `paymentText.ts` has the sentences. |
+| The host guide does not say what `historySurvivesRestore: false` costs: a payer whose payment was open in the backup never sends its proof, unless the user answers. It could say so, and what to answer for an attempt that the journal lacks | Declares true, and answers `Pending` for such an attempt. See [above](#does-the-history-survive-a-restore). |
 | No build for Node | The tests use scripted wallets. See [Jest](#jest). |
 
 ## Gaps in the Pubky binding

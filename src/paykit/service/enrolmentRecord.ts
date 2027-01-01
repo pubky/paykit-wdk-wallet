@@ -27,7 +27,7 @@ export type EnrolmentRecord = (
 ) & {
   /** This app may replace the backup of another one: the user started over, or removed that one. Gone once this app has made its first backup, which replaces that. */
   startedOver?: true;
-  /** When this phone last restored the app from its backup. Missing when it never did. */
+  /** When this phone last restored the app from its backup. Missing when it never did. The payment journal can lack payments of this app from then on. */
   restoredAtMs?: number;
 };
 

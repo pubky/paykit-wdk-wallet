@@ -1044,6 +1044,25 @@ describe('the backup', () => {
     expect(mockFiles.has(PATH)).toBe(true);
   });
 
+  it('tells the payment method of the restore before Paykit asks, and after a restart', async () => {
+    const { service, readPhrase, paykit } = await setUpNewPhone();
+    const lookUp = async () => (await jest.mocked(WalletHost).mock.lastCall![2].payment('1'))?.tag;
+    const { restore } = mockHost as { restore: (...args: unknown[]) => Promise<unknown> };
+    const answers: unknown[] = [await lookUp()];
+    mockHost.restore = async (...args: unknown[]) => {
+      answers.push(await lookUp());
+      return restore(...args);
+    };
+    await service.setUp({ signIn: true });
+    expect(answers).toEqual([undefined, 'Pending']);
+    expect(await lookUp()).toBe('Pending');
+
+    paykit.restart();
+    await new PaykitService().start(readPhrase);
+    expect(paykit.calls.at(-1)).toBe('load');
+    expect(await lookUp()).toBe('Pending');
+  });
+
   it('brings the app, the rows and the signer to a new phone', async () => {
     const { service, paykit, wallet, signerId, resumeAppApprovals } = await setUpNewPhone();
     const steps: unknown[] = [];

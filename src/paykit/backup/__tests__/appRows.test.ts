@@ -1,6 +1,7 @@
 import { AttemptJournal } from '../../method/attemptJournal';
 import { IssuedAddresses } from '../../method/issuedAddresses';
-import { paymentFor } from '../../method/__tests__/fakeRail';
+import { Payer } from '../../method/payer';
+import { FakeRail, paymentFor } from '../../method/__tests__/fakeRail';
 import { ContactRecords } from '../../service/contactRecords';
 import { CreditRecords } from '../../service/creditRecords';
 import { OrderRecords, type Order } from '../../service/orderRecords';
@@ -116,7 +117,7 @@ it('leaves out an attempt that had only started, because the other phone may hav
   addAttempt(first, 'started', 'first');
   const second = newPhone();
   restore(first, second);
-  // Not known. "failed" would let Paykit pay again.
+  // "failed" would let Paykit pay again. Without a row, a restored phone answers "pending".
   expect(second.journal.find('1')).toBeUndefined();
 });
 
@@ -240,4 +241,15 @@ it('takes the contacts of the backup, and keeps the others, all without a list m
     // The restored app has to reach this one again.
     { pubky: 'ben', name: 'Ben', linked: false, listMessageId: null },
   ]);
+});
+
+it('lets the chain say how a payment of the backup ended', async () => {
+  const first = newPhone();
+  addAttempt(first, 'signed', 'first');
+  const second = newPhone();
+  restore(first, second);
+  const rail = new FakeRail();
+  rail.network = async () => ({ state: 'paid', proof: PROOF, paidAtMs: 1_000 });
+  const payer = new Payer(second.journal, [rail], () => true);
+  expect(await payer.lookUp('1')).toMatchObject({ tag: 'Paid', inner: { paidAtMs: 1_000n } });
 });

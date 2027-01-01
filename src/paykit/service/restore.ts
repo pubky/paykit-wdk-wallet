@@ -21,7 +21,7 @@ export type RestoreSetup = Pick<EnrolmentSetup, 'records' | 'randomBytes' | 'loa
   homeserver: Pick<WalletHomeserver, 'get'>;
   database: SqlDatabase;
   addresses: Pick<IssuedAddresses, 'skipAfterRestore'>;
-  /** Runs once a backup is found and opened. */
+  /** Runs once a backup is found and opened, before anything else. */
   onRestoring: () => void;
 };
 
@@ -70,6 +70,8 @@ export function takeAppBack(setup: RestoreSetup, identity: PubkyIdentity): Promi
     const backup = await fetchBackup(setup.homeserver, identity);
     // Another app's backup would leave this one behind, with what only it knows.
     if (record?.step !== 'joined' || backup?.appId !== record.appId) throw new PaykitError('backup-unusable');
+    // The next launch loads this app, also after a crash during the restore. It must know then that payments can be missing.
+    setup.records.save({ ...record, restoredAtMs: Date.now() });
     return restore(setup, publicKey, backup);
   });
 }

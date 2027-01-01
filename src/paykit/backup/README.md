@@ -49,4 +49,6 @@ The signer ID is not in a table. The newer one wins, by the time when it was mad
 or taken over.
 
 A `started` attempt of a backup is never written, because that [could pay
-twice](../../../docs/PAYKIT-NOTES.md#a-started-payment-in-a-backup).
+twice](../../../docs/PAYKIT-NOTES.md#a-started-payment-in-a-backup). The payment
+method answers `Pending` for it, as for every attempt that a restored phone does
+not know.

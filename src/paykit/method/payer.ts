@@ -42,6 +42,7 @@ export class Payer {
   constructor(
     private readonly journal: AttemptJournal,
     rails: readonly PaymentRail[],
+    private readonly wasRestored: () => boolean,
   ) {
     this.rails = new Map(rails.map((rail) => [rail.identifier, rail]));
   }
@@ -74,10 +75,14 @@ export class Payer {
     }
   }
 
-  /** Undefined only when `pay` was never called with this ID. */
+  /**
+   * Undefined only when `pay` was never called with this ID. A restored phone
+   * cannot know that, because its journal lacks what was paid after the backup.
+   */
   async lookUp(attemptId: string): Promise<MethodOutcome | undefined> {
     const attempt = this.find(attemptId);
-    return attempt && this.outcomeOf(attempt);
+    if (attempt) return this.outcomeOf(attempt);
+    return this.mayBeMissing() ? new MethodOutcome.Pending() : undefined;
   }
 
   /**
@@ -209,6 +214,15 @@ export class Payer {
     } catch {
       // "Not known" would let Paykit pay again.
       throw new MethodError.Unknown({ reason: 'the payment journal cannot be read' });
+    }
+  }
+
+  /** Whether the journal can lack an attempt that was made. */
+  private mayBeMissing(): boolean {
+    try {
+      return this.wasRestored();
+    } catch {
+      throw new MethodError.Unknown({ reason: 'it cannot be read whether this phone was restored' });
     }
   }
 }

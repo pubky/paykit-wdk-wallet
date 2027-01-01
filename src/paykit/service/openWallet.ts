@@ -92,25 +92,33 @@ export class OpenWallet {
         sessionIsCurrent,
         onSessionRejected: options.onSessionRejected,
       });
+      const { publicKey } = identity;
+      const records = new EnrolmentRecords(database);
       const payments = new PaymentRecords(database);
-      const { method, addresses, journal, ownUsdtAddress } = createPaymentMethod(database, (attemptId) =>
-        payments.settledAs(attemptId),
+      // Paykit asks about payments during the restore already, before that is on record.
+      let isRestoring = false;
+      const { method, addresses, journal, ownUsdtAddress } = createPaymentMethod(
+        database,
+        () => isRestoring || records.load(publicKey)?.restoredAtMs !== undefined,
+        (attemptId) => payments.settledAs(attemptId),
       );
       const setup: EnrolmentSetup & RestoreSetup = {
         enrollment: new WalletEnrollment(store),
         host: new WalletHost(store, homeserver, method, method.declaration, method.endpoints),
-        records: new EnrolmentRecords(database),
+        records,
         loadSigner,
         saveSignerId,
         randomBytes,
         homeserver,
         database,
         addresses,
-        onRestoring: options.onRestoring,
+        onRestoring: () => {
+          isRestoring = true;
+          options.onRestoring();
+        },
       };
 
       const { pending, takeBack, readPhrase } = options;
-      const { publicKey } = identity;
       if (pending.newApp === 'without-backup') {
         // On record at once, so that a retry after a later failure does not restore the old app.
         startRecord(setup, publicKey, true);
@@ -131,7 +139,7 @@ export class OpenWallet {
         database,
         homeserver,
         addresses,
-        records: setup.records,
+        records,
         publicKey,
         loadSigner,
         readPhrase,
@@ -144,7 +152,7 @@ export class OpenWallet {
         journal,
         ownUsdtAddress,
         randomBytes,
-        restoredAtMs: setup.records.load(publicKey)?.restoredAtMs,
+        restoredAtMs: records.load(publicKey)?.restoredAtMs,
       });
     } catch (error) {
       // Paykit must let go of the database, or the next wallet could not open it.

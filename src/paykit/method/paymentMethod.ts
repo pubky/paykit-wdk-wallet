@@ -53,12 +53,14 @@ export type JournalView = Pick<AttemptJournal, 'stateOf' | 'startedAtMs' | 'onCh
 
 /**
  * Give `method` to Paykit. `addresses` gives out the addresses for being paid in
- * Bitcoin. In USD₮, every payment goes to `ownUsdtAddress`. `settledAs`
+ * Bitcoin. In USD₮, every payment goes to `ownUsdtAddress`. `wasRestored` says
+ * whether the database ever came from a backup, also while that runs. `settledAs`
  * says how the user called a payment without a clear end, so that it holds up no
  * other.
  */
 export function createPaymentMethod(
   database: SqlDatabase,
+  wasRestored: () => boolean,
   settledAs?: SettledAs,
 ): {
   method: WdkPaymentMethod;
@@ -74,7 +76,7 @@ export function createPaymentMethod(
   const bitcoin = new BitcoinRail((payer, script) => addresses.wasGivenInList(payer, script));
   const journal = new AttemptJournal(database, settledAs);
   return {
-    method: new WdkPaymentMethod(journal, [bitcoin, new UsdtRail()]),
+    method: new WdkPaymentMethod(journal, [bitcoin, new UsdtRail()], wasRestored),
     addresses,
     journal,
     ownUsdtAddress: () => withTimeLimit(ADDRESS_LIMIT_MS, () => addressAt(EVM_NETWORK, 0)),
@@ -88,8 +90,10 @@ export class WdkPaymentMethod implements PaymentMethod {
     idempotencyRetentionMs: undefined,
     history: true,
     historyRetentionMs: undefined,
-    // The backup holds the journal, but not what was paid after it.
-    historySurvivesRestore: false,
+    // The backup holds the journal, and the chain shows how its payments ended. For one made after the
+    // backup, a restored phone answers Pending, so Paykit never takes it as not made. With false, Paykit
+    // would not believe the chain either: the payee of a restored payment gets no proof until the user answers.
+    historySurvivesRestore: true,
     longestCompletionMs: BigInt(LONGEST_COMPLETION_MS),
     // A block can be dated up to two hours before it was made.
     paymentTimeToleranceMs: 2n * HOUR_MS,
@@ -102,9 +106,10 @@ export class WdkPaymentMethod implements PaymentMethod {
   constructor(
     private readonly journal: AttemptJournal,
     rails: readonly PaymentRail[],
+    wasRestored: () => boolean,
   ) {
     this.rails = new Map(rails.map((rail) => [rail.identifier, rail]));
-    this.payer = new Payer(journal, rails);
+    this.payer = new Payer(journal, rails, wasRestored);
     this.endpoints = rails.map(({ identifier, asset, statesPayer }) =>
       EndpointSupport.create({ identifier, fractionDigits: ASSETS[asset].decimals, statesPayer }),
     );
