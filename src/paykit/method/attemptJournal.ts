@@ -91,10 +91,9 @@ export class AttemptJournal {
 
   /** An attempt that is already paid or failed stays as it is. */
   markPaid(attemptId: string, proof: Record<string, string>, paidAtMs: number | undefined): void {
-    // SqlValue has no null, so 0 stands for "no time".
     this.write(
-      `UPDATE payment_attempts SET state = 'paid', proof = ?, paid_at = NULLIF(?, 0) WHERE attempt_id = ? AND state = 'signed'`,
-      [JSON.stringify(proof), paidAtMs ?? 0, attemptId],
+      `UPDATE payment_attempts SET state = 'paid', proof = ?, paid_at = ? WHERE attempt_id = ? AND state = 'signed'`,
+      [JSON.stringify(proof), paidAtMs ?? null, attemptId],
     );
   }
 

@@ -3,9 +3,9 @@ import { MethodError } from '@synonymdev/react-native-paykit';
 import { Transaction } from 'ethers';
 
 import { EVM_CHAIN } from '../../../../config/evmChain';
-import { ERC20_TRANSFER_TOPIC } from '../../../../wallet/paymentEvidence';
 import type { Payment, SignedTransaction } from '../../rail';
 import { transferCallData } from '../transaction';
+import { ERC20_TRANSFER_TOPIC } from '../transferLog';
 import { UsdtRail } from '../usdtRail';
 import { FakeEvmNode, rpcError, type FakeReceipt } from './fakeEvmNode';
 import vectors from './fixtures/usdt-payment-proofs.json';

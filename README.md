@@ -27,7 +27,7 @@ Checks of this version, on 1 January 2027:
 
 | Check | Result |
 |---|---|
-| Typecheck, lint and 916 unit tests | Pass |
+| Typecheck, lint and the unit tests | Pass |
 | The test vectors of Paykit's two payment-proof specs (part of the unit tests) | Pass |
 | `expo export`, `expo prebuild` and the Release builds | Not run yet |
 | The app on an iOS simulator and an Android emulator | Not run yet |

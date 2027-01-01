@@ -27,7 +27,9 @@ jest.mock('@synonymdev/react-native-paykit', () => ({
   MethodTransfer: jest.fn((amount: unknown) => ({ amount })),
 }));
 jest.mock('@tetherto/wdk-react-native-core', () => ({ BaseAsset: class {} }));
-jest.mock('../../../../node_modules/@tetherto/wdk-react-native-core/src/services/accountService', () => ({ AccountService: {} }));
+jest.mock('../wdkAccounts', () => ({}));
+// react-native-mmkv keeps its values in memory under Jest, but still loads this native module.
+jest.mock('react-native-nitro-modules', () => ({}));
 
 /** An identity's key bytes, and the same as a pubky. */
 const ANA = { bytes: new ArrayBuffer(32), pubky: 'y'.repeat(52) };

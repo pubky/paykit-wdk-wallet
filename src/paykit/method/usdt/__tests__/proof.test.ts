@@ -2,7 +2,6 @@
 // specs/fixtures/usdt-payment-proofs.json, public test keys) and against ethers.
 import { TypedDataEncoder, Wallet, id, verifyTypedData } from 'ethers';
 
-import { ERC20_TRANSFER_TOPIC } from '../../../../wallet/paymentEvidence';
 import {
   ERC20_PAYMENT_TYPES,
   createProof,
@@ -13,6 +12,7 @@ import {
   settlementIdOf,
   transferStatement,
 } from '../proof';
+import { ERC20_TRANSFER_TOPIC } from '../transferLog';
 import vectors from './fixtures/usdt-payment-proofs.json';
 
 const ARBITRUM = { chainId: 42_161, endpointId: 'usdt-arbitrum-address' };

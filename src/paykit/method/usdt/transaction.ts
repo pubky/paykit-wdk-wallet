@@ -2,14 +2,15 @@
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 
+import { encodeAddressWord, encodeUintWord } from '../../../wallet/abiWords';
+
 /** The first 4 bytes of keccak256("transfer(address,uint256)"). */
 const TRANSFER_SELECTOR = '0xa9059cbb';
 
 /** The call data of the token's `transfer(to, amount)`. */
 export function transferCallData(to: string, amount: bigint): string {
-  const amountWord = amount.toString(16).padStart(64, '0');
-  if (amount <= 0n || amountWord.length > 64) throw new Error('The amount cannot be sent');
-  return TRANSFER_SELECTOR + to.slice(2).padStart(64, '0') + amountWord;
+  if (amount <= 0n) throw new Error('The amount must be above zero');
+  return TRANSFER_SELECTOR + encodeAddressWord(to) + encodeUintWord(amount);
 }
 
 /** The transaction hash, known before anything is sent. */

@@ -1,12 +1,17 @@
-import { clearHighestIssuedAddress, getHighestIssuedAddress } from '../../../settings/appSettings';
+import { appStorage, getHighestIssuedAddress } from '../../../settings/appSettings';
 import { openNodeDatabase, type NodeDatabase } from '../../store/__tests__/nodeDatabase';
 import { IssuedAddresses, type AddressSource } from '../issuedAddresses';
+
+// react-native-mmkv keeps its values in memory under Jest, but still loads this native module.
+jest.mock('react-native-nitro-modules', () => ({}));
 
 let database: NodeDatabase;
 /** The addresses that the chain knows. */
 let used: Set<string>;
 let source: AddressSource;
 let addresses: IssuedAddresses;
+/** Each phrase has other addresses. */
+let phrase: string;
 
 /** Starts with an empty database, as after a sign-out. */
 function deleteDatabase() {
@@ -15,10 +20,11 @@ function deleteDatabase() {
 }
 
 beforeEach(() => {
-  clearHighestIssuedAddress();
+  appStorage.clearAll();
+  phrase = 'phrase';
   used = new Set();
   source = {
-    addressAt: async (accountIndex) => `address-${accountIndex}`,
+    addressAt: async (accountIndex) => (phrase === 'phrase' ? `address-${accountIndex}` : `${phrase}-${accountIndex}`),
     hasTransactions: async (address) => used.has(address),
     scriptOf: (address) => `script of ${address}`,
   };
@@ -53,9 +59,29 @@ it('never gives an address twice, also after the database was deleted', async ()
   expect(given).toEqual(['address-1', 'address-2', 'address-3']);
 });
 
+it('starts at 1 for another phrase, and goes on where it was when a phrase is restored', async () => {
+  const issueWith = (restored: string) => {
+    phrase = restored;
+    deleteDatabase();
+    return addresses.issue('ana', 'request');
+  };
+  expect(await issueWith('first')).toBe('first-1');
+  expect(await issueWith('first')).toBe('first-2');
+  expect(await issueWith('second')).toBe('second-1');
+  expect(await issueWith('first')).toBe('first-3');
+  expect(await issueWith('second')).toBe('second-2');
+});
+
+it('keeps no address in the settings, which are not encrypted', async () => {
+  await addresses.issue('ana', 'request');
+  const keys = appStorage.getAllKeys();
+  expect(keys).toHaveLength(1);
+  expect(keys[0]).not.toContain('address-0');
+});
+
 it('goes on after the highest record when the setting is lost', async () => {
   await addresses.issue('ana', 'request');
-  clearHighestIssuedAddress();
+  appStorage.clearAll();
   expect(await addresses.issue('ben', 'request')).toBe('address-2');
 });
 
@@ -71,7 +97,7 @@ it('gives nothing out, and uses nothing up, when the chain cannot be asked', asy
     throw new Error('offline');
   };
   await expect(addresses.issue('ana', 'request')).rejects.toThrow('offline');
-  expect(getHighestIssuedAddress()).toBe(0);
+  expect(getHighestIssuedAddress('address-0')).toBe(0);
   source.hasTransactions = hasTransactions;
   expect(await addresses.issue('ana', 'request')).toBe('address-1');
 });

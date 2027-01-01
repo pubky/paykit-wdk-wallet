@@ -73,7 +73,8 @@ stay in memory until they are garbage collected.
 | `src/config/demo.ts` | Dev-only prefill from the git-ignored `demo.local.ts`. |
 | `src/config/paykit.ts` | The staging homeserver, the Dispatch and the app's Pubky client id. |
 | `src/config/versions.ts` | WDK, Paykit and Pubky versions for You > Network details. A unit test keeps them in step with `package.json`. |
-| `src/settings/appSettings.ts` | The onboarding flag, the set-up pubky and the highest Bitcoin address given out, in plain MMKV. |
+| `src/settings/appSettings.ts` | The onboarding flag, the set-up pubky and each wallet's highest Bitcoin address given out, in plain MMKV. |
+| `src/serialQueue.ts` | Runs tasks one at a time. `src/wallet` and `src/paykit` both use it. |
 | `src/wallet/` | The wallet service. |
 | `src/pubky/identity.ts` | The pubky and its secret, derived from the phrase when needed. |
 | `src/pubky/account.ts` | Sign up, sign in and sign out. `accountErrors.ts` reads the error texts. |
@@ -149,8 +150,8 @@ and parses them.
 app can call. Without it, any method is callable, including key export.
 `src/config/__tests__/wdkConfig.test.ts` pins the exact list.
 
-`sendTransaction` on Ethereum signs any call data. The app sends call data
-from one place only, the faucet mint, and `isAllowedContractCall`
+`sendTransaction` on Ethereum signs any call data. The app gives it call
+data from one place only, the faucet mint, and `isAllowedContractCall`
 (`src/wallet/faucet.ts`) refuses every other call. On a build that does not
 use Aave's faucet, it refuses all of them.
 
@@ -210,8 +211,8 @@ Mutinynet uses plain TCP. Remove the shim when `bare-tls` has these methods.
 
 `src/paykit/store` and `src/paykit/homeserver` are written to be copied into
 another app. Their code imports only npm packages and files of its own
-folder. The app passes in everything else, such as the session. ESLint
-enforces this with `no-restricted-imports` in `eslint.config.js`; tests in
+folder. The app passes in everything else, such as the session. That is why
+the session queue does not use `src/serialQueue.ts`. ESLint enforces this with `no-restricted-imports` in `eslint.config.js`; tests in
 subfolders are exempt.
 
 `src/paykit/method`, `src/paykit/service` and `src/pubky` belong to this app and
@@ -227,8 +228,9 @@ The [method's README](../src/paykit/method/README.md) has the details. In short:
   are kept or lost together.
 - **Each Bitcoin address is for one payer and one payment.** `IssuedAddresses`
   uses account 1 and up, and never gives an address out twice, also not after a
-  sign-out. Account 0 stays the spending account. This version shows and spends
-  only account 0. Nothing calls `issue` yet.
+  sign-out or when a replaced wallet is restored on this phone. Account 0 stays
+  the spending account. This version shows and spends only account 0. Nothing
+  calls `issue` yet.
 - **USD₮ always arrives at account 0.** The signed proof says who paid.
 
 ### One app process, one open wallet
@@ -293,7 +295,9 @@ failed, but not one that worked.
   stay listed in the identity. Signing in again makes a new app. If the app
   ends in the middle, the next launch does not connect. It deletes the
   session, and the next set-up uses or replaces the database.
-- **Replacing the wallet** deletes local data only, the signer ID included.
+- **Replacing the wallet** deletes local data only, the signer ID included. The
+  number of the highest Bitcoin address given out stays, for when the same
+  phrase is restored here.
   The servers are not told. `restoreWallet` takes this step as a required
   callback, so `src/wallet` needs no import of Paykit. It runs after the new
   phrase is checked and before the old wallet is deleted. If it fails, the
@@ -363,7 +367,7 @@ Scanned content is never logged. The URI rules live in
 |---|---|---|
 | Recovery phrase (WDK's seed) | Encrypted, in the Keychain or Keystore | Read only to show it. Never logged. |
 | WDK's wallet list, cached addresses and balances | WDK's MMKV file | Not secret, but private. Its key comes from a fixed identifier, so treat it as readable. |
-| Onboarding flag, the public key of the set-up pubky, and the highest Bitcoin address given out | Plain MMKV, `app-settings` | Not secret. The last one outlives a sign-out, and goes when the wallet is replaced. |
+| Onboarding flag, the public key of the set-up pubky, and each wallet's highest Bitcoin address given out | Plain MMKV, `app-settings` | Not secret. The last one is never deleted. Its key is a hash of the wallet's own address, so another phrase starts at 1. |
 | Pubky secret | Not stored | Derived from the recovery phrase when needed. |
 | Pubky session | Keychain or Keystore, `pubky-session` | Its grant secret gives full access to the user's homeserver. Treat it like a password. |
 | Paykit's database key | Keychain or Keystore, `paykit-wallet-database-key` | 32 random bytes, with the public key that the database belongs to. |

@@ -56,5 +56,9 @@ There is no migration from the Paykit 0.1 version.
    them. Until then the app acknowledges none, so Paykit keeps them. The seal
    from [DESIGN.md](DESIGN.md#the-seal) returns here.
 
+Before `src/paykit/method` moves upstream, `createPaymentMethod` should take the
+network profiles, the WDK call function and the app's hooks (spending queue,
+activity, settings) as arguments instead of importing them.
+
 Recurring requests and automatic payments (Allowances) come after these
 four.

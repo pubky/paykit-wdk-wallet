@@ -46,7 +46,6 @@ export interface PaymentRail {
   /** The Paykit endpoint ID. */
   readonly identifier: string;
   readonly asset: 'btc' | 'usdt';
-  readonly fractionDigits: number;
   /** True when a proof shows which pubky paid. */
   readonly statesPayer: boolean;
 

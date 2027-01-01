@@ -2,6 +2,8 @@
 //
 // Only flags and preferences belong here. Secrets live in the Keychain or
 // WDK's own encrypted storage.
+import { sha256 } from '@noble/hashes/sha2';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
 import { createMMKV, useMMKVBoolean } from 'react-native-mmkv';
 
 export const appStorage = createMMKV({ id: 'app-settings' });
@@ -41,18 +43,20 @@ export function clearSetUpPubky(): void {
  * The highest Bitcoin account index whose address may have been given to
  * somebody. 0 when there is none: account 0 is the spending account.
  *
- * It is kept here because a sign-out deletes Paykit's database, and an address
- * must never be given out twice.
+ * An address must never be given out twice, so the number is never deleted: a
+ * sign-out deletes Paykit's database, and a wallet that was replaced can be
+ * restored on this phone. Each wallet has its own number, and `spendingAddress`,
+ * its address of account 0, tells them apart.
  */
-export function getHighestIssuedAddress(): number {
-  return appStorage.getNumber(HIGHEST_ISSUED_ADDRESS) ?? 0;
+export function getHighestIssuedAddress(spendingAddress: string): number {
+  return appStorage.getNumber(highestIssuedAddressKey(spendingAddress)) ?? 0;
 }
 
-export function saveHighestIssuedAddress(accountIndex: number): void {
-  appStorage.set(HIGHEST_ISSUED_ADDRESS, accountIndex);
+export function saveHighestIssuedAddress(spendingAddress: string, accountIndex: number): void {
+  appStorage.set(highestIssuedAddressKey(spendingAddress), accountIndex);
 }
 
-/** Only for a wallet that is gone: another recovery phrase has other addresses. */
-export function clearHighestIssuedAddress(): void {
-  appStorage.remove(HIGHEST_ISSUED_ADDRESS);
+/** A hash, because this file is not encrypted and stays when the wallet is gone. */
+function highestIssuedAddressKey(spendingAddress: string): string {
+  return `${HIGHEST_ISSUED_ADDRESS}:${bytesToHex(sha256(utf8ToBytes(spendingAddress)))}`;
 }

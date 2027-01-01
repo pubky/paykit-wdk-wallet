@@ -2,9 +2,10 @@
 //
 // A Bitcoin payment does not say who made it. The app knows only because every
 // address goes to one payer, for one payment. So an address is never given out
-// twice, also not when its request expired or after a sign-out.
+// twice, also not when its request expired, after a sign-out, or when the phrase
+// was replaced and restored again on this phone.
+import { createSerialQueue } from '../../serialQueue';
 import { getHighestIssuedAddress, saveHighestIssuedAddress } from '../../settings/appSettings';
-import { createSerialQueue } from '../homeserver';
 import type { SqlDatabase } from '../store';
 // Not from ../store: that loads expo-sqlite, which unit tests do not have.
 import { withStorageErrors } from '../store/storageErrors';
@@ -47,13 +48,14 @@ export class IssuedAddresses {
    */
   issue(payer: string, purpose: AddressPurpose): Promise<string> {
     return this.inTurn(async () => {
+      const spendingAddress = await this.source.addressAt(0);
       for (;;) {
-        const accountIndex = this.highestIndex() + 1;
+        const accountIndex = this.highestIndex(spendingAddress) + 1;
         const address = await this.source.addressAt(accountIndex);
         // After a reinstall the phone has no record of the addresses it gave out. The chain shows the paid ones.
         const used = await this.source.hasTransactions(address);
         // Before the record: a crash in between only skips an address.
-        saveHighestIssuedAddress(accountIndex);
+        saveHighestIssuedAddress(spendingAddress, accountIndex);
         if (used) continue;
         this.record(accountIndex, address, payer, purpose);
         return address;
@@ -70,11 +72,11 @@ export class IssuedAddresses {
   }
 
   /** Account 0 is the spending account, so the first address is that of account 1. */
-  private highestIndex(): number {
+  private highestIndex(spendingAddress: string): number {
     const row = withStorageErrors(() =>
       this.database.get<{ highest: number | null }>('SELECT MAX(account_index) AS highest FROM issued_addresses'),
     );
-    return Math.max(row?.highest ?? 0, getHighestIssuedAddress());
+    return Math.max(row?.highest ?? 0, getHighestIssuedAddress(spendingAddress));
   }
 
   private record(accountIndex: number, address: string, payer: string, purpose: AddressPurpose): void {

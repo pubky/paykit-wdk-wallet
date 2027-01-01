@@ -101,7 +101,7 @@ jest.mock('expo-crypto', () => ({
 
 // The wallet's accounts. No test here pays.
 jest.mock('@tetherto/wdk-react-native-core', () => ({ BaseAsset: class {} }));
-jest.mock('../../../../node_modules/@tetherto/wdk-react-native-core/src/services/accountService', () => ({ AccountService: {} }));
+jest.mock('../../method/wdkAccounts', () => ({}));
 
 jest.mock('../../store', () => ({
   SqliteWalletStore: jest.fn(),

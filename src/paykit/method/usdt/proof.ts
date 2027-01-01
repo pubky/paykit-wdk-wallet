@@ -15,7 +15,7 @@ import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
 import { Signature } from '@noble/secp256k1';
 
-import { isLowercaseEvmHash32 } from '../../../wallet/txid';
+import { isLowercaseEvmHash32 } from './evmHash';
 
 // The proof message --------------------------------------------------------------
 

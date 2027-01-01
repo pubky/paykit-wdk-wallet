@@ -12,6 +12,7 @@ import {
   type WalletStore,
 } from '@synonymdev/react-native-paykit';
 
+import { copyToBuffer } from './copyToBuffer';
 import { firstKeyAfterPrefix, isBefore } from './keyRange';
 import type { SqlDatabase, SqlValue } from './sqlDatabase';
 import { isNoTransactionError, storageErrorFrom, withStorageErrors } from './storageErrors';
@@ -183,9 +184,4 @@ function prefixRange(
 
 function ownerToken(owner: ArrayBuffer): string {
   return bytesToHex(new Uint8Array(owner));
-}
-
-/** A copy, because `bytes` can be a view into a larger buffer. */
-function copyToBuffer(bytes: Uint8Array): ArrayBuffer {
-  return new Uint8Array(bytes).buffer;
 }

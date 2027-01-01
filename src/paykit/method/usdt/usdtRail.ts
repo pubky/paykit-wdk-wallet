@@ -9,12 +9,7 @@
 import { EVM_CHAIN } from '../../../config/evmChain';
 import { EVM_NETWORK } from '../../../config/wdk';
 import { parseUnits } from '../../../wallet/amounts';
-import {
-  erc20TransferFromLog,
-  findErc20TransferLog,
-  type Erc20Transfer,
-  type EvmLog,
-} from '../../../wallet/paymentEvidence';
+import { ASSETS } from '../../../wallet/assets';
 import { notSubmitted } from '../notSubmitted';
 import type { Payment, PaymentRail, Progress, ProofToCheck, SignedTransaction } from '../rail';
 import { withTimeLimit } from '../timeLimit';
@@ -23,8 +18,8 @@ import { readAddress } from './address';
 import { EvmRpc, RpcError, type Block, type Receipt } from './evmRpc';
 import { createProof, erc20PaymentSigner, readProof, settlementIdOf, transferStatement } from './proof';
 import { nonceOf, transactionHash, transferCallData } from './transaction';
+import { erc20TransferFromLog, findErc20TransferLog, type Erc20Transfer, type EvmLog } from './transferLog';
 
-const FRACTION_DIGITS = 6;
 /** Paykit's amounts have at most this many. */
 const MAX_FRACTION_DIGITS = 18;
 
@@ -33,13 +28,9 @@ const MAX_FEE = 10n ** 16n;
 
 const ADDRESS_LIMIT_MS = 2_000;
 
-/** A 32-byte word as 0x hex. */
-const WORD_LENGTH = 2 + 64;
-
 export class UsdtRail implements PaymentRail {
   readonly identifier = EVM_CHAIN.endpointId;
   readonly asset = 'usdt';
-  readonly fractionDigits = FRACTION_DIGITS;
   readonly statesPayer = true;
 
   private readonly rpc = new EvmRpc(EVM_CHAIN.rpc, EVM_CHAIN.chainId);
@@ -183,7 +174,6 @@ async function ownAddress(): Promise<string> {
 }
 
 function usdtTransferIn(log: EvmLog | undefined): Erc20Transfer | undefined {
-  if (log?.data.length !== WORD_LENGTH) return undefined;
   const transfer = erc20TransferFromLog(log);
   return transfer?.token === EVM_CHAIN.usdtToken.toLowerCase() ? transfer : undefined;
 }
@@ -194,7 +184,7 @@ function paysExpectedAmount(received: bigint, { asset, amount, requested }: Proo
   // Compared at Paykit's precision, so that no digit is cut off.
   const expected = parseUnits(amount, MAX_FRACTION_DIGITS);
   if (!expected.ok || expected.value <= 0n) return false;
-  const paid = received * 10n ** BigInt(MAX_FRACTION_DIGITS - FRACTION_DIGITS);
+  const paid = received * 10n ** BigInt(MAX_FRACTION_DIGITS - ASSETS.usdt.decimals);
   return requested ? paid >= expected.value : paid === expected.value;
 }
 

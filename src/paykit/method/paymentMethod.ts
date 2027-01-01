@@ -23,11 +23,14 @@ import {
 
 import { BTC_NETWORK } from '../../config/wdk';
 import { fromPaykitDecimal } from '../../wallet/amounts';
+import { ASSETS } from '../../wallet/assets';
 import { identityToPubky } from '../homeserver';
 import type { SqlDatabase } from '../store';
+// Not from ../store: that loads expo-sqlite, which unit tests do not have.
+import { copyToBuffer } from '../store/copyToBuffer';
 import { AttemptJournal } from './attemptJournal';
 import { hasTransactions } from './bitcoin/bitcoinChain';
-import { createBitcoinRail } from './bitcoin/bitcoinRail';
+import { BitcoinRail } from './bitcoin/bitcoinRail';
 import { scriptOf } from './bitcoin/script';
 import { IssuedAddresses } from './issuedAddresses';
 import { notSubmitted } from './notSubmitted';
@@ -49,7 +52,7 @@ export function createPaymentMethod(database: SqlDatabase): { method: WdkPayment
     hasTransactions,
     scriptOf,
   });
-  const bitcoin = createBitcoinRail((payer, script) => addresses.wasGivenInList(payer, script));
+  const bitcoin = new BitcoinRail((payer, script) => addresses.wasGivenInList(payer, script));
   return { method: new WdkPaymentMethod(new AttemptJournal(database), [bitcoin, new UsdtRail()]), addresses };
 }
 
@@ -76,8 +79,8 @@ export class WdkPaymentMethod implements PaymentMethod {
   ) {
     this.rails = new Map(rails.map((rail) => [rail.identifier, rail]));
     this.payer = new Payer(journal, rails);
-    this.endpoints = rails.map(({ identifier, fractionDigits, statesPayer }) =>
-      EndpointSupport.create({ identifier, fractionDigits, statesPayer }),
+    this.endpoints = rails.map(({ identifier, asset, statesPayer }) =>
+      EndpointSupport.create({ identifier, fractionDigits: ASSETS[asset].decimals, statesPayer }),
     );
   }
 
@@ -105,12 +108,8 @@ export class WdkPaymentMethod implements PaymentMethod {
     return new MethodTransfer(amount);
   }
 
-  async pay(payment: MethodPayment): Promise<MethodOutcome> {
-    // The journal first: a known attempt may have been sent, so "NotSubmitted"
-    // would be wrong also when this build could not make the payment. No await
-    // before `payer.pay`, or a second call with the same ID could get in between.
-    const read = () => this.journal.find(payment.attemptId)?.payment ?? this.readPayment(payment);
-    return this.payer.pay(withMethodErrors(read));
+  pay(payment: MethodPayment): Promise<MethodOutcome> {
+    return this.payer.pay(payment.attemptId, () => withMethodErrors(() => this.readPayment(payment)));
   }
 
   payment(attemptId: string): Promise<MethodOutcome | undefined> {
@@ -134,8 +133,7 @@ export class WdkPaymentMethod implements PaymentMethod {
   settlementId(endpoint: string, proofJson: ArrayBuffer): ArrayBuffer | undefined {
     return withMethodErrors(() => {
       const id = this.railFor(endpoint).settlementId(parseJson(proofJson));
-      // A copy, so that the buffer holds these bytes only.
-      return id && new Uint8Array(id).buffer;
+      return id && copyToBuffer(id);
     });
   }
 

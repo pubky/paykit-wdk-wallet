@@ -40,19 +40,17 @@ const cases = vectors.cases.filter(
 // Paykit hands over no payload for a payment to a list's address.
 const wasGivenInList = (payer: string, script: string) =>
   vectors.given.some((entry) => entry.where === 'list' && entry.to === payer && entry.script === script);
-const rail = withBtcChain('bitkit-regtest', () =>
-  jest.requireActual<typeof import('../bitcoinRail')>('../bitcoinRail').createBitcoinRail(wasGivenInList),
-);
+const rail = withBtcChain('bitkit-regtest', () => {
+  const { BitcoinRail } = jest.requireActual<typeof import('../bitcoinRail')>('../bitcoinRail');
+  return new BitcoinRail(wasGivenInList);
+});
 
-const realFetch = globalThis.fetch;
 let esplora: FakeEsplora;
 beforeEach(() => {
   esplora = new FakeEsplora();
-  globalThis.fetch = esplora.fetch as never;
+  esplora.install();
 });
-afterAll(() => {
-  globalThis.fetch = realFetch;
-});
+afterEach(() => jest.restoreAllMocks());
 
 /** What esplora would say about a script: its outputs by transaction, newest first. */
 function setReceived(script: string, outputs: Output[]): void {
@@ -134,8 +132,8 @@ it.each(vectors.times)('time $name: $why', async ({ expected_sat, received, paid
 });
 
 it('cannot say when the record of addresses cannot be read', async () => {
-  const { createBitcoinRail } = jest.requireActual<typeof import('../bitcoinRail')>('../bitcoinRail');
-  const broken = createBitcoinRail(() => {
+  const { BitcoinRail } = jest.requireActual<typeof import('../bitcoinRail')>('../bitcoinRail');
+  const broken = new BitcoinRail(() => {
     throw new Error('the database is closed');
   });
   const { proof, payer, payee } = cases.find(({ name }) => name === 'period_current_list')!;

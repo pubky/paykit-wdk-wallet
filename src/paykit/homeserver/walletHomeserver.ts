@@ -3,7 +3,7 @@ import { base64 } from '@scure/base';
 
 import { isNotFound, isSessionRejected, toReadError, toWriteError } from './homeserverErrors';
 import type { PubkyClient } from './pubkyClient';
-import { inSessionQueue } from './serialQueue';
+import { inSessionQueue } from './sessionQueue';
 import { identityToPubky } from './z32';
 
 /** Paykit stops waiting for a call after this long. */

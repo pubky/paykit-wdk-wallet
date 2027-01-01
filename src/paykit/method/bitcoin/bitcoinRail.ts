@@ -23,63 +23,67 @@ const MAX_FEE_RATE = 500n;
  */
 export type WasGivenInList = (payer: string, script: string) => boolean;
 
-export function createBitcoinRail(wasGivenInList: WasGivenInList): PaymentRail {
-  return {
-    identifier: BTC_CHAIN.endpointId,
-    asset: 'btc',
-    fractionDigits: 8,
-    statesPayer: false,
-    readAddress: (payload) => (scriptOfAddress(payload) === undefined ? undefined : payload.toLowerCase()),
-    sign,
-    broadcast: ({ raw }) => sendBitcoinTransaction(raw),
-    progress,
-    verify: (proof) => verify(proof, wasGivenInList),
-    async paidBy() {
-      // Paykit does not ask, because of `statesPayer`. "False" would say that somebody else paid.
-      throw new Error('A Bitcoin payment does not show who paid');
-    },
-    settlementId: settlementIdOf,
-  };
-}
+export class BitcoinRail implements PaymentRail {
+  readonly identifier = BTC_CHAIN.endpointId;
+  readonly asset = 'btc';
+  readonly statesPayer = false;
 
-async function sign({ address, amount }: Payment): Promise<SignedTransaction> {
-  // Without a rate, WDK asks its Electrum server for one.
-  const feeRate = await fetchBtcFeeRate().catch(() => undefined);
-  if (feeRate !== undefined && feeRate > MAX_FEE_RATE) throw notSubmitted('the network fee is too high');
+  constructor(private readonly wasGivenInList: WasGivenInList) {}
 
-  const raw = await signBitcoinTransaction({ to: address, value: amount, feeRate });
-  const transaction = readTransaction(raw);
-  // WDK takes a missing fee out of the payment when there is no change, and the payee could not credit that.
-  if (!paysExactly(transaction, address, amount)) throw notSubmitted('the transaction would not pay the exact amount');
-  return { id: transaction.id, raw };
-}
+  readAddress(payload: string): string | undefined {
+    return scriptOfAddress(payload) === undefined ? undefined : payload.toLowerCase();
+  }
 
-async function progress({ address }: Payment, { id, raw }: SignedTransaction): Promise<Progress> {
-  if (await isTransactionKnown(id)) return { state: 'paid', proof: bitcoinProof(scriptOf(address), id) };
-  const conflicts = await Promise.all(inputsOf(readTransaction(raw)).map((input) => isSpentByAnother(input, id)));
-  return { state: conflicts.includes(true) ? 'failed' : 'waiting' };
-}
+  async sign({ address, amount }: Payment): Promise<SignedTransaction> {
+    // Without a rate, WDK asks its Electrum server for one.
+    const feeRate = await fetchBtcFeeRate().catch(() => undefined);
+    if (feeRate !== undefined && feeRate > MAX_FEE_RATE) throw notSubmitted('the network fee is too high');
 
-/** The checks of the profile, in its order. */
-async function verify(
-  { payer, payload, asset, amount, proof }: ProofToCheck,
-  wasGivenInList: WasGivenInList,
-): Promise<number | undefined> {
-  const script = scriptOfProof(proof);
-  if (script === undefined) return undefined;
+    const raw = await signBitcoinTransaction({ to: address, value: amount, feeRate });
+    const transaction = readTransaction(raw);
+    // WDK takes a missing fee out of the payment when there is no change, and the payee could not credit that.
+    if (!paysExactly(transaction, address, amount)) throw notSubmitted('the transaction would not pay the exact amount');
+    return { id: transaction.id, raw };
+  }
 
-  const wasForThisPayment = payload === undefined ? wasGivenInList(payer, script) : scriptOfAddress(payload) === script;
-  if (!wasForThisPayment) return undefined;
+  broadcast({ raw }: SignedTransaction): Promise<void> {
+    return sendBitcoinTransaction(raw);
+  }
 
-  if (asset !== 'btc') return undefined;
-  const expected = fromPaykitDecimal(amount, 'btc');
-  if (!expected.ok || expected.value === 0n) return undefined;
+  async progress({ address }: Payment, { id, raw }: SignedTransaction): Promise<Progress> {
+    if (await isTransactionKnown(id)) return { state: 'paid', proof: bitcoinProof(scriptOf(address), id) };
+    const conflicts = await Promise.all(inputsOf(readTransaction(raw)).map((input) => isSpentByAnother(input, id)));
+    return { state: conflicts.includes(true) ? 'failed' : 'waiting' };
+  }
 
-  // BTC_CHAIN names both the endpoint and the esplora server, so they are on the same network.
-  const paidAtMs = await timeReceived(addressOfScript(script), script, expected.value);
-  // Not a refusal: the rest may still arrive or confirm.
-  if (paidAtMs === undefined) throw new Error('The address has not received the whole amount yet');
-  return paidAtMs;
+  /** The checks of the profile, in its order. */
+  async verify({ payer, payload, asset, amount, proof }: ProofToCheck): Promise<number | undefined> {
+    const script = scriptOfProof(proof);
+    if (script === undefined) return undefined;
+
+    const wasForThisPayment =
+      payload === undefined ? this.wasGivenInList(payer, script) : scriptOfAddress(payload) === script;
+    if (!wasForThisPayment) return undefined;
+
+    if (asset !== 'btc') return undefined;
+    const expected = fromPaykitDecimal(amount, 'btc');
+    if (!expected.ok || expected.value === 0n) return undefined;
+
+    // BTC_CHAIN names both the endpoint and the esplora server, so they are on the same network.
+    const paidAtMs = await timeReceived(addressOfScript(script), script, expected.value);
+    // Not a refusal: the rest may still arrive or confirm.
+    if (paidAtMs === undefined) throw new Error('The address has not received the whole amount yet');
+    return paidAtMs;
+  }
+
+  async paidBy(): Promise<boolean> {
+    // Paykit does not ask, because of `statesPayer`. "False" would say that somebody else paid.
+    throw new Error('A Bitcoin payment does not show who paid');
+  }
+
+  settlementId(proof: unknown): Uint8Array | undefined {
+    return settlementIdOf(proof);
+  }
 }
 
 function readTransaction(raw: string): Transaction {

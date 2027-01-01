@@ -54,14 +54,10 @@ export class HostLoop {
   private state: FeedState | undefined;
   /** The feed position at the last flush that a read caused. Undefined after a failed read. */
   private flushedAt: string | undefined;
-  private flushPauseMs = FIRST_FLUSH_PAUSE_MS;
-  /** On the clock of `performance.now`. */
-  private nextFlushAt = 0;
+  private readonly flushPause = new GrowingPause(FIRST_FLUSH_PAUSE_MS, LONGEST_FLUSH_PAUSE_MS);
   /** Resume after the next whole read, also when no payment is known to be open. */
   private resumeOwed = true;
-  private resumePauseMs = FIRST_RESUME_PAUSE_MS;
-  /** On the clock of `performance.now`. */
-  private nextResumeAt = 0;
+  private readonly resumePause = new GrowingPause(FIRST_RESUME_PAUSE_MS, LONGEST_RESUME_PAUSE_MS);
   /** Settles when no call of the loop runs any more. */
   ended: Promise<void> = Promise.resolve();
 
@@ -127,8 +123,12 @@ export class HostLoop {
     if (!signal.aborted) {
       this.report(report.stopped ? 'account-problem' : 'online');
       if (!report.stopped) {
-        if (this.resumeOwed) await this.resumeNow();
-        else await this.resumeIfDue();
+        if (this.resumeOwed) {
+          await this.resume();
+          this.resumePause.restart();
+        } else {
+          await this.resumeIfDue();
+        }
       }
     }
 
@@ -162,28 +162,23 @@ export class HostLoop {
    * of one that is settled. It repeats no payment before the feed was read to its
    * end. Like a read, this runs to its end when the loop stops.
    */
-  private async resumeNow(nextPauseMs = FIRST_RESUME_PAUSE_MS): Promise<void> {
+  private async resume(): Promise<void> {
     this.resumeOwed = false;
     // The next one tries again. If the wallet was closed, the loop's next call says so.
     await this.wallet.resumePayments().catch(() => {});
-    this.planResume(nextPauseMs);
     // It sends no message that was queued before, so a flush is due.
-    this.nextFlushAt = 0;
+    this.flushPause.end();
   }
 
   /** Each resume goes through every payment that Paykit keeps, so only while one is open. */
   private async resumeIfDue(): Promise<void> {
-    if (this.resumeOwed || performance.now() < this.nextResumeAt) return;
+    if (this.resumeOwed || !this.resumePause.isOver()) return;
     if (await this.hasOpenPayment()) {
-      await this.resumeNow(Math.min(this.resumePauseMs * 2, LONGEST_RESUME_PAUSE_MS));
+      await this.resume();
+      this.resumePause.grow();
     } else {
-      this.planResume(FIRST_RESUME_PAUSE_MS);
+      this.resumePause.restart();
     }
-  }
-
-  private planResume(pauseMs: number): void {
-    this.resumePauseMs = pauseMs;
-    this.nextResumeAt = performance.now() + pauseMs;
   }
 
   private async hasOpenPayment(): Promise<boolean> {
@@ -192,16 +187,16 @@ export class HostLoop {
     return payments.some(({ stage }) => stage !== PaymentStage.Finished && stage !== PaymentStage.Abandoned);
   }
 
-  private flushNow(nextPauseMs = FIRST_FLUSH_PAUSE_MS): void {
-    this.flushPauseMs = nextPauseMs;
-    this.nextFlushAt = performance.now() + nextPauseMs;
-    // Not awaited: a contact that does not answer can hold it for a minute.
+  // Neither waits for the flush: a contact that does not answer can hold it for a minute.
+  private flushNow(): void {
+    this.flushPause.restart();
     void this.flush();
   }
 
   private flushIfDue(): void {
-    if (performance.now() < this.nextFlushAt) return;
-    this.flushNow(Math.min(this.flushPauseMs * 2, LONGEST_FLUSH_PAUSE_MS));
+    if (!this.flushPause.isOver()) return;
+    this.flushPause.grow();
+    void this.flush();
   }
 
   /** A message that could not be sent stays queued for the next flush. */
@@ -213,6 +208,44 @@ export class HostLoop {
     if (state === this.state) return;
     this.state = state;
     this.onState(state);
+  }
+}
+
+/** A pause that can double each time, up to `longestMs`. It is over until it first starts. */
+class GrowingPause {
+  private ms: number;
+  /** On the clock of `performance.now`. */
+  private endsAt = 0;
+
+  constructor(
+    private readonly firstMs: number,
+    private readonly longestMs: number,
+  ) {
+    this.ms = firstMs;
+  }
+
+  isOver(): boolean {
+    return performance.now() >= this.endsAt;
+  }
+
+  /** Starts again with the first length. */
+  restart(): void {
+    this.start(this.firstMs);
+  }
+
+  /** Starts again, twice as long as the last time. */
+  grow(): void {
+    this.start(Math.min(this.ms * 2, this.longestMs));
+  }
+
+  /** Ends the pause now. The next `grow` still doubles its length. */
+  end(): void {
+    this.endsAt = 0;
+  }
+
+  private start(ms: number): void {
+    this.ms = ms;
+    this.endsAt = performance.now() + ms;
   }
 }
 

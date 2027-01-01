@@ -24,7 +24,7 @@ import { parseBaseUnits } from './amounts';
 import { ASSETS, feeAssetFor, type AssetId } from './assets';
 import { transactionUrl } from './explorers';
 import { fetchBtcFeeRate } from './esplora';
-import { recordSentTransaction } from './sentTransactions';
+import { recordOutgoingSend } from './sentTransactions';
 import { inSpendingTurn } from './spendingQueue';
 
 export type SendRequest = {
@@ -154,19 +154,7 @@ export function useSend() {
       if (!result.success || !result.hash) throw new Error(result.error ?? 'The transaction was not sent.');
       const fee = parseBaseUnits(String(result.fee));
       const feeIsMaximum = chain === 'ethereum';
-      recordSentTransaction({
-        id: `${chain}:${result.hash}:local:${request.asset}`,
-        chain,
-        asset: request.asset,
-        direction: 'out',
-        amount: request.amount,
-        fee,
-        feeIsMaximum,
-        hash: result.hash,
-        counterpartyAddress: to,
-        timestamp: Date.now(),
-        status: 'pending',
-      });
+      recordOutgoingSend({ asset: request.asset, hash: result.hash, to, amount: request.amount, fee, feeIsMaximum });
       return { hash: result.hash, fee, feeIsMaximum, explorerUrl: transactionUrl(chain, result.hash) };
     },
     [accountFor, btcAccount],

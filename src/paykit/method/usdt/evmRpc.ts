@@ -4,8 +4,8 @@
 // look like "failed" or "refused". Do not log these errors: a node may repeat
 // an address or an amount in its message.
 import { fetchJsonWithTimeout } from '../../../wallet/http';
-import type { EvmLog } from '../../../wallet/paymentEvidence';
-import { isEvmHash32 } from '../../../wallet/txid';
+import { isEvmHash32 } from './evmHash';
+import type { EvmLog } from './transferLog';
 
 /** Paykit waits 10 seconds for a lookup, and checking a proof takes two requests in a row. */
 const REQUEST_LIMIT_MS = 3_000;

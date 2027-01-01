@@ -10,7 +10,9 @@ it('encodes the transfer as ethers does', () => {
   for (const amount of [1n, 12_500_000n, 2n ** 256n - 1n]) {
     expect(transferCallData(TO, amount)).toBe(token.encodeFunctionData('transfer', [TO, amount]));
   }
-  for (const amount of [0n, -1n, 2n ** 256n]) expect(() => transferCallData(TO, amount)).toThrow('cannot be sent');
+  for (const amount of [0n, -1n]) expect(() => transferCallData(TO, amount)).toThrow('above zero');
+  expect(() => transferCallData(TO, 2n ** 256n)).toThrow('does not fit');
+  expect(() => transferCallData('0x1', 1n)).toThrow('Not an EVM address');
 });
 
 // The lengths of the nonce, the chain ID and the whole list all change the encoding.

@@ -23,7 +23,7 @@ journal of payments and Paykit's state must be kept or lost together.
 | `attemptJournal.ts` | Remembers every payment, with its signed transaction. |
 | `issuedAddresses.ts` | Gives out Bitcoin addresses, and remembers who got which. |
 | `rail.ts` | The interface of one way to pay. |
-| `bitcoin/`, `usdt/` | The two rails: addresses, transactions and proofs. |
+| `bitcoin/`, `usdt/` | The two rails: addresses, transactions and proofs. `usdt/transferLog.ts` reads token transfers from a receipt. |
 | `wdkAccounts.ts` | Every call to WDK. |
 | `notSubmitted.ts` | The error that promises Paykit that nothing was sent. |
 
@@ -35,11 +35,13 @@ To add another way to pay, write a `PaymentRail` and pass it to
 The folder is not self-contained. Copy it, and replace these imports:
 
 - `src/config`: the networks, servers, token and endpoint IDs.
-- `src/wallet`: amounts, the fee rate, HTTP, reading token transfers, the queue
-  for spending, and the list of sent transactions.
-- `src/settings`: one number, the highest address that was given out.
-- `../store` and `../homeserver`: the database type, its errors, and the
-  text form of a pubky. You can copy those two folders as they are.
+- `src/wallet`: assets and amounts, the fee rate, HTTP, the encoding of contract
+  calls, the queue for spending, and the list of sent transactions.
+- `src/settings`: one number for each wallet, the highest address that was given
+  out. Never delete it, or a restored wallet gives out an address twice.
+- `src/serialQueue.ts`: runs tasks one at a time. You can copy it as it is.
+- `../store` and `../homeserver`: the database type, its errors, copying bytes,
+  and the text form of a pubky. You can copy those two folders as they are.
 
 Your app must also do this:
 
@@ -79,7 +81,7 @@ fails and nothing is sent.
 | It cannot be paid: amount, address, balance, fee, or an earlier payment is still open | Throws `NotSubmitted` | Undefined if the payment itself was not valid, otherwise `Failed` |
 | The app stopped before the transaction was saved | `Failed` | `Failed` |
 | Another call is making this payment now | `Pending` | `Pending` |
-| Saved, but the network does not show it, or cannot be asked | `Pending` | `Pending`, and sends the same bytes again |
+| Saved, but the network does not show it, or cannot be asked | `Pending` | `Pending`, and sends the same bytes again without waiting for that |
 | Bitcoin: in the mempool or in a block | `Paid` | `Paid` |
 | USD₮: in a block on the current chain | `Paid` | `Paid` |
 | Bitcoin: a confirmed transaction spent one of its coins | `Failed` | `Failed` |

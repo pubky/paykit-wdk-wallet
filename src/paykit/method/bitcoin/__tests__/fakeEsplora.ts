@@ -12,14 +12,15 @@ export class FakeEsplora {
   readonly asked: string[] = [];
   reachable = true;
 
-  readonly fetch = async (url: string) => {
-    const path = url.replace(/^https:\/\/[^/]+\/api/, '');
-    this.asked.push(path);
-    if (!this.reachable) throw new TypeError('Network request failed');
-    const answer = this.answers.get(path) ?? 404;
-    if (typeof answer === 'number') return { ok: false, status: answer };
-    return { ok: true, status: 200, json: async () => answer };
-  };
+  install(): void {
+    jest.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const path = String(url).replace(/^https:\/\/[^/]+\/api/, '');
+      this.asked.push(path);
+      if (!this.reachable) throw new TypeError('Network request failed');
+      const answer = this.answers.get(path) ?? 404;
+      return typeof answer === 'number' ? new Response(null, { status: answer }) : Response.json(answer);
+    });
+  }
 
   /** An address's transactions, newest first, in pages of 25 confirmed ones as esplora gives them. */
   setHistory(address: string, transactions: FakeTransaction[]): void {

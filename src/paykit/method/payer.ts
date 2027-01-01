@@ -10,8 +10,9 @@
 import { MethodError, MethodOutcome } from '@synonymdev/react-native-paykit';
 
 import { ASSETS } from '../../wallet/assets';
-import { recordSentTransaction } from '../../wallet/sentTransactions';
+import { recordOutgoingSend } from '../../wallet/sentTransactions';
 import { inSpendingTurn } from '../../wallet/spendingQueue';
+import { copyToBuffer } from '../store/copyToBuffer';
 import type { Attempt, AttemptJournal } from './attemptJournal';
 import { notSubmitted } from './notSubmitted';
 import type { Payment, PaymentRail, SignedTransaction } from './rail';
@@ -34,13 +35,17 @@ export class Payer {
     this.rails = new Map(rails.map((rail) => [rail.identifier, rail]));
   }
 
-  /** Pays on the rail that `payment.endpoint` names. An attempt that is already known is only looked up. */
-  async pay(payment: Payment): Promise<MethodOutcome> {
-    const { attemptId, endpoint } = payment;
+  /**
+   * Pays on the rail that the payment's `endpoint` names. An attempt that is
+   * already known is only looked up, also when `readPayment` would throw: it may
+   * have been sent, so "NotSubmitted" would be wrong.
+   */
+  async pay(attemptId: string, readPayment: () => Payment): Promise<MethodOutcome> {
     // No await between this lookup and the insert, or two calls could both start the attempt.
     const known = this.find(attemptId);
     if (known) return this.outcomeOf(known);
-    const rail = this.rails.get(endpoint);
+    const payment = readPayment();
+    const rail = this.rails.get(payment.endpoint);
     if (!rail) throw notSubmitted('this app does not pay this endpoint');
 
     // The wait for this payment's turn counts too.
@@ -70,7 +75,8 @@ export class Payer {
 
     // Not a failure when this throws: the transaction may have gone out.
     await withTimeLimit(timeLeft(), () => rail.broadcast(signed))
-      .finally(() => showInActivity(payment, signed, rail))
+      // Activity shows it from now on, before a history server lists it.
+      .finally(() => recordOutgoingSend({ asset: rail.asset, hash: signed.id, to: payment.address, amount: payment.amount }))
       .catch(() => {});
 
     let outcome = await this.askNetwork(payment, signed, rail, timeLeft());
@@ -120,8 +126,9 @@ export class Payer {
     if (!rail) return new MethodOutcome.Pending();
     const timeLeft = startClock(LOOK_UP_LIMIT_MS);
     const outcome = await this.askNetwork(attempt.payment, attempt.signed, rail, timeLeft());
-    // The network may never have had it, or may have dropped it.
-    if (isPending(outcome)) await withTimeLimit(timeLeft(), () => rail.broadcast(attempt.signed)).catch(() => {});
+    // The network may never have had it, or may have dropped it. The answer is
+    // the same however the broadcast ends, so nobody waits for it.
+    if (isPending(outcome)) void withTimeLimit(timeLeft(), () => rail.broadcast(attempt.signed)).catch(() => {});
     return outcome;
   }
 
@@ -182,26 +189,9 @@ function takeTurn<T>(rail: PaymentRail, timeLeft: () => number, work: () => Prom
   });
 }
 
-/** Activity shows the payment from now on, before a history server lists it. */
-function showInActivity({ address, amount }: Payment, { id }: SignedTransaction, { asset }: PaymentRail): void {
-  const { chain } = ASSETS[asset];
-  recordSentTransaction({
-    id: `${chain}:${id}:local:${asset}`,
-    chain,
-    asset,
-    direction: 'out',
-    amount,
-    hash: id,
-    counterpartyAddress: address,
-    timestamp: Date.now(),
-    status: 'pending',
-  });
-}
-
 function paid(proof: Record<string, string>, paidAtMs: number | undefined): MethodOutcome {
   return new MethodOutcome.Paid({
-    // A copy, so that the buffer holds these bytes only.
-    proofJson: new Uint8Array(new TextEncoder().encode(JSON.stringify(proof))).buffer,
+    proofJson: copyToBuffer(new TextEncoder().encode(JSON.stringify(proof))),
     paidAtMs: paidAtMs === undefined ? undefined : BigInt(paidAtMs),
   });
 }

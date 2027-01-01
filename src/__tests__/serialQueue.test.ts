@@ -1,7 +1,13 @@
+import { inSessionQueue } from '../paykit/homeserver/sessionQueue';
 import { createSerialQueue } from '../serialQueue';
 
-it('starts a task only when the one before it is over', async () => {
-  const inQueue = createSerialQueue();
+// The homeserver folder has a queue of its own, because it imports nothing from outside.
+const QUEUES = [
+  ['createSerialQueue', createSerialQueue()],
+  ['inSessionQueue', inSessionQueue],
+] as const;
+
+it.each(QUEUES)('%s starts a task only when the one before it is over', async (_name, inQueue) => {
   const events: string[] = [];
   let finishFirst = () => {};
 
@@ -24,8 +30,7 @@ it('starts a task only when the one before it is over', async () => {
   expect(events).toEqual(['first starts', 'first ends', 'second starts']);
 });
 
-it('goes on after a task that failed', async () => {
-  const inQueue = createSerialQueue();
+it.each(QUEUES)('%s goes on after a task that failed', async (_name, inQueue) => {
   const rejected = inQueue(async () => {
     throw new Error('rejected');
   });

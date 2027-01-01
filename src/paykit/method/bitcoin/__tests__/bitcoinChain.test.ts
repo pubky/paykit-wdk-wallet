@@ -4,15 +4,12 @@ import { FakeEsplora, type FakeTransaction } from './fakeEsplora';
 const ADDRESS = 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx';
 const SCRIPT = '0014751e76e8199196d454941c45d1b3a323f1433bd6';
 
-const realFetch = globalThis.fetch;
 let esplora: FakeEsplora;
 beforeEach(() => {
   esplora = new FakeEsplora();
-  globalThis.fetch = esplora.fetch as never;
+  esplora.install();
 });
-afterAll(() => {
-  globalThis.fetch = realFetch;
-});
+afterEach(() => jest.restoreAllMocks());
 
 /** Pays 1 sat to the address, in the block of this height. */
 const payment = (height: number): FakeTransaction => ({

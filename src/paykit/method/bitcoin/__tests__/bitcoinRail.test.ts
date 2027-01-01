@@ -5,7 +5,7 @@ import { MethodError } from '@synonymdev/react-native-paykit';
 
 import type { Payment } from '../../rail';
 import { sendBitcoinTransaction, signBitcoinTransaction } from '../../wdkAccounts';
-import { createBitcoinRail } from '../bitcoinRail';
+import { BitcoinRail } from '../bitcoinRail';
 import { addressOfScript } from '../script';
 import { FakeEsplora } from './fakeEsplora';
 
@@ -45,30 +45,26 @@ const payment: Payment = {
   amount: 10_000n,
 };
 
-const rail = createBitcoinRail(() => false);
-const realFetch = globalThis.fetch;
+const rail = new BitcoinRail(() => false);
 let esplora: FakeEsplora;
 
 beforeEach(() => {
   esplora = new FakeEsplora();
   esplora.answers.set('/v1/fees/recommended', { fastestFee: 3 });
-  globalThis.fetch = esplora.fetch as never;
+  esplora.install();
   wdkSign.mockReset().mockResolvedValue(signedTransaction(change, { address: PAYEE, amount: 10_000n }));
   wdkSend.mockReset().mockResolvedValue();
 });
-afterAll(() => {
-  globalThis.fetch = realFetch;
-});
+afterEach(() => jest.restoreAllMocks());
 
 it('describes itself', () => {
-  expect(rail).toMatchObject({ identifier: 'btc-mutinynet-p2wpkh', asset: 'btc', fractionDigits: 8, statesPayer: false });
+  expect(rail).toMatchObject({ identifier: 'btc-mutinynet-p2wpkh', asset: 'btc', statesPayer: false });
   expect(rail.readAddress(PAYEE.toUpperCase())).toBe(PAYEE);
   expect(rail.readAddress(`bitcoin:${PAYEE}`)).toBeUndefined();
 });
 
 it('does not say who paid', async () => {
-  const proof = { payer: 'ana', payee: 'ben', payload: PAYEE, asset: 'btc', amount: '1', requested: false, proof: {} };
-  await expect(rail.paidBy(proof)).rejects.toThrow('who paid');
+  await expect(rail.paidBy()).rejects.toThrow('who paid');
 });
 
 describe('sign', () => {

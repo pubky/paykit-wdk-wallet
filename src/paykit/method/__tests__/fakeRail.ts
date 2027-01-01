@@ -4,7 +4,6 @@ import type { Payment, PaymentRail, Progress, ProofToCheck, SignedTransaction } 
 
 export class FakeRail implements PaymentRail {
   readonly asset: 'btc' | 'usdt';
-  readonly fractionDigits: number;
   readonly statesPayer: boolean;
 
   /** Every call, in order: "sign 1", "broadcast raw-1", "progress tx-1". */
@@ -15,7 +14,6 @@ export class FakeRail implements PaymentRail {
 
   constructor(readonly identifier = 'btc-test') {
     this.asset = identifier.startsWith('usdt') ? 'usdt' : 'btc';
-    this.fractionDigits = this.asset === 'usdt' ? 6 : 8;
     this.statesPayer = this.asset === 'usdt';
   }
 
