@@ -1,11 +1,13 @@
 // You tab. Sections, each in its own file next to this screen:
 //   test funds        "Get test USD₮" and where the other test money comes from
+//   pubky             the wallet's pubky: set up, connection, sign out
 //   recovery phrase   show the words, behind a confirmation
 //   network details   the chains and WDK versions this build uses
 import { StyleSheet } from 'react-native';
 
 import { Screen, Text, space } from '../../ui';
 import { NetworkDetailsSection } from './NetworkDetailsSection';
+import { PubkySection } from './PubkySection';
 import { RecoveryPhraseSection } from './RecoveryPhraseSection';
 import { TestFundsSection } from './TestFundsSection';
 
@@ -16,6 +18,11 @@ export function YouScreen() {
         Test funds
       </Text>
       <TestFundsSection />
+
+      <Text variant="heading" style={[styles.heading, styles.nextSection]}>
+        Pubky
+      </Text>
+      <PubkySection />
 
       <Text variant="heading" style={[styles.heading, styles.nextSection]}>
         Recovery phrase

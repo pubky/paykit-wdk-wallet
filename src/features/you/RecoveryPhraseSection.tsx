@@ -18,7 +18,7 @@ function confirmReveal(): Promise<boolean> {
   return new Promise((resolve) =>
     Alert.alert(
       'Show your recovery phrase?',
-      'Anyone who sees these words can take this wallet. Check that nobody is watching and nothing is recording the screen.',
+      'Anyone who sees these words can take this wallet and your pubky. Check that nobody is watching and nothing is recording the screen.',
       [
         { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
         { text: 'Show', style: 'destructive', onPress: () => resolve(true) },
@@ -47,7 +47,7 @@ export function RecoveryPhraseSection() {
   return (
     <View style={styles.root}>
       <Text color="graphite" variant="secondary">
-        These words restore your Bitcoin and Ethereum keys. Write them down and keep them offline.
+        These words restore your Bitcoin and Ethereum keys and your pubky. Write them down and keep them offline.
       </Text>
       {words ? (
         <>

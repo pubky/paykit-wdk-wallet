@@ -24,6 +24,7 @@ import { Alert, Pressable, StyleSheet, View } from 'react-native';
 
 import { demoPrefill } from '../../config/demo';
 import type { OnboardingScreenProps } from '../../navigation/types';
+import { paykitService } from '../../paykit/service';
 import { Button, Divider, Input, Screen, Text, space, useScreenCaptureBlock } from '../../ui';
 import { normalizeMnemonic, recoveryPhraseProblem, useWalletLifecycle } from '../../wallet';
 import { RecoveryPhraseSection } from '../you/RecoveryPhraseSection';
@@ -41,7 +42,7 @@ function confirmReplace(): Promise<boolean> {
   return new Promise((resolve) =>
     Alert.alert(
       'Replace the wallet on this device?',
-      'The wallet on this device will be deleted. If it holds funds, you can only get them back with its recovery phrase.',
+      'The wallet on this device will be deleted. You can only get its funds and its pubky back with its recovery phrase.',
       [
         { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
         { text: 'Replace', style: 'destructive', onPress: () => resolve(true) },
@@ -94,10 +95,11 @@ export function CreateOrRestoreScreen({ navigation }: OnboardingScreenProps<'Cre
     setBusy('restore');
     setError(undefined);
     try {
-      await wallet.restoreWallet(phrase);
+      await wallet.restoreWallet(phrase, () => paykitService.forgetIdentity());
       navigation.navigate('Ready');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Something went wrong.');
+    } catch {
+      // The button is off for a bad phrase, so this is a failure on the phone.
+      setError("Couldn't restore the wallet. Try again.");
     } finally {
       setBusy(null);
     }
@@ -116,7 +118,7 @@ export function CreateOrRestoreScreen({ navigation }: OnboardingScreenProps<'Cre
           </>
         ) : (
           <>
-            <Text color="graphite">One recovery phrase holds your Bitcoin and Ethereum keys.</Text>
+            <Text color="graphite">One recovery phrase holds your Bitcoin and Ethereum keys and your pubky.</Text>
             <Button
               label="Create a new wallet"
               onPress={onCreate}
