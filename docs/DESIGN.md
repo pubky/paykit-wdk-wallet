@@ -1,20 +1,14 @@
 # Design
 
-## The idea: pay people, not addresses
+## The idea: a quiet wallet
 
-Most wallets are built around assets and addresses. Paykit changes the
-subject: you pay a **person**, identified by their Pubky key, and the wallet
-works out the address. Paykit's private traffic also behaves like
-correspondence. Two wallets seal an Encrypted Link, and from then on they
-exchange private payment lists, requests, proofs and receipts. Each message is
-dropped on a homeserver and picked up by the other side.
+This version is a plain wallet: it pays addresses. The design stays quiet,
+with plain rows, generous spacing and one family for reading. The amount is
+the loudest thing on any money screen.
 
-So the design is built around **correspondents**, and its one bold element is
-the **seal**: a mark generated from each person's key that shows the state of
-your link with them.
-
-Everything else stays quiet: plain rows, generous spacing, one family for
-reading.
+The design was made for paying **people**, each with a generated mark called
+the **seal**. That part returns with Paykit 0.2 ([PLAN.md](PLAN.md)). The
+seal's rules are kept below.
 
 ## Tokens
 
@@ -27,22 +21,22 @@ reading.
 | Ink | `#18233A` | Primary text and primary buttons. A navy ink, not black. |
 | Graphite | `#5D6778` | Secondary text, hints, inactive icons. |
 | Rule | `#D5DBE3` | Dividers and input outlines. |
-| Seal | `#3D3BBF` | Identity and Paykit: seals, link states, "private" markers, focus rings. |
+| Seal | `#3D3BBF` | The app's accent: focus rings, "Paste", spinners. Later also seals and link states. |
 | Tether | `#1F9D7A` | USD₮ only. |
 | Amber | `#C98404` | Bitcoin only. |
 | Alert | `#B42318` | Errors and destructive actions only. |
 
 The asset colors are information, not decoration. They appear only next to
-that asset: its dot, its amount and its chart line. Seal is the only accent for
-the app itself.
+that asset: its dot and its amount. Seal is the only accent for the app
+itself.
 
 Dark mode is out of scope for the demo.
 
 ### Type
 
-- **Bricolage Grotesque** (display): amounts, screen titles, a contact's name
-  on their page. Amounts are large, set at weight 600 with tight letter
-  spacing. The amount is the headline of any money screen.
+- **Bricolage Grotesque** (display): amounts and screen titles. Amounts are
+  large, set at weight 600 with tight letter spacing. The amount is the
+  headline of any money screen.
 - **Atkinson Hyperlegible Next** (text): all body copy, buttons and labels. It
   was designed to keep confusable characters apart (`0/O`, `1/l/I`). That
   matters in a wallet.
@@ -65,6 +59,9 @@ Sentence case everywhere. No all-caps labels and no tracked eyebrows.
 
 ## The seal
 
+> **Kept, not shown.** The code is in `src/ui/seal/`, but no screen uses it
+> today. It returns with the contact screens.
+
 Every person has a seal: a circle filled with a 4×4 pattern of quarter-circle
 tiles. Tile rotation and the two tile tones come from bytes of their Pubky
 key, so the same person always gets the same seal on both phones. If the
@@ -79,7 +76,7 @@ The ring shows the link state:
 | Linked | A solid Seal ring, plus a small closed-envelope badge. |
 | Peer unreachable or blocked | A Graphite dashed ring. |
 
-The moment the ring closes, after both sides add each other, is the app's one
+The moment the ring closes, after both sides add each other, is the one
 orchestrated animation: the dashes join into a solid ring over 400 ms with a
 light haptic.
 
@@ -87,100 +84,82 @@ light haptic.
 
 ```
 Onboarding (stack)
-  Welcome            "A testnet wallet where you pay people, not addresses."
-  Create / Restore   generate a phrase, or paste one
-  Invite code        staging signup code (prefilled in dev builds); a restored
-                     wallet signs in instead and can "Paste a backup" of its
-                     contacts and requests
-  Your name          display name and optional photo -> publishes profile
-  Ready              your seal, your pubky, "Add someone" / "Go to wallet"
+  Welcome            "A testnet wallet for Bitcoin and USD₮."
+  Your wallet        create a new wallet, restore from a phrase, or continue
+                     with the wallet already on this device
+  Recovery phrase    after creating: show the words, "I wrote it down"
+  Ready              "You're ready", "Go to wallet"
 
 Tabs
   Wallet
-    balances: BTC row, USD₮ row (+ ETH gas as a quiet line under USD₮)
-    actions: Send, Receive, Request
-    activity: on-chain transactions + Paykit requests/receipts, newest first
-  People
-    list of contacts (seal, name, link state in words)
-    Add person: paste pubky, scan QR, or open a paykitwdk:// link
-    Person: seal + name, link state, what they accept (public / private),
-            Pay, Request, your name for them, automatic payments (limits
-            and usage both ways, Accept / Decline / Stop, "Set up automatic
-            payments"), history with them, Bitcoin from them (Collect),
-            Block / Unblock / Forget / Remove. Blocked: no Pay or Request.
-  Requests
-    Incoming / Sent segments, each row a request with its status
-    Request detail: amount, asset, note, due date, recurring schedule,
-                    a vertical status timeline:
-                    Requested -> Accepted -> Paid (proof) -> Verified -> Receipt
+    balances: Bitcoin row, USD₮ row, ETH gas as a quiet line under USD₮
+    "Get test USD₮" while the USD₮ balance is zero (Sepolia builds)
+    actions: Send, Receive, Scan
+    activity: on-chain transactions, newest first
   You
-    profile (name, photo), your pubky + QR, what you publish publicly
-    (BTC / USD₮ toggles), recovery phrase (reveal), test funds
-    ("Get test USD₮"), Bitcoin from contacts, contacts and requests
-    backup (make, Copy or Share, check a copied one; resume automatic
-    payments after a restore), network details, sync status and log
+    test funds        "Get test USD₮", faucets, your Ethereum address
+    recovery phrase   shown after a confirmation
+    network details   servers, chain ids, token and WDK versions
 
 Modals
-  Send:    To (person or address) -> asset -> amount -> review fee -> sent
-  Receive: asset picker, address QR, and "Your pay-me code" (pubky QR)
-  Request: person -> asset -> amount -> note, expiry, repeat
-  Automatic payments: asset -> most per payment -> ends after -> the
-           limits in words -> "Offer to Ben" (one open offer at a time)
+  Send      To (address) -> asset -> amount -> review fee -> sent
+  Receive   asset picker, address and QR code, copy, share, explorer
+  Scan      camera, a photo of a code, or paste -> Send
+
+Pushed
+  Activity detail   amount, status, address, fee, time, explorer link
 ```
 
 Wireframe of the wallet tab:
 
 ```
 ┌──────────────────────────────┐
-│ (seal) Ana                   │  you, tap -> You tab
-│                              │
-│ ● BTC          0.004 21  BTC │  Amber dot
+│                     (Testnet)│
+│ ● Bitcoin       0.00421 BTC  │  Amber dot
 │ ● USD₮               250.00  │  Tether dot
 │   gas 0.018 ETH              │  Graphite, small
 │                              │
-│ [ Send ] [ Receive ] [Request]│  Ink filled, Sheet, Sheet
+│ [ Send ] [ Receive ] [ Scan ]│  Ink filled, Sheet, Sheet
 │                              │
 │ Activity                     │
-│ (seal) Ben paid you  +12 USD₮│
-│        Receipt issued, 2m ago│
-│ (seal) You → Ben   −0.001 BTC│
-│        Confirmed, 1h ago     │
+│ Received               +12.00│
+│ USD₮, 2m ago                 │
+│ Sent                   −0.001│
+│ Bitcoin, pending             │
+├──────────────────────────────┤
+│      Wallet        You       │
 └──────────────────────────────┘
 ```
 
 ## Writing
 
-- Name things the way a user would. "Link" means the private connection with a
-  contact. "Paykit" and "Noise" never appear in the main UI; they appear in
-  You > Network details, because this is a developer reference. The one
-  exception is the Welcome screen, which names the two SDKs once to say what
-  this reference app shows.
-- Error text never shows SDK tags or codes. Screens use `userMessageFor`
-  (src/paykit/errors.ts); the raw error goes to the event log.
-- Link states in words: "Connecting privately…", "Private connection ready",
-  "They haven't added you yet", "Can't reach them right now".
-- Buttons say what happens: "Send 12 USD₮", "Pay request", "Add Ana",
-  "Publish my profile".
-- Errors say what happened and what to do: "Not enough USD₮. You have 4.20."
-  "Couldn't reach Ana's homeserver. We'll keep trying."
-- Every screen with nothing to show offers the next action: "No requests yet.
-  Ask a contact for money".
-- Write status lines as sentences, not as fragments joined by a middle dot
-  ("Waiting for you. Every minute, one payment due now.", not "Waiting for
-  you · every minute · payment due now"). A note goes on its own line.
-- Alert red means something went wrong. A request that was declined,
-  canceled or expired ended the normal way, so it is Graphite, not Alert.
+- Name things the way a user would. SDK names stay out of the main UI.
+  They appear in You > Network details, because this is a developer
+  reference, and once on the Welcome screen, which says what the app shows.
+- Error text never shows raw SDK messages or codes. Money screens use
+  `sendErrorMessage` and `sendFailureFor` (`src/wallet/sendChecks.ts`).
+- Errors say what happened and what to do: "Couldn't load Bitcoin history.
+  We'll keep trying."
+- If a send may have left, say so, and never offer to send again: "This may
+  have been sent. Check Activity in a minute before you try again, so you
+  don't pay twice."
+- Buttons say what happens: "Send 12 USD₮", "Get 1,000 test USD₮",
+  "Close and check Activity".
+- Call a fee a maximum when it is one: "Maximum network fee".
+- Every screen with nothing to show offers the next action: "No activity
+  yet. Receive some test funds to get started."
+- Write status lines as sentences, not as fragments joined by a middle dot.
+- Alert red means something went wrong, or that an action destroys
+  something.
 - Mark testnet clearly but quietly: one persistent "Testnet" chip in the
   header, never a scary banner.
 
 ## Review against generic defaults
 
-- Palette: cool airmail paper and navy ink with one indigo accent. It avoids
-  the cream-and-terracotta and black-and-acid-green defaults. Asset colors are
-  functional and scoped.
-- Layout: rows and dividers instead of a grid of identical rounded cards. Card
-  treatment is kept for the receive card and modals only.
+- Palette: cool airmail paper and navy ink with one indigo accent. Asset
+  colors are functional and scoped.
+- Layout: rows and dividers instead of a grid of identical rounded cards.
+  Card treatment is kept for the receive card and modals only.
 - Type: monospace is limited to strings people compare character by
   character. Hyperlegible was chosen for address legibility, not as a style.
-- Motion: one orchestrated moment, the seal closing. Everything else animates
-  only in response to a tap.
+- Motion: screens animate only in response to a tap.
