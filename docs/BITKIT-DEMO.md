@@ -32,6 +32,18 @@ not support Lightning in any mode.
 
 You > Network details shows the active servers and the chain mode.
 
+### Limits for Paykit payments
+
+Bitkit's esplora API answers 404 to `/tx/<txid>/outspend/<vout>` and
+`/address/<address>/txs/chain/<txid>`. In this mode:
+
+- A Bitcoin payment that can never confirm stays pending, and blocks the next
+  one: the app cannot see that another transaction spent its coins.
+- For the same reason, sending a pending payment again can replace another
+  transaction of this wallet that spends the same coins.
+- A proof for an address with more than one page of transactions cannot be
+  checked.
+
 ## Build and run
 
 **Debug.** Start Metro with the switch:

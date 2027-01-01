@@ -101,6 +101,8 @@ is easy to get wrong:
 - **Save the signed transaction before you send it.** WDK's `sendTransaction` and
   `transfer` sign and send in one step. If the app stops in between, nobody
   knows whether it paid. Use `signTransaction` first.
+- **Check before you send saved bytes again.** A manual send may have taken the
+  same coins or nonce in the meantime, and the old transaction could replace it.
 - **A missing receipt proves nothing.** Nodes drop old receipts. A public Sepolia
   RPC dropped them after about 1.5 days, so a payment that had succeeded looked
   replaced. Without a receipt, answer `Pending`.
@@ -137,7 +139,8 @@ is easy to get wrong:
   every payment that the wallet keeps. Call it after the first whole read of each
   start, of each return to the front, and after the network was away. Otherwise
   call it with growing pauses while `payments()` lists one whose stage is neither
-  `Finished` nor `Abandoned`: nothing else tells Paykit about a new block. Make one
+  `Finished` nor `Abandoned`: nothing else tells Paykit about a new block. Start with
+  the short pause again for a new one, or an old one that never ends slows it down. Make one
   call at a time, and `flush` after it.
 - **A feed wait ends after 25 seconds at most**, also when you ask for more. A
   pause that is checked between waits can take that much longer.

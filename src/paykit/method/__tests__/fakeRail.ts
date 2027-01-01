@@ -11,7 +11,7 @@ export class FakeRail implements PaymentRail {
   readonly calls: string[] = [];
   signing: (payment: Payment) => Promise<void> = async () => {};
   broadcasting: (signed: SignedTransaction) => Promise<void> = async () => {};
-  network: (signed: SignedTransaction) => Promise<Progress> = async () => ({ state: 'waiting' });
+  network: (signed: SignedTransaction) => Promise<Progress> = async () => ({ state: 'waiting', sendAgain: true });
 
   constructor(readonly identifier = 'btc-test') {
     this.asset = identifier.startsWith('usdt') ? 'usdt' : 'btc';

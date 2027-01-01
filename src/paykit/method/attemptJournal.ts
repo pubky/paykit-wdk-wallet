@@ -20,6 +20,8 @@ export type Attempt = { payment: Payment; startedAtMs: number } & (
   | { state: 'failed' }
 );
 
+export type SignedAttempt = Extract<Attempt, { state: 'signed' }>;
+
 type Row = {
   attempt_id: string;
   endpoint: string;
@@ -61,8 +63,8 @@ export class AttemptJournal {
   }
 
   /** The endpoint's transactions that may have been sent and are not settled. */
-  signed(endpoint: string): Attempt[] {
-    return this.read(`WHERE state = 'signed' AND endpoint = ? ORDER BY created_at`, [endpoint]);
+  signed(endpoint: string): SignedAttempt[] {
+    return this.read(`WHERE state = 'signed' AND endpoint = ? ORDER BY created_at`, [endpoint]) as SignedAttempt[];
   }
 
   /** Whether a payment to this address was made or may still be. */

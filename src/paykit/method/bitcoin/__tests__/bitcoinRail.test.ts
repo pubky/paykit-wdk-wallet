@@ -3,6 +3,7 @@ import { hex } from '@scure/base';
 import { p2wpkh, TEST_NETWORK, Transaction } from '@scure/btc-signer';
 import { MethodError } from '@synonymdev/react-native-paykit';
 
+import { ELECTRUM_RETRY_DELAY_MS } from '../../../../wallet/electrumRetry';
 import type { Payment } from '../../rail';
 import { sendBitcoinTransaction, signBitcoinTransaction } from '../../wdkAccounts';
 import { BitcoinRail } from '../bitcoinRail';
@@ -83,6 +84,17 @@ describe('sign', () => {
     expect(wdkSend).not.toHaveBeenCalled();
   });
 
+  it('signs again when the connection to Electrum was dead', async () => {
+    jest.useFakeTimers();
+    wdkSign.mockRejectedValueOnce(new Error('Connection to server lost, please retry'));
+    const signed = rail.sign(payment);
+    signed.catch(() => {});
+    await jest.advanceTimersByTimeAsync(ELECTRUM_RETRY_DELAY_MS);
+    jest.useRealTimers();
+    await expect(signed).resolves.toBeDefined();
+    expect(wdkSign).toHaveBeenCalledTimes(2);
+  });
+
   it('never lets WDK choose the rate', async () => {
     esplora.answers.delete('/v1/fees/recommended');
     expect(await refusal()).toBe('the network fee is not known now');
@@ -134,6 +146,10 @@ it('broadcasts the bytes that were signed', async () => {
   const signed = await rail.sign(payment);
   await rail.broadcast(signed);
   expect(wdkSend).toHaveBeenCalledWith(signed.raw);
+
+  wdkSend.mockReset().mockRejectedValue(new Error('Connection to server lost, please retry'));
+  await expect(rail.broadcast(signed)).rejects.toThrow('lost');
+  expect(wdkSend).toHaveBeenCalledTimes(1);
 });
 
 describe('progress', () => {
@@ -160,7 +176,7 @@ describe('progress', () => {
   });
 
   it('waits while nobody has the transaction and its coins are not spent', async () => {
-    expect(await progress()).toEqual({ state: 'waiting' });
+    expect(await progress()).toEqual({ state: 'waiting', sendAgain: true });
     expect(esplora.asked).toEqual(expect.arrayContaining(coins.map(outspend)));
     // A raw transaction holds the bytes of a txid in reverse, and esplora's path does not.
     expect((await rail.sign(payment)).raw).toContain(`${'a'.repeat(62)}01`);
@@ -169,21 +185,28 @@ describe('progress', () => {
   it('failed when a transaction with 6 confirmations spent one of its coins', async () => {
     esplora.answers.set(outspend(coins[1]!), spentBy(OTHER_TXID, true));
     esplora.tipHeight = 104;
-    expect(await progress()).toEqual({ state: 'waiting' });
+    expect(await progress()).toEqual({ state: 'waiting', sendAgain: false });
     esplora.tipHeight = 105;
     expect(await progress()).toEqual({ state: 'failed' });
   });
 
-  it('waits while the other transaction is not confirmed', async () => {
+  it('waits while the other transaction is not confirmed, and does not replace it', async () => {
     esplora.answers.set(outspend(coins[1]!), spentBy(OTHER_TXID, false));
-    expect(await progress()).toEqual({ state: 'waiting' });
+    expect(await progress()).toEqual({ state: 'waiting', sendAgain: false });
+  });
+
+  it('can be sent again where the API cannot say who spent a coin', async () => {
+    for (const coin of coins) esplora.answers.set(outspend(coin), 404);
+    expect(await progress()).toEqual({ state: 'waiting', sendAgain: true });
+    esplora.answers.set(outspend(coins[1]!), spentBy(OTHER_TXID, false));
+    expect(await progress()).toEqual({ state: 'waiting', sendAgain: false });
   });
 
   it('does not take itself for another transaction', async () => {
     const { id } = await rail.sign(payment);
     esplora.answers.set(outspend(coins[0]!), spentBy(id, true));
     esplora.tipHeight = 200;
-    expect(await progress()).toEqual({ state: 'waiting' });
+    expect(await progress()).toEqual({ state: 'waiting', sendAgain: true });
   });
 
   it('throws when the network cannot say', async () => {

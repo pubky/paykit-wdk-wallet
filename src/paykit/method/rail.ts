@@ -19,7 +19,11 @@ export type Payment = {
 export type SignedTransaction = { id: string; raw: string };
 
 export type Progress =
-  | { state: 'waiting' }
+  /**
+   * `sendAgain` is true only when the same bytes can take the place of no other
+   * transaction of this wallet, such as a send that took the same coins or nonce.
+   */
+  | { state: 'waiting'; sendAgain: boolean }
   /** `proof` is the JSON object that Paykit sends to the payee. */
   | { state: 'paid'; proof: Record<string, string>; paidAtMs?: number }
   /** Final: this transaction moved no money and never will. */

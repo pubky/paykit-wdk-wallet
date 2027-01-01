@@ -58,7 +58,8 @@ Your app must also do this:
 - **Call `resumePayments`**, and `flush` after it. Call it once the feed was read
   to its end: at each start, on each return to the front, and when the network is
   back. Otherwise call it with growing pauses, and only while the wallet's
-  `payments()` lists one whose stage is neither `Finished` nor `Abandoned`. A new
+  `payments()` lists one whose stage is neither `Finished` nor `Abandoned`. Start
+  with the short pause again when a new one is open. A new
   block is not news that Paykit hears about. `HostLoop` in `../service` does this.
 - **Never show an issued address as a receive address**, and never send your
   own money to one. Everything that it receives counts as that payer's payment.
@@ -71,11 +72,21 @@ Your app must also do this:
 4. **Broadcast.** Send the saved bytes.
 5. **Ask the network** until it has the payment, for at most 20 seconds in all.
 
+Steps 2 to 4 hold the chain's turn to spend, so that no other send picks the same
+coins or nonce. The turn ends when the broadcast has really ended, also if `pay`
+has answered before that. The next payment does not wait for step 5.
+
 If the app stops before step 3 is done, nothing was sent, and the attempt has
 failed. After step 3 the network may have the transaction, whatever an error
 says. So a repeat sends the same bytes again, for 24 hours at most
 (`longestCompletionMs`), and never signs a new transaction. If the wallet closes while a payment is being signed, the save
 fails and nothing is sent.
+
+A repeat must not replace another transaction of this wallet, such as a manual
+send that took the same coins or nonce meanwhile. So each rail says with
+`sendAgain` whether a repeat makes sense: for Bitcoin while no other transaction
+spends one of the coins, and for USD₮ while the node does not count the nonce as
+used. Without an answer, nothing is sent this time.
 
 ## What it answers
 
@@ -85,7 +96,7 @@ fails and nothing is sent.
 | It cannot be paid: amount, address, balance, fee, another payment is still being sent, or for Bitcoin an earlier payment is still open or a coin is not confirmed | Throws `NotSubmitted` | Undefined if the payment itself was not valid, otherwise `Failed` |
 | The app stopped before the transaction was saved | `Failed` | `Failed` |
 | Another call is making this payment now | `Pending` | `Pending` |
-| Saved, but the network does not show it, or cannot be asked | `Pending` | `Pending`. In the first 24 hours it also sends the same bytes again, without waiting for that |
+| Saved, but the network does not show it, or cannot be asked | `Pending` | `Pending`. In the first 24 hours it also sends the same bytes again if that can replace no other transaction, without waiting for that |
 | Bitcoin: in the mempool or in a block | `Paid` | `Paid` |
 | USD₮: in a block on the current chain | `Paid` | `Paid` |
 | Bitcoin: another transaction with 6 confirmations spent one of its coins | `Failed` | `Failed` |
@@ -116,6 +127,11 @@ a Bitcoin address that this wallet has already paid. It never answers
 - **Bitcoin pays with confirmed coins only.** After a payment the change has to
   confirm first. An unconfirmed coin can vanish, and the payment that spends it
   would stay open for ever.
+- **The `bitkit-regtest` build can check less.** Its API answers 404 to
+  `/tx/<txid>/outspend/<vout>` and `/address/<address>/txs/chain/<txid>`. So a
+  Bitcoin payment that can never confirm stays pending there and blocks the next
+  one, and a repeat can replace another transaction that took the same coins. A
+  proof for an address with more than one page of transactions cannot be checked.
 - **A USD₮ payment can stay pending for ever**, for example when another
   transaction used its nonce. It does not block the next one.
 - **A Bitcoin address is paid once.** That includes a public one, so a second

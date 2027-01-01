@@ -172,6 +172,15 @@ describe('open payments', () => {
     expect(await quietSeconds(wallet, 100)).toEqual([30, 90]);
   });
 
+  it('start with the short pause again for a new one, while an old one stays open', async () => {
+    const { wallet } = await setUpWaiting();
+    wallet.stages = [PaymentStage.Paying];
+    await quietSeconds(wallet, 1000);
+    wallet.stages.push(PaymentStage.Paying);
+    // The next check is after 10 seconds.
+    expect(await quietSeconds(wallet, 300)).toEqual([40, 100, 220]);
+  });
+
   it('end nothing when they cannot be resumed or listed', async () => {
     const { wallet, states } = await setUpWaiting();
     wallet.stages = [PaymentStage.Paying];

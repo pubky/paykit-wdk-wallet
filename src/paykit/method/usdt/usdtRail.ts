@@ -81,10 +81,10 @@ export class UsdtRail implements PaymentRail {
   async progress(payment: Payment, signed: SignedTransaction): Promise<Progress> {
     const receipt = await this.receiptOnOurChain(signed.id);
     // No receipt proves nothing: nodes drop old ones, also of a payment that succeeded.
-    if (!receipt) return { state: 'waiting' };
-    if (!receipt.succeeded) return { state: (await this.isFinal(receipt)) ? 'failed' : 'waiting' };
+    if (!receipt) return this.waiting(signed);
+    if (!receipt.succeeded) return (await this.isFinal(receipt)) ? { state: 'failed' } : this.waiting(signed);
     const block = await this.currentBlockOf(receipt);
-    if (!block) return { state: 'waiting' };
+    if (!block) return this.waiting(signed);
     return { state: 'paid', proof: await this.prove(payment, signed.id, receipt.logs), paidAtMs: block.timeMs };
   }
 
@@ -119,6 +119,11 @@ export class UsdtRail implements PaymentRail {
   settlementId(proof: unknown): Uint8Array | undefined {
     const read = readProof(proof, EVM_CHAIN.chainId);
     return read && settlementIdOf(read);
+  }
+
+  /** Once the node counts our nonce as used, it has this transaction, or another one took the nonce. */
+  private async waiting({ raw }: SignedTransaction): Promise<Progress> {
+    return { state: 'waiting', sendAgain: (await this.rpc.nextNonce(await ownAddress())) <= nonceOf(raw) };
   }
 
   private async estimateGas(call: { from: string; to: string; data: string }): Promise<bigint> {

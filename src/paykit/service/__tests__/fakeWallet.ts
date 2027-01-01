@@ -24,7 +24,7 @@ export class FakeWallet {
   readonly calls: string[] = [];
   /** What the next receives answer. After these, nothing is new. */
   readonly reads: (WalletReceiveReport | Error | Promise<WalletReceiveReport>)[] = [];
-  /** The stage of each payment that the wallet knows. */
+  /** The stage of each payment that the wallet knows. Its place here is its attempt ID. */
   stages: PaymentStage[] = [];
   private lastRead = report();
   private closed = false;
@@ -56,7 +56,7 @@ export class FakeWallet {
 
   payments = jest.fn(async () => {
     this.begin('payments');
-    return this.stages.map((stage) => ({ stage }) as PaymentEntry);
+    return this.stages.map((stage, index) => ({ attemptId: String(index), stage }) as PaymentEntry);
   });
 
   resumePayments = jest.fn(async () => {

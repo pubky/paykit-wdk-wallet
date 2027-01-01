@@ -5,11 +5,12 @@ import { Transaction } from '@scure/btc-signer';
 
 import { BTC_CHAIN } from '../../../config/btcChain';
 import { fromPaykitDecimal } from '../../../wallet/amounts';
+import { retryIfElectrumDropped } from '../../../wallet/electrumRetry';
 import { fetchBtcFeeRate, fetchBtcTransactionStatus } from '../../../wallet/esplora';
 import { notSubmitted } from '../notSubmitted';
 import type { Payment, PaymentRail, Progress, ProofToCheck, SignedTransaction } from '../rail';
 import { sendBitcoinTransaction, signBitcoinTransaction } from '../wdkAccounts';
-import { isSpentForGoodByAnother, isTransactionKnown, timeReceived, type Outpoint } from './bitcoinChain';
+import { isTransactionKnown, spentByAnother, timeReceived, type Outpoint } from './bitcoinChain';
 import { bitcoinProof, scriptOfProof, settlementIdOf } from './proof';
 import { addressOfScript, scriptOf, scriptOfAddress } from './script';
 
@@ -43,7 +44,8 @@ export class BitcoinRail implements PaymentRail {
     if (feeRate === undefined) throw notSubmitted('the network fee is not known now');
     if (feeRate > MAX_FEE_RATE) throw notSubmitted('the network fee is too high');
 
-    const raw = await signBitcoinTransaction({ to: address, value: amount, feeRate });
+    // The connection is often dead just after the app returns to the front. Signing sends nothing, so it can be repeated.
+    const raw = await retryIfElectrumDropped(() => signBitcoinTransaction({ to: address, value: amount, feeRate }));
     const transaction = readTransaction(raw);
     // WDK takes a missing fee out of the payment when there is no change, and the payee could not credit that.
     if (!paysExactly(transaction, address, amount)) throw notSubmitted('the transaction would not pay the exact amount');
@@ -57,8 +59,9 @@ export class BitcoinRail implements PaymentRail {
 
   async progress({ address }: Payment, { id, raw }: SignedTransaction): Promise<Progress> {
     if (await isTransactionKnown(id)) return { state: 'paid', proof: bitcoinProof(scriptOf(address), id) };
-    const conflicts = await Promise.all(inputsOf(readTransaction(raw)).map((input) => isSpentForGoodByAnother(input, id)));
-    return { state: conflicts.includes(true) ? 'failed' : 'waiting' };
+    const spent = await Promise.all(inputsOf(readTransaction(raw)).map((input) => spentByAnother(input, id)));
+    if (spent.includes('for good')) return { state: 'failed' };
+    return { state: 'waiting', sendAgain: !spent.includes('for now') };
   }
 
   /** The checks of the profile, in its order. */

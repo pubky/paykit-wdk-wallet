@@ -51,6 +51,7 @@ function transferLog(change: Partial<{ token: string; from: string; to: string; 
 }
 
 function mine(signed: SignedTransaction, change: Partial<FakeReceipt> = {}): void {
+  node.nonce = NONCE + 1;
   node.chain.blocks[BLOCK_NUMBER] = BLOCK;
   node.chain.receipts[signed.id] = {
     transactionHash: signed.id,
@@ -163,7 +164,7 @@ describe('progress', () => {
   it('fails when the transaction reverted, once its block is final', async () => {
     mine(signed, { status: '0x0', logs: [] });
     node.finalized = Number(BLOCK_NUMBER) - 1;
-    expect(await rail.progress(payment, signed)).toEqual({ state: 'waiting' });
+    expect(await rail.progress(payment, signed)).toEqual({ state: 'waiting', sendAgain: false });
     node.finalized += 1;
     expect(await rail.progress(payment, signed)).toEqual({ state: 'failed' });
   });
@@ -172,15 +173,26 @@ describe('progress', () => {
     mine(signed, { status });
     node.finalized = Number(BLOCK_NUMBER);
     node.chain.blocks[BLOCK_NUMBER] = { ...BLOCK, hash: `0x${'b'.repeat(64)}` };
-    expect(await rail.progress(payment, signed)).toEqual({ state: 'waiting' });
+    expect(await rail.progress(payment, signed)).toEqual({ state: 'waiting', sendAgain: false });
     node.chain.blocks[BLOCK_NUMBER] = undefined;
-    expect(await rail.progress(payment, signed)).toEqual({ state: 'waiting' });
+    expect(await rail.progress(payment, signed)).toEqual({ state: 'waiting', sendAgain: false });
   });
 
   it('waits without a receipt, also when the nonce was used long ago: the node may have dropped it', async () => {
     node.answers.eth_getTransactionCount = () => `0x${(NONCE + 1).toString(16)}`;
     node.finalized = Number(BLOCK_NUMBER) + 1_000_000;
-    expect(await rail.progress(payment, signed)).toEqual({ state: 'waiting' });
+    expect(await rail.progress(payment, signed)).toEqual({ state: 'waiting', sendAgain: false });
+  });
+
+  it('can be sent again only while no transaction has its nonce', async () => {
+    expect(await rail.progress(payment, signed)).toEqual({ state: 'waiting', sendAgain: true });
+    node.nonce = NONCE - 1;
+    expect(await rail.progress(payment, signed)).toEqual({ state: 'waiting', sendAgain: true });
+    node.nonce = NONCE + 1;
+    expect(await rail.progress(payment, signed)).toEqual({ state: 'waiting', sendAgain: false });
+    expect(node.paramsOf('eth_getTransactionCount').at(-1)).toEqual([wallet.address.toLowerCase(), 'pending']);
+    node.answers.eth_getTransactionCount = () => { throw rpcError('rate limit'); };
+    await expect(rail.progress(payment, signed)).rejects.toThrow('rate limit');
   });
 
   it('cannot say when the node is on another chain or knows no finalized block', async () => {

@@ -9,7 +9,7 @@ import type { Chain } from './assets';
 
 const queues: Record<Chain, SerialQueue> = { bitcoin: createSerialQueue(), ethereum: createSerialQueue() };
 
-/** Longer than a payment of Paykit takes, which is 20 seconds at most. */
+/** Longer than a payment of Paykit normally holds its turn, which is about 20 seconds at most. */
 const LONGEST_WAIT_MS = 30_000;
 
 /** The turn did not come in time, so nothing was sent. */

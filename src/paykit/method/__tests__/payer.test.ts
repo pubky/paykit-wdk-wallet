@@ -11,6 +11,7 @@ import type { Progress } from '../rail';
 import { FakeRail, paymentFor } from './fakeRail';
 
 const PAID: Progress = { state: 'paid', proof: { type: 'test' }, paidAtMs: 1_800_000_000_000 };
+const WAITING: Progress = { state: 'waiting', sendAgain: true };
 const never = () => new Promise<never>(() => {});
 
 let folder: ReturnType<typeof makeTemporaryFolder>;
@@ -79,7 +80,7 @@ describe('pay', () => {
   });
 
   it('asks again until the network has the payment', async () => {
-    rail.network = jest.fn(async () => PAID).mockResolvedValueOnce({ state: 'waiting' } as never).mockRejectedValueOnce(new Error('offline'));
+    rail.network = jest.fn(async () => PAID).mockResolvedValueOnce({ state: 'waiting', sendAgain: true } as never).mockRejectedValueOnce(new Error('offline'));
     const result = resultOf(pay('1'));
     await jest.advanceTimersByTimeAsync(6_000);
     expect(await result).toBe('Paid');
@@ -113,7 +114,24 @@ describe('pay', () => {
     rail.network = async () => PAID;
     const results = await Promise.all([resultOf(pay('1')), resultOf(pay('2'))]);
     expect(results).toEqual(['Paid', 'Paid']);
-    expect(rail.calls).toEqual(['sign 1', 'broadcast raw-1', 'progress tx-1', 'sign 2', 'broadcast raw-2', 'progress tx-2']);
+    expect(rail.calls.filter((call) => !call.startsWith('progress'))).toEqual(['sign 1', 'broadcast raw-1', 'sign 2', 'broadcast raw-2']);
+  });
+
+  it('does not wait for the result of an earlier payment', async () => {
+    rail = new FakeRail('usdt-test');
+    payer = new Payer(journal, [rail]);
+    rail.network = async ({ id }) => (id === 'tx-2' ? PAID : WAITING);
+    const first = resultOf(pay('1', 'usdt-test'));
+    const second = resultOf(pay('2', 'usdt-test'));
+    await settle();
+    expect(rail.calls).toContain('broadcast raw-2');
+    expect(await second).toBe('Paid');
+    // The first is still asked about by its own `pay` only.
+    rail.calls.length = 0;
+    expect(await resultOf(payer.lookUp('1'))).toBe('Pending');
+    expect(rail.calls).toEqual([]);
+    await jest.advanceTimersByTimeAsync(20_000);
+    expect(await first).toBe('Pending');
   });
 
   it('does not hold up another rail', async () => {
@@ -166,7 +184,7 @@ describe('pay', () => {
     await jest.advanceTimersByTimeAsync(20_000);
     expect(await open).toBe('Pending');
 
-    rail.network = async ({ id }) => (id === 'tx-2' ? PAID : { state: 'waiting' });
+    rail.network = async ({ id }) => (id === 'tx-2' ? PAID : WAITING);
     expect(await resultOf(pay('2', 'usdt-test'))).toBe('Paid');
     expect(journal.find('1')?.state).toBe('signed');
   });
@@ -298,7 +316,8 @@ describe('lookUp', () => {
     journal.saveSigned('1', { id: 'tx-1', raw: 'raw-1' });
     restartApp();
     expect(await resultOf(payer.lookUp('1'))).toBe('Pending');
-    expect(rail.calls).toEqual(['progress tx-1', 'broadcast raw-1']);
+    await settle();
+    expect(rail.calls).toEqual(['progress tx-1', 'progress tx-1', 'broadcast raw-1']);
     rail.network = async () => PAID;
     expect(await resultOf(payer.lookUp('1'))).toBe('Paid');
     expect(rail.countOf('sign 1')).toBe(0);
@@ -308,12 +327,25 @@ describe('lookUp', () => {
     await leaveSigned('1');
     jest.setSystemTime(journal.find('1')!.startedAtMs + LONGEST_COMPLETION_MS - 1);
     expect(await resultOf(payer.lookUp('1'))).toBe('Pending');
+    await settle();
     expect(rail.countOf('broadcast raw-1')).toBe(1);
     jest.setSystemTime(journal.find('1')!.startedAtMs + LONGEST_COMPLETION_MS);
     expect(await resultOf(payer.lookUp('1'))).toBe('Pending');
+    await settle();
     expect(rail.countOf('broadcast raw-1')).toBe(1);
     rail.network = async () => PAID;
     expect(await resultOf(payer.lookUp('1'))).toBe('Paid');
+  });
+
+  it.each([
+    ['the rail says no', async (): Promise<Progress> => ({ state: 'waiting', sendAgain: false })],
+    ['the network cannot say', async () => Promise.reject(new Error('offline'))],
+  ])('sends nothing again when %s', async (_, network) => {
+    await leaveSigned('1');
+    rail.network = network;
+    expect(await resultOf(payer.lookUp('1'))).toBe('Pending');
+    await settle();
+    expect(rail.countOf('broadcast raw-1')).toBe(0);
   });
 
   it('answers Pending when the network cannot be asked', async () => {
@@ -343,7 +375,35 @@ describe('with a send from the Send screen', () => {
     finishSend();
     await Promise.all([send, nextSend]);
     expect(await result).toBe('Paid');
-    expect(rail.calls).toEqual(['sign 1', 'broadcast raw-1', 'progress tx-1', 'next send']);
+    expect(rail.calls.filter((call) => !call.startsWith('progress'))).toEqual(['sign 1', 'broadcast raw-1', 'next send']);
+  });
+
+  it('keeps its turn until the broadcast has ended, also after pay has answered', async () => {
+    let finishBroadcast = () => {};
+    rail.broadcasting = () => new Promise((resolve) => (finishBroadcast = resolve));
+    const result = resultOf(pay('1'));
+    await jest.advanceTimersByTimeAsync(20_000);
+    expect(await result).toBe('Pending');
+    const nextSend = inSpendingTurn('bitcoin', async () => void rail.calls.push('next send'));
+    await settle();
+    expect(rail.calls).not.toContain('next send');
+    finishBroadcast();
+    await nextSend;
+    expect(rail.calls).toContain('next send');
+  });
+
+  it('does not send a payment again when that send took its coins', async () => {
+    await leaveSigned('1');
+    let finishSend = () => {};
+    const send = inSpendingTurn('bitcoin', () => new Promise<void>((resolve) => (finishSend = resolve)));
+    expect(await resultOf(payer.lookUp('1'))).toBe('Pending');
+    await settle();
+    expect(rail.countOf('broadcast raw-1')).toBe(0);
+    rail.network = async () => ({ state: 'waiting', sendAgain: false });
+    finishSend();
+    await send;
+    await settle();
+    expect(rail.calls).toEqual(['progress tx-1', 'progress tx-1']);
   });
 
   it('gives up after 20 seconds, and does not pay when that send ends later', async () => {
@@ -389,19 +449,23 @@ describe('time limits', () => {
   });
 
   it.each(['broadcasting', 'network'] as const)('pay answers within 20 seconds when %s hangs', async (step) => {
-    rail[step] = never;
+    let finish = (_: never) => {};
+    rail[step] = () => new Promise<never>((resolve) => (finish = resolve));
     const call = pay('1');
     expect(await timeOf(call)).toBeLessThanOrEqual(20_000);
     expect(await resultOf(call)).toBe('Pending');
+    // Or the broadcast would keep its turn in the tests after this one.
+    finish(undefined as never);
   });
 
-  it('a payment that waits for its turn answers before Paykit stops waiting', async () => {
+  it('a payment answers in time when the network cannot say how an earlier one stands', async () => {
     const first = resultOf(pay('1'));
     rail.network = never;
     const second = pay('2');
     const result = resultOf(second);
-    expect(await timeOf(second)).toBeLessThan(30_000);
+    expect(await timeOf(second)).toBe(8_000);
     expect(await result).toBe('NotSubmitted');
+    await jest.advanceTimersByTimeAsync(12_000);
     expect(await first).toBe('Pending');
   });
 
@@ -415,10 +479,13 @@ describe('time limits', () => {
 
   it('lookUp does not wait for the transaction to be sent again', async () => {
     await leaveSigned('1');
-    rail.broadcasting = never;
+    let finishBroadcast = () => {};
+    rail.broadcasting = () => new Promise((resolve) => (finishBroadcast = resolve));
     const call = payer.lookUp('1');
     expect(await timeOf(call)).toBe(0);
     expect(await resultOf(call)).toBe('Pending');
+    await settle();
     expect(rail.countOf('broadcast raw-1')).toBe(1);
+    finishBroadcast();
   });
 });

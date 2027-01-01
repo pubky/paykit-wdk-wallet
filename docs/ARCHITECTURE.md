@@ -166,7 +166,8 @@ them, and it signs no typed data except a payment proof
 Two transactions made at once can pick the same coins or the same nonce. So
 the Send screen, the faucet mint and Paykit's payments wait for each other in
 `spendingQueue.ts`, separately for each chain. A Paykit payment holds its turn
-for up to 20 seconds, and a send that was tapped meanwhile starts after it.
+while it is signed, saved and broadcast, but not while the app waits for its
+result. A send that was tapped meanwhile starts after that.
 
 The wait is limited: 30 seconds for the Send screen and the mint, 20 for a
 Paykit payment. After that the payment is given up and never starts, and the
@@ -194,7 +195,8 @@ because it may still go out. It keeps its turn until it ends.
 WDK's Bitcoin client reconnects only twice per session by default.
 `src/config/wdk.ts` makes it keep trying, one second after each close. A
 Bitcoin history read that hits a dropped connection is tried once more
-after 1.5 seconds (`electrumRetry.ts`). A send is never retried.
+after 1.5 seconds (`electrumRetry.ts`). So is signing a Bitcoin payment for
+Paykit, which sends nothing. A send is never retried.
 
 Balances and history keep their last values when a poll fails. The screen
 reports a failure only after two failed polls with nothing to show, or four
@@ -227,7 +229,8 @@ The [method's README](../src/paykit/method/README.md) has the details. In short:
 
 - **Sign, save, then broadcast.** The signed transaction is in the database
   before the network can see it. A repeat sends the same bytes, for 24 hours at
-  most.
+  most, and only when it can replace no other transaction of this wallet. The
+  `bitkit-regtest` build cannot always tell ([BITKIT-DEMO.md](BITKIT-DEMO.md)).
 - **Failed only when it is final.** A missing receipt never means failed. A
   reverted USD₮ transfer fails once its block is final, and a Bitcoin payment
   once another transaction that spends its coins has 6 confirmations.
@@ -277,7 +280,8 @@ failed read it waits as long as Paykit asks, then tries again.
 It settles open payments with `resumePayments`: after the first whole read of each
 start, and after the first one that follows a failed read. A new block brings no
 news on the feed, so while `payments()` lists an open payment the loop also does
-this after 30 seconds, then after pauses that double up to 10 minutes. It checks
+this after 30 seconds, then after pauses that double up to 10 minutes. A new
+open payment starts again with 30 seconds. It checks
 this between waits for the feed, which take up to 25 seconds, so a pause can be
 that much longer.
 

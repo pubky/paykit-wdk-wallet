@@ -16,34 +16,37 @@ type Transaction = {
 
 /** Whether a block or the mempool has the transaction. */
 export async function isTransactionKnown(txid: string): Promise<boolean> {
-  try {
-    const transaction = (await readEsplora(`/tx/${txid}`)) as Partial<Transaction> | null;
-    if (transaction?.txid !== txid) throw unexpected();
-    return true;
-  } catch (error) {
-    if (error instanceof HttpStatusError && error.status === 404) return false;
-    throw error;
-  }
+  const transaction = (await readUnlessMissing(`/tx/${txid}`)) as Partial<Transaction> | null | undefined;
+  if (transaction === undefined) return false;
+  if (transaction?.txid !== txid) throw unexpected();
+  return true;
 }
 
 /** A block this deep is not expected to be replaced any more. */
 const FINAL_CONFIRMATIONS = 6;
 
-/** Whether a transaction other than `txid` spent the output, in a block that is deep enough to last. Then `txid` can never confirm. */
-export async function isSpentForGoodByAnother({ txid: previous, vout }: Outpoint, txid: string): Promise<boolean> {
-  const answer = (await readEsplora(`/tx/${previous}/outspend/${vout}`)) as {
+/**
+ * Whether a transaction other than `txid` spent the output. "For good" means in
+ * a block that is deep enough to last: then `txid` can never confirm.
+ */
+export async function spentByAnother({ txid: previous, vout }: Outpoint, txid: string): Promise<'no' | 'for now' | 'for good' | 'unknown'> {
+  const answer = (await readUnlessMissing(`/tx/${previous}/outspend/${vout}`)) as {
     spent?: unknown;
     txid?: unknown;
     status?: { confirmed?: unknown; block_height?: unknown };
-  } | null;
+  } | null | undefined;
+  // The API of the bitkit-regtest build does not have this route. The payer still
+  // sends again there, or it never could, so it may replace another transaction.
+  if (answer === undefined) return 'unknown';
   if (typeof answer?.spent !== 'boolean') throw unexpected();
-  if (!answer.spent) return false;
+  if (!answer.spent) return 'no';
   if (typeof answer.txid !== 'string' || typeof answer.status?.confirmed !== 'boolean') throw unexpected();
-  if (answer.txid === txid || !answer.status.confirmed) return false;
+  if (answer.txid === txid) return 'no';
+  if (!answer.status.confirmed) return 'for now';
   const height = answer.status.block_height;
   const tip = await readEsplora('/blocks/tip/height');
   if (typeof height !== 'number' || typeof tip !== 'number') throw unexpected();
-  return tip - height + 1 >= FINAL_CONFIRMATIONS;
+  return tip - height + 1 >= FINAL_CONFIRMATIONS ? 'for good' : 'for now';
 }
 
 /** Whether a block or the mempool has any transaction of the address. */
@@ -115,6 +118,16 @@ async function countTransactions(address: string): Promise<{ confirmed: number; 
   const unconfirmed = answer?.mempool_stats?.tx_count;
   if (typeof confirmed !== 'number' || typeof unconfirmed !== 'number') throw unexpected();
   return { confirmed, unconfirmed };
+}
+
+/** Undefined when esplora answers 404. */
+async function readUnlessMissing(path: string): Promise<unknown> {
+  try {
+    return await readEsplora(path);
+  } catch (error) {
+    if (error instanceof HttpStatusError && error.status === 404) return undefined;
+    throw error;
+  }
 }
 
 function unexpected(): Error {

@@ -22,8 +22,9 @@ const LONGEST_FLUSH_PAUSE_MS = 60 * 60_000;
 
 /**
  * An open payment is looked up again after this long, then after twice as long
- * each time. The loop checks this only between waits for the feed, so a pause
- * can be one wait longer: on a quiet feed the first takes about 50 seconds.
+ * each time. A new open payment starts this again. The loop checks this only
+ * between waits for the feed, so a pause can be one wait longer: on a quiet feed
+ * the first takes about 50 seconds.
  */
 const FIRST_RESUME_PAUSE_MS = 30_000;
 const LONGEST_RESUME_PAUSE_MS = 10 * 60_000;
@@ -58,6 +59,8 @@ export class HostLoop {
   /** Resume after the next whole read, also when no payment is known to be open. */
   private resumeOwed = true;
   private readonly resumePause = new GrowingPause(FIRST_RESUME_PAUSE_MS, LONGEST_RESUME_PAUSE_MS);
+  /** The attempt IDs of the payments that were open at the last check. */
+  private openPayments: string[] = [];
   /** Settles when no call of the loop runs any more. */
   ended: Promise<void> = Promise.resolve();
 
@@ -173,8 +176,14 @@ export class HostLoop {
 
   /** Each resume goes through every payment that Paykit keeps, so only while one is open. True if it resumed. */
   private async resumeIfDue(): Promise<boolean> {
-    if (this.resumeOwed || !this.resumePause.isOver()) return false;
-    if (await this.hasOpenPayment()) {
+    if (this.resumeOwed || !(this.resumePause.isOver() || this.resumePause.hasGrown())) return false;
+    const before = this.openPayments;
+    this.openPayments = await this.findOpenPayments();
+    // A payment that stays open for ever must not slow down a new one.
+    const hasNew = this.openPayments.some((id) => !before.includes(id));
+    if (hasNew && this.resumePause.hasGrown()) this.resumePause.restart();
+    if (!this.resumePause.isOver()) return false;
+    if (this.openPayments.length > 0) {
       await this.resume();
       this.resumePause.grow();
       return true;
@@ -183,10 +192,12 @@ export class HostLoop {
     return false;
   }
 
-  private async hasOpenPayment(): Promise<boolean> {
+  private async findOpenPayments(): Promise<string[]> {
     // If the database failed or was closed, the loop's next call says so.
     const payments = await this.wallet.payments().catch(() => []);
-    return payments.some(({ stage }) => stage !== PaymentStage.Finished && stage !== PaymentStage.Abandoned);
+    return payments
+      .filter(({ stage }) => stage !== PaymentStage.Finished && stage !== PaymentStage.Abandoned)
+      .map(({ attemptId }) => attemptId);
   }
 
   // Neither waits for the flush: a contact that does not answer can hold it for a minute.
@@ -228,6 +239,10 @@ class GrowingPause {
 
   isOver(): boolean {
     return performance.now() >= this.endsAt;
+  }
+
+  hasGrown(): boolean {
+    return this.ms > this.firstMs;
   }
 
   /** Starts again with the first length. */

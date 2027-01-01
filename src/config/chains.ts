@@ -23,8 +23,10 @@ export const MUTINYNET_ELECTRUM = {
 /**
  * Bitcoin regtest on Bitkit's staging stack (Blocktank): the network a stock
  * Bitkit iOS Debug build uses. Blocks are mined on demand. This Electrum
- * server has a valid TLS certificate. The esplora API answers the same two
- * calls as Mutinynet's (see MUTINYNET_API).
+ * server has a valid TLS certificate. The esplora API has the fee rate and a
+ * transaction's status like Mutinynet's (see MUTINYNET_API), but answers 404 to
+ * `/tx/<txid>/outspend/<vout>` and `/address/<address>/txs/chain/<txid>`.
+ * docs/BITKIT-DEMO.md says what that means for payments.
  */
 export const BITKIT_REGTEST_ELECTRUM = {
   host: 'electrs.bitkit.stag0.blocktank.to',
