@@ -6,7 +6,7 @@ import { sentTransactions } from '../../../wallet/sentTransactions';
 import { inSpendingTurn } from '../../../wallet/spendingQueue';
 import { makeTemporaryFolder, openNodeDatabase, type NodeDatabase } from '../../store/__tests__/nodeDatabase';
 import { AttemptJournal } from '../attemptJournal';
-import { Payer } from '../payer';
+import { LONGEST_COMPLETION_MS, Payer } from '../payer';
 import type { Progress } from '../rail';
 import { FakeRail, paymentFor } from './fakeRail';
 
@@ -159,6 +159,18 @@ describe('pay', () => {
     expect(journal.find('1')?.state).toBe('paid');
   });
 
+  it('pays while an earlier payment is open when the rail allows it', async () => {
+    rail = new FakeRail('usdt-test');
+    payer = new Payer(journal, [rail]);
+    const open = resultOf(pay('1', 'usdt-test'));
+    await jest.advanceTimersByTimeAsync(20_000);
+    expect(await open).toBe('Pending');
+
+    rail.network = async ({ id }) => (id === 'tx-2' ? PAID : { state: 'waiting' });
+    expect(await resultOf(pay('2', 'usdt-test'))).toBe('Paid');
+    expect(journal.find('1')?.state).toBe('signed');
+  });
+
   it('answers NotSubmitted with the reason when it cannot sign', async () => {
     rail.signing = async () => {
       throw new MethodError.NotSubmitted({ reason: 'not enough money' });
@@ -292,6 +304,18 @@ describe('lookUp', () => {
     expect(rail.countOf('sign 1')).toBe(0);
   });
 
+  it('sends nothing again once the payment is older than the longest completion', async () => {
+    await leaveSigned('1');
+    jest.setSystemTime(journal.find('1')!.startedAtMs + LONGEST_COMPLETION_MS - 1);
+    expect(await resultOf(payer.lookUp('1'))).toBe('Pending');
+    expect(rail.countOf('broadcast raw-1')).toBe(1);
+    jest.setSystemTime(journal.find('1')!.startedAtMs + LONGEST_COMPLETION_MS);
+    expect(await resultOf(payer.lookUp('1'))).toBe('Pending');
+    expect(rail.countOf('broadcast raw-1')).toBe(1);
+    rail.network = async () => PAID;
+    expect(await resultOf(payer.lookUp('1'))).toBe('Paid');
+  });
+
   it('answers Pending when the network cannot be asked', async () => {
     await leaveSigned('1');
     rail.network = rail.broadcasting = async () => {
@@ -325,9 +349,12 @@ describe('with a send from the Send screen', () => {
   it('gives up after 20 seconds, and does not pay when that send ends later', async () => {
     let finishSend = () => {};
     const send = inSpendingTurn('bitcoin', () => new Promise<void>((resolve) => (finishSend = resolve)));
-    const result = resultOf(pay('1'));
+    const refused = expect(pay('1')).rejects.toMatchObject({
+      tag: 'NotSubmitted',
+      inner: { reason: 'another payment is still being sent' },
+    });
     await jest.advanceTimersByTimeAsync(20_000);
-    expect(await result).toBe('NotSubmitted');
+    await refused;
     finishSend();
     await send;
     await settle();

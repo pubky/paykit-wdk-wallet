@@ -53,7 +53,7 @@ export type EvmChainProfile = {
   readonly id: EvmChainId;
   /** The EIP-155 chain id: WDK's chain, and the payment proof's EIP-712 domain. */
   readonly chainId: number;
-  /** JSON-RPC URL that WDK, and the payment checks, read and send through. */
+  /** JSON-RPC URL that WDK, and the payment checks, read and send through. It must keep old receipts: payees check them later. */
   readonly rpc: string;
   /** The USD₮ token contract. */
   readonly usdtToken: string;

@@ -43,7 +43,12 @@ export const TESTNET4_ELECTRUM = {
 
 /** Ethereum Sepolia. */
 export const SEPOLIA_CHAIN_ID = 11155111;
-export const SEPOLIA_RPC = 'https://ethereum-sepolia-rpc.publicnode.com';
+/**
+ * Pick an RPC that keeps old receipts: a payee can check a payment long after
+ * it was made. This one had receipts that were 40 days old when checked on
+ * 2027-01-01. Some public RPCs drop them after a day or two.
+ */
+export const SEPOLIA_RPC = 'https://sepolia.gateway.tenderly.co';
 
 /** Aave's test USDT on Sepolia (6 decimals). Anyone can mint it through the Aave faucet. */
 export const SEPOLIA_USDT = '0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0';

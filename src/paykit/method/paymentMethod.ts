@@ -34,7 +34,7 @@ import { BitcoinRail } from './bitcoin/bitcoinRail';
 import { scriptOf } from './bitcoin/script';
 import { IssuedAddresses } from './issuedAddresses';
 import { notSubmitted } from './notSubmitted';
-import { Payer } from './payer';
+import { LONGEST_COMPLETION_MS, Payer } from './payer';
 import type { Payment, PaymentRail, ProofToCheck } from './rail';
 import { withTimeLimit } from './timeLimit';
 import { UsdtRail } from './usdt/usdtRail';
@@ -64,7 +64,7 @@ export class WdkPaymentMethod implements PaymentMethod {
     history: true,
     historyRetentionMs: undefined,
     historySurvivesRestore: false,
-    longestCompletionMs: 24n * HOUR_MS,
+    longestCompletionMs: BigInt(LONGEST_COMPLETION_MS),
     // A block can be dated up to two hours before it was made.
     paymentTimeToleranceMs: 2n * HOUR_MS,
   });

@@ -8,7 +8,7 @@ import { createSerialQueue } from '../../serialQueue';
 import { getHighestIssuedAddress, saveHighestIssuedAddress } from '../../settings/appSettings';
 import type { SqlDatabase } from '../store';
 // Not from ../store: that loads expo-sqlite, which unit tests do not have.
-import { withStorageErrors } from '../store/storageErrors';
+import { outsideTransaction } from '../store/transaction';
 
 /** What an address is given out in: one Payment Request, or one version of a Private Payment List. */
 export type AddressPurpose = 'request' | 'list';
@@ -32,6 +32,9 @@ const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS issued_addresses (
   issued_at INTEGER NOT NULL
 )`;
 
+/** How many unused addresses in a row end the search for the used ones. */
+const GAP = 20;
+
 export class IssuedAddresses {
   private readonly inTurn = createSerialQueue();
 
@@ -39,7 +42,7 @@ export class IssuedAddresses {
     private readonly database: SqlDatabase,
     private readonly source: AddressSource,
   ) {
-    withStorageErrors(() => database.exec(CREATE_TABLE));
+    outsideTransaction(database, () => database.exec(CREATE_TABLE));
   }
 
   /**
@@ -49,10 +52,11 @@ export class IssuedAddresses {
   issue(payer: string, purpose: AddressPurpose): Promise<string> {
     return this.inTurn(async () => {
       const spendingAddress = await this.source.addressAt(0);
+      // After a reinstall the phone has no record of the addresses it gave out. The chain shows the paid ones.
+      let accountIndex = this.highestIndex(spendingAddress) || (await this.highestUsedIndex());
       for (;;) {
-        const accountIndex = this.highestIndex(spendingAddress) + 1;
+        accountIndex += 1;
         const address = await this.source.addressAt(accountIndex);
-        // After a reinstall the phone has no record of the addresses it gave out. The chain shows the paid ones.
         const used = await this.source.hasTransactions(address);
         // Before the record: a crash in between only skips an address.
         saveHighestIssuedAddress(spendingAddress, accountIndex);
@@ -65,7 +69,7 @@ export class IssuedAddresses {
 
   /** Whether the address with this output script was given to `payer` in a Private Payment List. */
   wasGivenInList(payer: string, script: string): boolean {
-    const row = withStorageErrors(() =>
+    const row = outsideTransaction(this.database, () =>
       this.database.get(`SELECT 1 FROM issued_addresses WHERE script = ? AND payer = ? AND purpose = 'list'`, [script, payer]),
     );
     return row !== undefined;
@@ -73,15 +77,24 @@ export class IssuedAddresses {
 
   /** Account 0 is the spending account, so the first address is that of account 1. */
   private highestIndex(spendingAddress: string): number {
-    const row = withStorageErrors(() =>
+    const row = outsideTransaction(this.database, () =>
       this.database.get<{ highest: number | null }>('SELECT MAX(account_index) AS highest FROM issued_addresses'),
     );
     return Math.max(row?.highest ?? 0, getHighestIssuedAddress(spendingAddress));
   }
 
+  /** 0 when the chain knows none of the first addresses. */
+  private async highestUsedIndex(): Promise<number> {
+    let highest = 0;
+    for (let index = 1; index <= highest + GAP; index += 1) {
+      if (await this.source.hasTransactions(await this.source.addressAt(index))) highest = index;
+    }
+    return highest;
+  }
+
   private record(accountIndex: number, address: string, payer: string, purpose: AddressPurpose): void {
     const script = this.source.scriptOf(address);
-    withStorageErrors(() =>
+    outsideTransaction(this.database, () =>
       this.database.run(
         'INSERT INTO issued_addresses (account_index, script, address, payer, purpose, issued_at) VALUES (?, ?, ?, ?, ?, ?)',
         [accountIndex, script, address, payer, purpose, Date.now()],

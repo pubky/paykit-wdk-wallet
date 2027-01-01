@@ -3,7 +3,6 @@ import {
   SEPOLIA_BLOCKSCOUT_API,
   SEPOLIA_ETH_FAUCET_URL,
   SEPOLIA_EXPLORER,
-  SEPOLIA_RPC,
 } from '../chains';
 import { AAVE_FAUCET_FUNDING, EVM_CHAIN, evmChainFromEnv } from '../evmChain';
 import { withEvmChain } from './withEnv';
@@ -17,7 +16,8 @@ describe('evmChainFromEnv', () => {
       expect(evmChainFromEnv(value)).toEqual({
         id: 'sepolia',
         chainId: 11155111,
-        rpc: SEPOLIA_RPC,
+        // It keeps old receipts. Check that before you change it.
+        rpc: 'https://sepolia.gateway.tenderly.co',
         usdtToken: '0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0',
         explorer: SEPOLIA_EXPLORER,
         activityApi: SEPOLIA_BLOCKSCOUT_API,

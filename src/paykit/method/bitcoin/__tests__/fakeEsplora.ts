@@ -11,12 +11,14 @@ export class FakeEsplora {
   readonly answers = new Map<string, unknown>();
   readonly asked: string[] = [];
   reachable = true;
+  tipHeight = 0;
 
   install(): void {
     jest.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
       const path = String(url).replace(/^https:\/\/[^/]+\/api/, '');
       this.asked.push(path);
       if (!this.reachable) throw new TypeError('Network request failed');
+      if (path === '/blocks/tip/height') return Response.json(this.tipHeight);
       const answer = this.answers.get(path) ?? 404;
       return typeof answer === 'number' ? new Response(null, { status: answer }) : Response.json(answer);
     });

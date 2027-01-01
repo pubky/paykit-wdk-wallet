@@ -1,6 +1,7 @@
 import { StorageError, StorageError_Tags, WalletScopes } from '@synonymdev/react-native-paykit';
 
 import { makeTemporaryFolder, openNodeDatabase } from '../../store/__tests__/nodeDatabase';
+import { leaveTransactionOpen } from '../../store/__tests__/openTransaction';
 import { EnrolmentRecords, type EnrolmentRecord } from '../enrolmentRecord';
 
 const PREPARED: EnrolmentRecord = {
@@ -62,4 +63,14 @@ it('reports a failed write as a storage error', () => {
     failure = error;
   }
   expect(StorageError.instanceOf(failure) && failure.tag).toBe(StorageError_Tags.Full);
+});
+
+it('saves nothing inside a transaction that Paykit’s store could not end', () => {
+  const database = openNodeDatabase(':memory:');
+  const records = new EnrolmentRecords(database);
+  const { rollbackWorks } = leaveTransactionOpen(database);
+  expect(() => records.save(PREPARED)).toThrow(StorageError.Unavailable);
+  rollbackWorks();
+  records.save(PREPARED);
+  expect(() => database.exec('ROLLBACK')).toThrow('no transaction is active');
 });

@@ -38,7 +38,7 @@ let node: FakeEvmNode;
 
 beforeEach(() => {
   node = new FakeEvmNode();
-  node.nonces = { pending: NONCE, finalized: NONCE };
+  node.nonce = NONCE;
   node.install();
   mockCall.mockReset().mockImplementation(callAccount);
 });
@@ -160,42 +160,34 @@ describe('progress', () => {
     expect(await rail.verify(check)).toBe(progress.paidAtMs);
   });
 
-  it('fails when the transaction reverted', async () => {
+  it('fails when the transaction reverted, once its block is final', async () => {
     mine(signed, { status: '0x0', logs: [] });
+    node.finalized = Number(BLOCK_NUMBER) - 1;
+    expect(await rail.progress(payment, signed)).toEqual({ state: 'waiting' });
+    node.finalized += 1;
     expect(await rail.progress(payment, signed)).toEqual({ state: 'failed' });
   });
 
   it.each(['0x1', '0x0'])('waits while a reorganization has removed the block (status %s)', async (status) => {
     mine(signed, { status });
-    node.nonces.finalized = NONCE + 1;
+    node.finalized = Number(BLOCK_NUMBER);
     node.chain.blocks[BLOCK_NUMBER] = { ...BLOCK, hash: `0x${'b'.repeat(64)}` };
     expect(await rail.progress(payment, signed)).toEqual({ state: 'waiting' });
     node.chain.blocks[BLOCK_NUMBER] = undefined;
     expect(await rail.progress(payment, signed)).toEqual({ state: 'waiting' });
   });
 
-  it('fails without a receipt only when another transaction with the nonce is final', async () => {
-    node.nonces = { pending: NONCE + 1, finalized: NONCE };
-    expect(await rail.progress(payment, signed)).toEqual({ state: 'waiting' });
-    node.nonces.finalized = NONCE + 1;
-    expect(await rail.progress(payment, signed)).toEqual({ state: 'failed' });
-  });
-
-  it('does not take its own final transaction for a replacement', async () => {
-    node.nonces.finalized = NONCE + 1;
-    mine(signed);
-    const receipt = node.chain.receipts[signed.id];
-    let asked = 0;
-    // The first answer comes from a node that is behind.
-    node.answers.eth_getTransactionReceipt = () => (asked++ === 0 ? null : receipt);
+  it('waits without a receipt, also when the nonce was used long ago: the node may have dropped it', async () => {
+    node.answers.eth_getTransactionCount = () => `0x${(NONCE + 1).toString(16)}`;
+    node.finalized = Number(BLOCK_NUMBER) + 1_000_000;
     expect(await rail.progress(payment, signed)).toEqual({ state: 'waiting' });
   });
 
-  it('cannot say when the node is on another chain or finalized is unknown', async () => {
-    node.answers.eth_getTransactionCount = () => { throw rpcError('unknown block'); };
-    await expect(rail.progress(payment, signed)).rejects.toThrow('unknown block');
+  it('cannot say when the node is on another chain or knows no finalized block', async () => {
+    mine(signed, { status: '0x0', logs: [] });
+    node.answers.eth_getBlockByNumber = ([tag]) => (tag === 'finalized' ? null : BLOCK);
+    await expect(rail.progress(payment, signed)).rejects.toThrow('cannot be read');
     node.chain.chain_id = '0x1';
-    node.nonces.finalized = NONCE + 1;
     await expect(rail.progress(payment, signed)).rejects.toThrow('another chain');
   });
 

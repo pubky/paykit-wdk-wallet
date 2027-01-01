@@ -35,6 +35,7 @@ function signedTransaction(...outputs: { address: string; amount: bigint }[]): s
   return transaction.hex;
 }
 
+const statusOf = (coin: (typeof coins)[number]) => `/tx/${coin.txid}/status`;
 const change = { address: wallet.address!, amount: 89_000n };
 const payment: Payment = {
   attemptId: '1',
@@ -51,6 +52,7 @@ let esplora: FakeEsplora;
 beforeEach(() => {
   esplora = new FakeEsplora();
   esplora.answers.set('/v1/fees/recommended', { fastestFee: 3 });
+  for (const coin of coins) esplora.answers.set(statusOf(coin), { confirmed: true });
   esplora.install();
   wdkSign.mockReset().mockResolvedValue(signedTransaction(change, { address: PAYEE, amount: 10_000n }));
   wdkSend.mockReset().mockResolvedValue();
@@ -81,12 +83,34 @@ describe('sign', () => {
     expect(wdkSend).not.toHaveBeenCalled();
   });
 
-  it('lets WDK choose the rate when esplora gives none', async () => {
+  it('never lets WDK choose the rate', async () => {
     esplora.answers.delete('/v1/fees/recommended');
-    await rail.sign(payment);
+    expect(await refusal()).toBe('the network fee is not known now');
     esplora.reachable = false;
-    await rail.sign(payment);
-    expect(wdkSign.mock.calls.map(([transaction]) => transaction.feeRate)).toEqual([undefined, undefined]);
+    expect(await refusal()).toBe('the network fee is not known now');
+    expect(wdkSign).not.toHaveBeenCalled();
+  });
+
+  it('refuses to spend a coin that is not confirmed', async () => {
+    esplora.answers.set(statusOf(coins[1]!), { confirmed: false });
+    expect(await refusal()).toBe('wait until your last transaction is confirmed');
+  });
+
+  it.each([
+    ['is unknown', 404],
+    ['cannot be read', {}],
+  ])('refuses to spend a coin whose status %s', async (_, answer) => {
+    esplora.answers.set(statusOf(coins[1]!), answer);
+    expect(await refusal()).toBe('the coins of this wallet cannot be checked now');
+  });
+
+  it('refuses when the connection is lost before the coins are checked', async () => {
+    const raw = signedTransaction(change, { address: PAYEE, amount: 10_000n });
+    wdkSign.mockImplementation(async () => {
+      esplora.reachable = false;
+      return raw;
+    });
+    expect(await refusal()).toBe('the coins of this wallet cannot be checked now');
   });
 
   it('refuses an absurd rate', async () => {
@@ -114,7 +138,12 @@ it('broadcasts the bytes that were signed', async () => {
 
 describe('progress', () => {
   const outspend = (coin: (typeof coins)[number]) => `/tx/${coin.txid}/outspend/${coin.index}`;
-  const spentBy = (txid: string, confirmed: boolean) => ({ spent: true, txid, vin: 0, status: { confirmed } });
+  const spentBy = (txid: string, confirmed: boolean) => ({
+    spent: true,
+    txid,
+    vin: 0,
+    status: confirmed ? { confirmed, block_height: 100 } : { confirmed },
+  });
   const progress = async () => rail.progress(payment, await rail.sign(payment));
 
   beforeEach(() => {
@@ -137,8 +166,11 @@ describe('progress', () => {
     expect((await rail.sign(payment)).raw).toContain(`${'a'.repeat(62)}01`);
   });
 
-  it('failed when a confirmed transaction spent one of its coins', async () => {
+  it('failed when a transaction with 6 confirmations spent one of its coins', async () => {
     esplora.answers.set(outspend(coins[1]!), spentBy(OTHER_TXID, true));
+    esplora.tipHeight = 104;
+    expect(await progress()).toEqual({ state: 'waiting' });
+    esplora.tipHeight = 105;
     expect(await progress()).toEqual({ state: 'failed' });
   });
 
@@ -150,6 +182,7 @@ describe('progress', () => {
   it('does not take itself for another transaction', async () => {
     const { id } = await rail.sign(payment);
     esplora.answers.set(outspend(coins[0]!), spentBy(id, true));
+    esplora.tipHeight = 200;
     expect(await progress()).toEqual({ state: 'waiting' });
   });
 

@@ -29,6 +29,10 @@ Set `useSQLCipher` for the `expo-sqlite` plugin in `app.json`, and keep the
 - **Errors say what happened.** `Full`, `Corrupt`, `Unavailable` and `Other`
   mean that nothing was applied. `Unknown` means that the store cannot tell.
   Close and reopen the database after `Unknown`.
+- **Nothing runs inside a transaction that could not end.** If a COMMIT and its
+  ROLLBACK both fail, the next call ends the transaction first, or throws
+  `Unavailable`. If your app has tables of its own in this database, wrap each
+  read and write in `outsideTransaction` (`transaction.ts`).
 - **Reads cost what they return.** `scan` uses a range of the primary key.
 
 ## Opening

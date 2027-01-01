@@ -21,7 +21,7 @@ Sepolia. Any other value stops the app at launch.
 | | Default (Sepolia) | `arbitrum-fork` |
 |---|---|---|
 | Chain id | `11155111` | `42161` |
-| RPC | `https://ethereum-sepolia-rpc.publicnode.com` | `http://127.0.0.1:18545` (Anvil) |
+| RPC | `https://sepolia.gateway.tenderly.co` | `http://127.0.0.1:18545` (Anvil) |
 | USD₮ token | Aave test USDT `0xaA8E…33D0` | USD₮0 `0xfd08…cbb9` |
 | Explorer links | Sepolia Etherscan | none |
 | Activity history | Blockscout Sepolia | none |

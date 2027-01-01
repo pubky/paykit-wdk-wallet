@@ -116,6 +116,7 @@ export class HostLoop {
 
   private async readAll(signal: AbortSignal): Promise<void> {
     let report;
+    let resumed = false;
     do {
       report = await this.wallet.receive();
     } while (report.more && !report.stopped && !signal.aborted);
@@ -126,8 +127,9 @@ export class HostLoop {
         if (this.resumeOwed) {
           await this.resume();
           this.resumePause.restart();
+          resumed = true;
         } else {
-          await this.resumeIfDue();
+          resumed = await this.resumeIfDue();
         }
       }
     }
@@ -135,7 +137,7 @@ export class HostLoop {
     // Reading can queue messages. Without news there is nothing to send, and
     // each flush asks every contact that could not be reached again.
     const position = `${report.generation}:${report.sequence}`;
-    if (position !== this.flushedAt) {
+    if (resumed || position !== this.flushedAt) {
       this.flushedAt = position;
       this.flushNow();
     } else {
@@ -152,33 +154,33 @@ export class HostLoop {
       const wake = await this.wallet.feedWait(FEED_WAIT_SECONDS, { signal });
       if (wake !== FeedWake.Quiet) return;
       // A new block brings no news on the feed.
-      await this.resumeIfDue();
-      this.flushIfDue();
+      if (await this.resumeIfDue()) this.flushNow();
+      else this.flushIfDue();
     }
   }
 
   /**
    * Paykit asks the payment method about each open payment, and sends the proof
    * of one that is settled. It repeats no payment before the feed was read to its
-   * end. Like a read, this runs to its end when the loop stops.
+   * end. Like a read, this runs to its end when the loop stops. It sends no
+   * message that was queued before, so flush after it.
    */
   private async resume(): Promise<void> {
     this.resumeOwed = false;
     // The next one tries again. If the wallet was closed, the loop's next call says so.
     await this.wallet.resumePayments().catch(() => {});
-    // It sends no message that was queued before, so a flush is due.
-    this.flushPause.end();
   }
 
-  /** Each resume goes through every payment that Paykit keeps, so only while one is open. */
-  private async resumeIfDue(): Promise<void> {
-    if (this.resumeOwed || !this.resumePause.isOver()) return;
+  /** Each resume goes through every payment that Paykit keeps, so only while one is open. True if it resumed. */
+  private async resumeIfDue(): Promise<boolean> {
+    if (this.resumeOwed || !this.resumePause.isOver()) return false;
     if (await this.hasOpenPayment()) {
       await this.resume();
       this.resumePause.grow();
-    } else {
-      this.resumePause.restart();
+      return true;
     }
+    this.resumePause.restart();
+    return false;
   }
 
   private async hasOpenPayment(): Promise<boolean> {
@@ -236,11 +238,6 @@ class GrowingPause {
   /** Starts again, twice as long as the last time. */
   grow(): void {
     this.start(Math.min(this.ms * 2, this.longestMs));
-  }
-
-  /** Ends the pause now. The next `grow` still doubles its length. */
-  end(): void {
-    this.endsAt = 0;
   }
 
   private start(ms: number): void {

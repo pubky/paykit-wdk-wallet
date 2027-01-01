@@ -49,7 +49,7 @@ export class EvmRpc {
     if ((await this.quantity('eth_chainId')) !== BigInt(this.chainId)) throw new Error('The node is on another chain');
   }
 
-  /** Undefined when the node knows no mined transaction with this hash. */
+  /** Undefined when the node has none. It may have dropped an old one, so that does not mean "never mined". */
   async receipt(transactionHash: string): Promise<Receipt | undefined> {
     const result = await this.call('eth_getTransactionReceipt', [transactionHash]);
     return result === null ? undefined : readReceipt(result, transactionHash);
@@ -61,9 +61,15 @@ export class EvmRpc {
     return result === null ? undefined : readBlock(result);
   }
 
-  /** How many transactions the account has made, which is its next nonce. */
-  async transactionCount(address: string, at: 'pending' | 'finalized'): Promise<number> {
-    return Number(await this.quantity('eth_getTransactionCount', [address, at]));
+  /** The height of the newest block that no reorganization can remove. */
+  async finalizedHeight(): Promise<bigint> {
+    const block = (await this.call('eth_getBlockByNumber', ['finalized', false])) as { number?: unknown } | null;
+    return readQuantity(block?.number);
+  }
+
+  /** The nonce of the account's next transaction, after those that the node has pending. */
+  async nextNonce(address: string): Promise<number> {
+    return Number(await this.quantity('eth_getTransactionCount', [address, 'pending']));
   }
 
   /** In wei. */

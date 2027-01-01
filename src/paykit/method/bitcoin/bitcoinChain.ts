@@ -26,17 +26,24 @@ export async function isTransactionKnown(txid: string): Promise<boolean> {
   }
 }
 
-/** Whether a confirmed transaction other than `txid` spent the output. Then `txid` can never confirm. */
-export async function isSpentByAnother({ txid: previous, vout }: Outpoint, txid: string): Promise<boolean> {
+/** A block this deep is not expected to be replaced any more. */
+const FINAL_CONFIRMATIONS = 6;
+
+/** Whether a transaction other than `txid` spent the output, in a block that is deep enough to last. Then `txid` can never confirm. */
+export async function isSpentForGoodByAnother({ txid: previous, vout }: Outpoint, txid: string): Promise<boolean> {
   const answer = (await readEsplora(`/tx/${previous}/outspend/${vout}`)) as {
     spent?: unknown;
     txid?: unknown;
-    status?: { confirmed?: unknown };
+    status?: { confirmed?: unknown; block_height?: unknown };
   } | null;
   if (typeof answer?.spent !== 'boolean') throw unexpected();
   if (!answer.spent) return false;
   if (typeof answer.txid !== 'string' || typeof answer.status?.confirmed !== 'boolean') throw unexpected();
-  return answer.txid !== txid && answer.status.confirmed;
+  if (answer.txid === txid || !answer.status.confirmed) return false;
+  const height = answer.status.block_height;
+  const tip = await readEsplora('/blocks/tip/height');
+  if (typeof height !== 'number' || typeof tip !== 'number') throw unexpected();
+  return tip - height + 1 >= FINAL_CONFIRMATIONS;
 }
 
 /** Whether a block or the mempool has any transaction of the address. */

@@ -1,6 +1,7 @@
 import { StorageError } from '@synonymdev/react-native-paykit';
 
 import { makeTemporaryFolder, openNodeDatabase } from '../../store/__tests__/nodeDatabase';
+import { leaveTransactionOpen } from '../../store/__tests__/openTransaction';
 import { AttemptJournal } from '../attemptJournal';
 import { paymentFor } from './fakeRail';
 
@@ -11,6 +12,7 @@ const newJournal = () => new AttemptJournal(openNodeDatabase(':memory:'));
 
 it('keeps every field, also after the database was closed', () => {
   const folder = makeTemporaryFolder();
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(1_790_000_000_000);
   try {
     const path = `${folder.path}/test.db`;
     const first = openNodeDatabase(path);
@@ -25,12 +27,13 @@ it('keeps every field, also after the database was closed', () => {
 
     const second = openNodeDatabase(path);
     const reopened = new AttemptJournal(second);
-    expect(reopened.find('1')).toEqual({ payment: paymentFor('1'), state: 'started' });
-    expect(reopened.find('2')).toEqual({ payment: paymentFor('2'), state: 'signed', signed: SIGNED });
-    expect(reopened.find('3')).toEqual({ payment: paymentFor('3'), state: 'paid', proof: PROOF, paidAtMs: 1_800_000_000_000 });
+    expect(reopened.find('1')).toEqual({ payment: paymentFor('1'), startedAtMs: 1_790_000_000_000, state: 'started' });
+    expect(reopened.find('2')).toEqual({ payment: paymentFor('2'), startedAtMs: 1_790_000_000_000, state: 'signed', signed: SIGNED });
+    expect(reopened.find('3')).toEqual({ payment: paymentFor('3'), startedAtMs: 1_790_000_000_000, state: 'paid', proof: PROOF, paidAtMs: 1_800_000_000_000 });
     expect(reopened.find('4')).toBeUndefined();
     second.close();
   } finally {
+    clock.mockRestore();
     folder.remove();
   }
 });
@@ -89,4 +92,19 @@ it('reports a failed write as a storage error', () => {
     throw new Error('database or disk is full');
   };
   expect(() => journal.start(paymentFor('1'))).toThrow(StorageError.Full);
+});
+
+it('writes and reads nothing inside a transaction that Paykit’s store could not end', () => {
+  const database = openNodeDatabase(':memory:');
+  const journal = new AttemptJournal(database);
+  journal.start(paymentFor('1'));
+  const { rollbackWorks } = leaveTransactionOpen(database);
+  expect(() => journal.saveSigned('1', SIGNED)).toThrow(StorageError.Unavailable);
+  expect(() => journal.find('1')).toThrow(StorageError.Unavailable);
+
+  rollbackWorks();
+  journal.saveSigned('1', SIGNED);
+  // Nothing is left that could undo the write.
+  expect(() => database.exec('ROLLBACK')).toThrow('no transaction is active');
+  expect(journal.find('1')?.state).toBe('signed');
 });

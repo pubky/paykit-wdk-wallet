@@ -17,7 +17,9 @@ type Answer = (params: unknown[]) => unknown;
 
 export class FakeEvmNode {
   chain: FakeChain = { chain_id: '0xa4b1', blocks: {}, receipts: {} };
-  nonces = { pending: 0, finalized: 0 };
+  nonce = 0;
+  /** The height of the `finalized` block. */
+  finalized = 0;
   baseFee = 10n ** 9n;
   /** 1 ETH. */
   balance = 10n ** 18n;
@@ -53,9 +55,10 @@ export class FakeEvmNode {
         return this.chain.receipts[first] ?? null;
       case 'eth_getBlockByNumber':
         if (first === 'latest') return { hash: `0x${'e'.repeat(64)}`, timestamp: '0x1', baseFeePerGas: hex(this.baseFee) };
+        if (first === 'finalized') return { number: hex(this.finalized) };
         return this.chain.blocks[first] ?? null;
       case 'eth_getTransactionCount':
-        return hex(this.nonces[params[1] as 'pending' | 'finalized']);
+        return hex(this.nonce);
       case 'eth_getBalance':
         return hex(this.balance);
       case 'eth_estimateGas':

@@ -27,13 +27,13 @@ export function addressAt(network: typeof BTC_NETWORK | typeof EVM_NETWORK, acco
   return callForText(network, accountIndex, 'getAddress');
 }
 
-/** The raw transaction as hex. `feeRate` is in sats per vbyte; without it WDK estimates one. */
-export function signBitcoinTransaction(transaction: { to: string; value: bigint; feeRate?: bigint }): Promise<string> {
+/** The raw transaction as hex. `feeRate` is in sats per vbyte. */
+export function signBitcoinTransaction(transaction: { to: string; value: bigint; feeRate: bigint }): Promise<string> {
   const { to, value, feeRate } = transaction;
   return callForText(BTC_NETWORK, SPENDING_ACCOUNT, 'signTransaction', {
     to,
     value: value.toString(),
-    feeRate: feeRate === undefined ? undefined : Number(feeRate),
+    feeRate: Number(feeRate),
   });
 }
 

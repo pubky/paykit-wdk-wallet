@@ -48,6 +48,8 @@ export interface PaymentRail {
   readonly asset: 'btc' | 'usdt';
   /** True when a proof shows which pubky paid. */
   readonly statesPayer: boolean;
+  /** True when a new payment is refused while an earlier one of this rail is open. */
+  readonly waitsForEarlier: boolean;
 
   /** The address in its normal form, or undefined if this rail cannot pay the payload. */
   readAddress(payload: string): string | undefined;

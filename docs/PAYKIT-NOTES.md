@@ -101,8 +101,20 @@ is easy to get wrong:
 - **Save the signed transaction before you send it.** WDK's `sendTransaction` and
   `transfer` sign and send in one step. If the app stops in between, nobody
   knows whether it paid. Use `signTransaction` first.
+- **A missing receipt proves nothing.** Nodes drop old receipts. A public Sepolia
+  RPC dropped them after about 1.5 days, so a payment that had succeeded looked
+  replaced. Without a receipt, answer `Pending`.
+- **Pick an RPC that keeps old receipts**, because payees check them later.
+  `https://sepolia.gateway.tenderly.co` had receipts that were 40 days old on
+  1 January 2027.
+- **Answer `Failed` only when it is final.** A reorganization can undo a reverted
+  transaction, and also the one that spent your coins.
+- **Do not share Paykit's database connection without care.** If a COMMIT and its
+  ROLLBACK both fail, your next write lands in the open transaction, and is
+  undone with it later.
 - **WDK fills in nothing when it only signs for an EVM chain.** Nonce, gas limit
   and both fees are yours to set.
+- **Give WDK a Bitcoin fee rate.** Without one it chooses its own, with no limit.
 - **WDK has no time limit, and no API outside React.** The hooks call
   `AccountService`, which the package does not export. `wdkAccounts.ts` imports
   it by path.

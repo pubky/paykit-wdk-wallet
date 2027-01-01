@@ -219,6 +219,17 @@ describe('without news', () => {
     expect(await quietMinutes(wallet, 3)).toEqual([1, 3]);
   });
 
+  it('starts again with the short pause after each resume', async () => {
+    const { wallet } = await setUpWaiting();
+    wallet.stages = [PaymentStage.Paying];
+    // The payment is resumed after 30 seconds, then after 1, 2 and 4 minutes more.
+    await quietMinutes(wallet, 8);
+    expect(wallet.count('resumePayments')).toBe(4);
+    wallet.stages = [PaymentStage.Finished];
+    // The last resume was 30 seconds ago.
+    expect(await quietMinutes(wallet, 8)).toEqual([1, 3, 7]);
+  });
+
   it('also flushes when it is due after a read', async () => {
     const { wallet } = await setUpWaiting();
     await jest.advanceTimersByTimeAsync(MINUTE);

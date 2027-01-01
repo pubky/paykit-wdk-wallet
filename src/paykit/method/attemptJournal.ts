@@ -10,10 +10,10 @@
 // and these payments must be lost or kept together.
 import type { SqlDatabase, SqlValue } from '../store';
 // Not from ../store: that loads expo-sqlite, which unit tests do not have.
-import { withStorageErrors } from '../store/storageErrors';
+import { outsideTransaction } from '../store/transaction';
 import type { Payment, SignedTransaction } from './rail';
 
-export type Attempt = { payment: Payment } & (
+export type Attempt = { payment: Payment; startedAtMs: number } & (
   | { state: 'started' }
   | { state: 'signed'; signed: SignedTransaction }
   | { state: 'paid'; proof: Record<string, string>; paidAtMs: number | undefined }
@@ -32,6 +32,7 @@ type Row = {
   raw_tx: string | null;
   proof: string | null;
   paid_at: number | null;
+  created_at: number;
 };
 
 // `amount` is text: a bigint can be larger than SQLite's integers.
@@ -52,7 +53,7 @@ const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS payment_attempts (
 
 export class AttemptJournal {
   constructor(private readonly database: SqlDatabase) {
-    withStorageErrors(() => database.exec(CREATE_TABLE));
+    outsideTransaction(database, () => database.exec(CREATE_TABLE));
   }
 
   find(attemptId: string): Attempt | undefined {
@@ -105,11 +106,13 @@ export class AttemptJournal {
   }
 
   private read(where: string, params: SqlValue[] = []): Attempt[] {
-    return withStorageErrors(() => this.database.all<Row>(`SELECT * FROM payment_attempts ${where}`, params).map(attemptFrom));
+    return outsideTransaction(this.database, () =>
+      this.database.all<Row>(`SELECT * FROM payment_attempts ${where}`, params).map(attemptFrom),
+    );
   }
 
   private write(sql: string, params: SqlValue[]): void {
-    withStorageErrors(() => this.database.run(sql, params));
+    outsideTransaction(this.database, () => this.database.run(sql, params));
   }
 }
 
@@ -122,12 +125,13 @@ function attemptFrom(row: Row): Attempt {
     address: row.address,
     amount: BigInt(row.amount),
   };
+  const startedAtMs = row.created_at;
   switch (row.state) {
     case 'signed':
-      return { payment, state: 'signed', signed: { id: row.tx_id!, raw: row.raw_tx! } };
+      return { payment, startedAtMs, state: 'signed', signed: { id: row.tx_id!, raw: row.raw_tx! } };
     case 'paid':
-      return { payment, state: 'paid', proof: JSON.parse(row.proof!), paidAtMs: row.paid_at ?? undefined };
+      return { payment, startedAtMs, state: 'paid', proof: JSON.parse(row.proof!), paidAtMs: row.paid_at ?? undefined };
     default:
-      return { payment, state: row.state };
+      return { payment, startedAtMs, state: row.state };
   }
 }

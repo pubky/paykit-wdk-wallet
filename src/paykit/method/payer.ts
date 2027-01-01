@@ -11,12 +11,18 @@ import { MethodError, MethodOutcome } from '@synonymdev/react-native-paykit';
 
 import { ASSETS } from '../../wallet/assets';
 import { recordOutgoingSend } from '../../wallet/sentTransactions';
-import { inSpendingTurn } from '../../wallet/spendingQueue';
+import { inSpendingTurn, StillSendingError } from '../../wallet/spendingQueue';
 import { copyToBuffer } from '../store/copyToBuffer';
 import type { Attempt, AttemptJournal } from './attemptJournal';
 import { notSubmitted } from './notSubmitted';
 import type { Payment, PaymentRail, SignedTransaction } from './rail';
 import { withTimeLimit } from './timeLimit';
+
+/**
+ * After this long Paykit no longer expects a payment to complete, so the saved
+ * transaction is not sent again.
+ */
+export const LONGEST_COMPLETION_MS = 24 * 60 * 60 * 1000;
 
 /** Paykit waits 30 seconds for `pay`, and 10 for a lookup. */
 const PAY_LIMIT_MS = 20_000;
@@ -53,7 +59,7 @@ export class Payer {
     this.running.add(attemptId);
     try {
       this.journal.start(payment);
-      return await takeTurn(rail, timeLeft, () => this.signSendAndWait(payment, rail, timeLeft));
+      return await inSpendingTurn(ASSETS[rail.asset].chain, () => this.signSendAndWait(payment, rail, timeLeft), timeLeft());
     } catch (error) {
       return this.giveUp(attemptId, error);
     } finally {
@@ -69,7 +75,7 @@ export class Payer {
 
   /** Throws only when nothing was sent. */
   private async signSendAndWait(payment: Payment, rail: PaymentRail, timeLeft: () => number): Promise<MethodOutcome> {
-    await this.requireNoOpenPayment(rail);
+    if (rail.waitsForEarlier) await this.requireNoOpenPayment(rail);
     const signed = await withTimeLimit(timeLeft(), () => rail.sign(payment));
     this.journal.saveSigned(payment.attemptId, signed);
 
@@ -87,7 +93,6 @@ export class Payer {
     return outcome;
   }
 
-  /** Two open payments of one account could spend the same coins or use the same nonce. */
   private async requireNoOpenPayment(rail: PaymentRail): Promise<void> {
     for (const earlier of this.journal.signed(rail.identifier)) {
       if (isPending(await this.outcomeOf(earlier))) throw notSubmitted('an earlier payment is not settled yet');
@@ -101,6 +106,7 @@ export class Payer {
     } catch {
       return new MethodOutcome.Pending();
     }
+    if (error instanceof StillSendingError) throw notSubmitted('another payment is still being sent');
     const explained = MethodError.instanceOf(error) && MethodError.NotSubmitted.instanceOf(error);
     throw explained ? error : notSubmitted('the payment could not be prepared');
   }
@@ -128,7 +134,8 @@ export class Payer {
     const outcome = await this.askNetwork(attempt.payment, attempt.signed, rail, timeLeft());
     // The network may never have had it, or may have dropped it. The answer is
     // the same however the broadcast ends, so nobody waits for it.
-    if (isPending(outcome)) void withTimeLimit(timeLeft(), () => rail.broadcast(attempt.signed)).catch(() => {});
+    const mayStillComplete = Date.now() - attempt.startedAtMs < LONGEST_COMPLETION_MS;
+    if (isPending(outcome) && mayStillComplete) void withTimeLimit(timeLeft(), () => rail.broadcast(attempt.signed)).catch(() => {});
     return outcome;
   }
 
@@ -170,23 +177,6 @@ export class Payer {
 function startClock(limitMs: number): () => number {
   const end = performance.now() + limitMs;
   return () => end - performance.now();
-}
-
-/**
- * Waits until nothing else spends from the rail's account, but no longer than
- * the time left: a send from the Send screen has no time limit.
- */
-function takeTurn<T>(rail: PaymentRail, timeLeft: () => number, work: () => Promise<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const tooLate = () => notSubmitted('another payment is still being made');
-    const timer = setTimeout(() => reject(tooLate()), timeLeft());
-    inSpendingTurn(ASSETS[rail.asset].chain, async () => {
-      clearTimeout(timer);
-      // The attempt was given up, so it must not start now.
-      if (timeLeft() <= 0) throw tooLate();
-      return work();
-    }).then(resolve, reject);
-  });
 }
 
 function paid(proof: Record<string, string>, paidAtMs: number | undefined): MethodOutcome {

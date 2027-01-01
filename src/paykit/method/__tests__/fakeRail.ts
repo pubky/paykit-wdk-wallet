@@ -5,6 +5,7 @@ import type { Payment, PaymentRail, Progress, ProofToCheck, SignedTransaction } 
 export class FakeRail implements PaymentRail {
   readonly asset: 'btc' | 'usdt';
   readonly statesPayer: boolean;
+  readonly waitsForEarlier: boolean;
 
   /** Every call, in order: "sign 1", "broadcast raw-1", "progress tx-1". */
   readonly calls: string[] = [];
@@ -15,6 +16,7 @@ export class FakeRail implements PaymentRail {
   constructor(readonly identifier = 'btc-test') {
     this.asset = identifier.startsWith('usdt') ? 'usdt' : 'btc';
     this.statesPayer = this.asset === 'usdt';
+    this.waitsForEarlier = this.asset === 'btc';
   }
 
   async sign(payment: Payment): Promise<SignedTransaction> {

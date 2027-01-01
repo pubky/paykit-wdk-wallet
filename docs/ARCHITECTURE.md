@@ -166,9 +166,12 @@ them, and it signs no typed data except a payment proof
 Two transactions made at once can pick the same coins or the same nonce. So
 the Send screen, the faucet mint and Paykit's payments wait for each other in
 `spendingQueue.ts`, separately for each chain. A Paykit payment holds its turn
-for up to 20 seconds, and a send that was tapped meanwhile starts after it. A
-Paykit payment that has to wait for 20 seconds itself is given up, and nothing
-is sent.
+for up to 20 seconds, and a send that was tapped meanwhile starts after it.
+
+The wait is limited: 30 seconds for the Send screen and the mint, 20 for a
+Paykit payment. After that the payment is given up and never starts, and the
+screen says that nothing was sent. A send that has started has no limit,
+because it may still go out. It keeps its turn until it ends.
 
 ### Activity
 
@@ -223,12 +226,21 @@ use its config. The method's README says what to replace in another app.
 The [method's README](../src/paykit/method/README.md) has the details. In short:
 
 - **Sign, save, then broadcast.** The signed transaction is in the database
-  before the network can see it. A repeat sends the same bytes.
+  before the network can see it. A repeat sends the same bytes, for 24 hours at
+  most.
+- **Failed only when it is final.** A missing receipt never means failed. A
+  reverted USD₮ transfer fails once its block is final, and a Bitcoin payment
+  once another transaction that spends its coins has 6 confirmations.
+- **One open payment in Bitcoin, any number in USD₮.** Each rail decides that
+  (`waitsForEarlier`).
 - **The journal is in Paykit's own database**, so payments and Paykit's state
-  are kept or lost together.
+  are kept or lost together. They share one connection, so every read and write
+  goes through `outsideTransaction` in `src/paykit/store`: it first ends a
+  transaction that the store could not end.
 - **Each Bitcoin address is for one payer and one payment.** `IssuedAddresses`
   uses account 1 and up, and never gives an address out twice, also not after a
-  sign-out or when a replaced wallet is restored on this phone. Account 0 stays
+  sign-out or when a replaced wallet is restored on this phone. After a
+  reinstall it starts after the highest address used on the chain. Account 0 stays
   the spending account. This version shows and spends only account 0. Nothing
   calls `issue` yet.
 - **USD₮ always arrives at account 0.** The signed proof says who paid.
@@ -271,7 +283,7 @@ that much longer.
 
 It sends what is queued when it starts, when the feed has moved, after each
 `resumePayments`, and after the first good read that follows a failed one.
-Otherwise it tries again after 1 minute, then after pauses that double up to 1
+After each of these it tries again after 1 minute, then after pauses that double up to 1
 hour.
 
 Paykit keeps its duty events and the outcomes of payments until the app

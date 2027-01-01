@@ -38,7 +38,7 @@ const ENV_PATH = join(ROOT, '.env.demo');
 // Chain constants. They mirror src/config/chains.ts (which is TypeScript and
 // cannot be imported from plain Node without a build step);
 // src/config/__tests__/chains.test.ts fails if the two drift apart.
-export const SEPOLIA_RPC = 'https://ethereum-sepolia-rpc.publicnode.com';
+export const SEPOLIA_RPC = 'https://sepolia.gateway.tenderly.co';
 export const SEPOLIA_CHAIN_ID = 11155111n;
 export const SEPOLIA_USDT = '0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0';
 export const AAVE_SEPOLIA_FAUCET = '0xC959483DBa39aa9E78757139af0e9a2EDEb3f42D';

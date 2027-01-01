@@ -14,8 +14,8 @@
 // Parsers are pure and unit tested; the fetchers are thin. Each fetch gives
 // up after FETCH_TIMEOUT_MS (./http.ts): React Native's fetch never times
 // out on its own, and a stalled API must not leave the Send screen waiting
-// forever. Callers fall back (WDK estimates its own fee rate) when a fetch
-// fails.
+// forever. The Send screen falls back (WDK estimates its own fee rate) when a
+// fetch fails. The payment method then refuses to pay.
 import { BTC_CHAIN } from '../config/btcChain';
 import { fetchJsonWithTimeout, HttpStatusError } from './http';
 import { isTxid } from './txid';

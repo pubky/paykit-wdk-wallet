@@ -1,5 +1,6 @@
 import { appStorage, getHighestIssuedAddress } from '../../../settings/appSettings';
 import { openNodeDatabase, type NodeDatabase } from '../../store/__tests__/nodeDatabase';
+import { leaveTransactionOpen } from '../../store/__tests__/openTransaction';
 import { IssuedAddresses, type AddressSource } from '../issuedAddresses';
 
 // react-native-mmkv keeps its values in memory under Jest, but still loads this native module.
@@ -108,5 +109,27 @@ it('gives nothing out when the record cannot be saved', async () => {
   };
   await expect(addresses.issue('ana', 'request')).rejects.toThrow();
   database.beforeStatement = () => {};
+  expect(await addresses.issue('ana', 'request')).toBe('address-2');
+});
+
+it('records nothing inside a transaction that Paykit’s store could not end', async () => {
+  const { rollbackWorks } = leaveTransactionOpen(database);
+  await expect(addresses.issue('ana', 'list')).rejects.toThrow();
+  expect(() => addresses.wasGivenInList('ana', 'script of address-1')).toThrow();
+
+  rollbackWorks();
+  const address = await addresses.issue('ana', 'list');
+  expect(() => database.exec('ROLLBACK')).toThrow('no transaction is active');
+  expect(addresses.wasGivenInList('ana', `script of ${address}`)).toBe(true);
+});
+
+it('starts after the highest used address when the phone has no record, past gaps of fewer than 20', async () => {
+  used = new Set(['address-3', 'address-23']);
+  expect(await addresses.issue('ana', 'request')).toBe('address-24');
+});
+
+it('looks ahead only when the phone has no record', async () => {
+  await addresses.issue('ana', 'request');
+  used = new Set(['address-5']);
   expect(await addresses.issue('ana', 'request')).toBe('address-2');
 });

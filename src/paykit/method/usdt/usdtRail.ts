@@ -32,6 +32,9 @@ export class UsdtRail implements PaymentRail {
   readonly identifier = EVM_CHAIN.endpointId;
   readonly asset = 'usdt';
   readonly statesPayer = true;
+  // If two open payments have the same nonce, only one can run, and a payment
+  // counts only once it is in a block.
+  readonly waitsForEarlier = false;
 
   private readonly rpc = new EvmRpc(EVM_CHAIN.rpc, EVM_CHAIN.chainId);
 
@@ -43,7 +46,7 @@ export class UsdtRail implements PaymentRail {
     const from = await ownAddress();
     const call = { to: EVM_CHAIN.usdtToken, data: transferCallData(payment.address, payment.amount) };
     const [nonce, gas, latest, maxPriorityFeePerGas, balance] = await Promise.all([
-      this.rpc.transactionCount(from, 'pending'),
+      this.rpc.nextNonce(from),
       this.estimateGas({ from, ...call }),
       this.rpc.block('latest'),
       this.rpc.maxPriorityFeePerGas(),
@@ -62,7 +65,7 @@ export class UsdtRail implements PaymentRail {
     if (maxFee > balance) throw notSubmitted('there is not enough ETH for the network fee');
 
     const raw = await signEvmContractCall({ ...call, nonce, gasLimit, maxFeePerGas, maxPriorityFeePerGas });
-    // `progress` depends on reading this nonce back.
+    // With another nonce the transaction could wait for ever, or take the place of an earlier one.
     if (nonceOf(raw) !== nonce) throw new Error('WDK signed another nonce');
     return { id: transactionHash(raw), raw };
   }
@@ -77,10 +80,11 @@ export class UsdtRail implements PaymentRail {
 
   async progress(payment: Payment, signed: SignedTransaction): Promise<Progress> {
     const receipt = await this.receiptOnOurChain(signed.id);
-    if (!receipt) return { state: (await this.isReplaced(signed)) ? 'failed' : 'waiting' };
+    // No receipt proves nothing: nodes drop old ones, also of a payment that succeeded.
+    if (!receipt) return { state: 'waiting' };
+    if (!receipt.succeeded) return { state: (await this.isFinal(receipt)) ? 'failed' : 'waiting' };
     const block = await this.currentBlockOf(receipt);
     if (!block) return { state: 'waiting' };
-    if (!receipt.succeeded) return { state: 'failed' };
     return { state: 'paid', proof: await this.prove(payment, signed.id, receipt.logs), paidAtMs: block.timeMs };
   }
 
@@ -137,17 +141,10 @@ export class UsdtRail implements PaymentRail {
     return block?.hash === receipt.blockHash ? block : undefined;
   }
 
-  /**
-   * True when another transaction with our nonce is final, so that ours can
-   * never run. A higher nonce in a newer block is not enough: a reorganization
-   * could still bring ours back.
-   */
-  private async isReplaced(signed: SignedTransaction): Promise<boolean> {
-    const count = await this.rpc.transactionCount(await ownAddress(), 'finalized');
-    if (count <= nonceOf(signed.raw)) return false;
-    // Our own transaction also raises the count, and the first answer may have
-    // come from a node that was behind.
-    return (await this.rpc.receipt(signed.id)) === undefined;
+  /** Before that, a reorganization could run the transaction again, and then it might succeed. */
+  private async isFinal(receipt: Receipt): Promise<boolean> {
+    if (BigInt(receipt.blockNumber) > (await this.rpc.finalizedHeight())) return false;
+    return (await this.currentBlockOf(receipt)) !== undefined;
   }
 
   private async prove(payment: Payment, hash: string, logs: EvmLog[]): Promise<Record<string, string>> {

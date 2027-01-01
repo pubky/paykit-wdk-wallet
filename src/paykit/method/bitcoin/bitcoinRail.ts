@@ -5,11 +5,11 @@ import { Transaction } from '@scure/btc-signer';
 
 import { BTC_CHAIN } from '../../../config/btcChain';
 import { fromPaykitDecimal } from '../../../wallet/amounts';
-import { fetchBtcFeeRate } from '../../../wallet/esplora';
+import { fetchBtcFeeRate, fetchBtcTransactionStatus } from '../../../wallet/esplora';
 import { notSubmitted } from '../notSubmitted';
 import type { Payment, PaymentRail, Progress, ProofToCheck, SignedTransaction } from '../rail';
 import { sendBitcoinTransaction, signBitcoinTransaction } from '../wdkAccounts';
-import { isSpentByAnother, isTransactionKnown, timeReceived, type Outpoint } from './bitcoinChain';
+import { isSpentForGoodByAnother, isTransactionKnown, timeReceived, type Outpoint } from './bitcoinChain';
 import { bitcoinProof, scriptOfProof, settlementIdOf } from './proof';
 import { addressOfScript, scriptOf, scriptOfAddress } from './script';
 
@@ -27,6 +27,9 @@ export class BitcoinRail implements PaymentRail {
   readonly identifier = BTC_CHAIN.endpointId;
   readonly asset = 'btc';
   readonly statesPayer = false;
+  // An old transaction that pays a higher fee could replace a newer one that
+  // spends the same coins, after that one was reported as paid.
+  readonly waitsForEarlier = true;
 
   constructor(private readonly wasGivenInList: WasGivenInList) {}
 
@@ -35,14 +38,16 @@ export class BitcoinRail implements PaymentRail {
   }
 
   async sign({ address, amount }: Payment): Promise<SignedTransaction> {
-    // Without a rate, WDK asks its Electrum server for one.
+    // Without a rate, WDK would choose one itself, with no limit.
     const feeRate = await fetchBtcFeeRate().catch(() => undefined);
-    if (feeRate !== undefined && feeRate > MAX_FEE_RATE) throw notSubmitted('the network fee is too high');
+    if (feeRate === undefined) throw notSubmitted('the network fee is not known now');
+    if (feeRate > MAX_FEE_RATE) throw notSubmitted('the network fee is too high');
 
     const raw = await signBitcoinTransaction({ to: address, value: amount, feeRate });
     const transaction = readTransaction(raw);
     // WDK takes a missing fee out of the payment when there is no change, and the payee could not credit that.
     if (!paysExactly(transaction, address, amount)) throw notSubmitted('the transaction would not pay the exact amount');
+    await requireConfirmedCoins(transaction);
     return { id: transaction.id, raw };
   }
 
@@ -52,7 +57,7 @@ export class BitcoinRail implements PaymentRail {
 
   async progress({ address }: Payment, { id, raw }: SignedTransaction): Promise<Progress> {
     if (await isTransactionKnown(id)) return { state: 'paid', proof: bitcoinProof(scriptOf(address), id) };
-    const conflicts = await Promise.all(inputsOf(readTransaction(raw)).map((input) => isSpentByAnother(input, id)));
+    const conflicts = await Promise.all(inputsOf(readTransaction(raw)).map((input) => isSpentForGoodByAnother(input, id)));
     return { state: conflicts.includes(true) ? 'failed' : 'waiting' };
   }
 
@@ -96,6 +101,13 @@ function paysExactly(transaction: Transaction, address: string, amount: bigint):
     (output) => output.script !== undefined && hex.encode(output.script) === script,
   );
   return payments.length === 1 && payments[0]?.amount === amount;
+}
+
+/** An unconfirmed coin can vanish. The payment would then stay open for ever, and block all later ones. */
+async function requireConfirmedCoins(transaction: Transaction): Promise<void> {
+  const statuses = await Promise.all(inputsOf(transaction).map(({ txid }) => fetchBtcTransactionStatus(txid))).catch(() => [undefined]);
+  if (statuses.includes(undefined)) throw notSubmitted('the coins of this wallet cannot be checked now');
+  if (statuses.some((status) => !status?.confirmed)) throw notSubmitted('wait until your last transaction is confirmed');
 }
 
 function inputsOf(transaction: Transaction): Outpoint[] {

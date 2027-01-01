@@ -50,7 +50,11 @@ Your app must also do this:
   `wdkAccounts.ts`. WDK must be unlocked, or a payment ends as "not submitted".
 - **Send everything through one queue.** Wrap each other send from the same
   account in `inSpendingTurn`. Two transactions made at once can use the same
-  coins or the same nonce.
+  coins or the same nonce. A send that gets no turn in time throws
+  `StillSendingError`, and nothing was sent.
+- **Use an RPC that keeps old receipts.** A payee can check a payment long after
+  it was made. Without the receipt it cannot credit it, and a payer never learns
+  that it paid.
 - **Call `resumePayments`**, and `flush` after it. Call it once the feed was read
   to its end: at each start, on each return to the front, and when the network is
   back. Otherwise call it with growing pauses, and only while the wallet's
@@ -69,8 +73,8 @@ Your app must also do this:
 
 If the app stops before step 3 is done, nothing was sent, and the attempt has
 failed. After step 3 the network may have the transaction, whatever an error
-says. So a repeat sends the same bytes again, and never signs a new
-transaction. If the wallet closes while a payment is being signed, the save
+says. So a repeat sends the same bytes again, for 24 hours at most
+(`longestCompletionMs`), and never signs a new transaction. If the wallet closes while a payment is being signed, the save
 fails and nothing is sent.
 
 ## What it answers
@@ -78,14 +82,15 @@ fails and nothing is sent.
 | Situation | `pay` | `payment` |
 |---|---|---|
 | The ID was never used | Pays | Undefined |
-| It cannot be paid: amount, address, balance, fee, or an earlier payment is still open | Throws `NotSubmitted` | Undefined if the payment itself was not valid, otherwise `Failed` |
+| It cannot be paid: amount, address, balance, fee, another payment is still being sent, or for Bitcoin an earlier payment is still open or a coin is not confirmed | Throws `NotSubmitted` | Undefined if the payment itself was not valid, otherwise `Failed` |
 | The app stopped before the transaction was saved | `Failed` | `Failed` |
 | Another call is making this payment now | `Pending` | `Pending` |
-| Saved, but the network does not show it, or cannot be asked | `Pending` | `Pending`, and sends the same bytes again without waiting for that |
+| Saved, but the network does not show it, or cannot be asked | `Pending` | `Pending`. In the first 24 hours it also sends the same bytes again, without waiting for that |
 | Bitcoin: in the mempool or in a block | `Paid` | `Paid` |
 | USD₮: in a block on the current chain | `Paid` | `Paid` |
-| Bitcoin: a confirmed transaction spent one of its coins | `Failed` | `Failed` |
-| USD₮: reverted, or a final transaction used its nonce | `Failed` | `Failed` |
+| Bitcoin: another transaction with 6 confirmations spent one of its coins | `Failed` | `Failed` |
+| USD₮: reverted, in a block that is final | `Failed` | `Failed` |
+| USD₮: no receipt. The node may have dropped it, so this never means failed | `Pending` | `Pending` |
 | The journal cannot be read | Throws `Unknown` | Throws `Unknown` |
 
 | Proof | `verify` |
@@ -104,17 +109,29 @@ a Bitcoin address that this wallet has already paid. It never answers
 
 ## Limits
 
-- **One open payment for each rail.** The next one is refused until the earlier
-  one is settled.
+- **One open Bitcoin payment.** The next one is refused until the earlier one is
+  settled: an old transaction with a higher fee could replace a newer one that
+  spends the same coins. A payment that no node took within 24 hours is not sent
+  again, and stays open until another transaction spends its coins.
+- **Bitcoin pays with confirmed coins only.** After a payment the change has to
+  confirm first. An unconfirmed coin can vanish, and the payment that spends it
+  would stay open for ever.
+- **A USD₮ payment can stay pending for ever**, for example when another
+  transaction used its nonce. It does not block the next one.
 - **A Bitcoin address is paid once.** That includes a public one, so a second
   payment without a request to the same public address is refused.
 - **No fee bump.** A Bitcoin transaction with a fee that is too low stays
   pending.
 - **A cap on fees.** 500 sats per vbyte for Bitcoin, and 0.01 ETH for USD₮.
+  Without a fee rate from esplora there is no Bitcoin payment.
 - **Bitcoin counts with one confirmation, USD₮ with its block.** A
   reorganization can take a credited payment back.
 - **A payment to a list's address needs the record of `addresses`.** There is no
   backup of it yet, so after a restore such a payment cannot be credited.
+- **After a reinstall, an unpaid address can be given out again.** The phone then
+  has no record, so it looks at the chain: it starts after the highest used
+  address, and stops looking after 20 unused ones in a row. An address that was
+  given out and not paid yet looks unused. Only a backup closes this gap.
 - **No account-wide history.** `allowanceHistory` is undefined.
 - **The networks are the build's.** An open payment of another build stays
   pending until that build runs again.
