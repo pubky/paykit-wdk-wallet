@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import type { RootScreenProps } from '../../navigation/types';
-import { paykitService, usePeople, type Contact } from '../../paykit/service';
+import { paykitService, usePeople, type Contact, type PeopleSnapshot } from '../../paykit/service';
 import { Button, Divider, EmptyState, KeyText, ProblemText, PushedScreen, Seal, Text, confirm, space } from '../../ui';
 import { ContactNameField } from './ContactNameField';
 import { linkText, removeContactText } from './contactText';
@@ -20,8 +20,8 @@ export function ContactScreen({ navigation, route }: RootScreenProps<'Contact'>)
 
   return (
     <PushedScreen title={contact?.name ?? 'Contact'} onBack={back} testID="contact-screen">
-      {contact ? (
-        <ContactDetails contact={contact} onRemoved={() => navigation.isFocused() && back()}>
+      {people && contact ? (
+        <ContactDetails contact={contact} snapshot={people} onRemoved={() => navigation.isFocused() && back()}>
           <View style={styles.actions}>
             <Button label="Ask for money" variant="secondary" onPress={() => navigation.navigate('Ask', { pubky })} style={styles.action} testID="contact-ask" />
             <Button label="Pay" onPress={() => navigation.navigate('Pay', { pubky })} style={styles.action} testID="contact-pay" />
@@ -54,7 +54,17 @@ export function ContactScreen({ navigation, route }: RootScreenProps<'Contact'>)
 }
 
 /** `children` go between the person and their name. */
-function ContactDetails({ contact, onRemoved, children }: { contact: Contact; onRemoved: () => void; children: ReactNode }) {
+function ContactDetails({
+  contact,
+  snapshot,
+  onRemoved,
+  children,
+}: {
+  contact: Contact;
+  snapshot: PeopleSnapshot;
+  onRemoved: () => void;
+  children: ReactNode;
+}) {
   const { pubky, state } = contact;
   const [name, setName] = useState(contact.name);
   const [removing, setRemoving] = useState(false);
@@ -72,7 +82,7 @@ function ContactDetails({ contact, onRemoved, children }: { contact: Contact; on
   };
 
   const remove = async () => {
-    const { title, message, action } = removeContactText(contact.name);
+    const { title, message, action } = removeContactText(contact, snapshot);
     if (!(await confirm(title, message, action))) return;
     const { people } = paykitService;
     if (!people) return;

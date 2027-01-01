@@ -1,4 +1,4 @@
-import type { PaykitStatus } from '../../../paykit/service';
+import type { Contact, OutgoingPayment, PaykitStatus, SentRequest } from '../../../paykit/service';
 import { addContactProblem, linkText, nameOf, pubkyNeededText, removeContactText } from '../contactText';
 
 const BEN = '5fpe1iozempar1row5gyyn51y4i1sir7r7eu9krab1x3i5oen1gy';
@@ -43,7 +43,41 @@ describe('linkText', () => {
 });
 
 describe('removeContactText', () => {
+  const ben: Contact = { pubky: BEN, name: 'Ben', state: 'linked' };
+  const money = { asset: 'usdt' as const, amount: 5_000_000n, createdAtMs: 0 };
+  const request = (state: SentRequest['state'], payer = BEN): SentRequest => ({ ...money, id: '01', payer, note: '', stopReason: '', state });
+  const payment = (state: OutgoingPayment['state'], payee = BEN): OutgoingPayment => ({ ...money, id: '02', payee, requestId: null, state });
+  const messageWith = (sentRequests: SentRequest[], outgoingPayments: OutgoingPayment[]) =>
+    removeContactText(ben, { sentRequests, outgoingPayments }).message;
+
+  const plain = messageWith([], []);
+  const requestWarning = /can still pay your open requests/;
+  const paymentWarning = /may still go out/;
+
   it('names the contact', () => {
-    expect(removeContactText('Ben').title).toBe('Remove Ben?');
+    expect(removeContactText(ben, { sentRequests: [], outgoingPayments: [] }).title).toBe('Remove Ben?');
+    expect(plain).toMatch(/add them again later\.$/);
+  });
+
+  it.each(['sending', 'waiting', 'confirming'] as const)('warns about a request that is %s', (state) => {
+    expect(messageWith([request(state)], [])).toMatch(requestWarning);
+    expect(messageWith([request(state)], [])).not.toMatch(paymentWarning);
+  });
+
+  it.each(['on-its-way', 'unsure'] as const)('warns about a payment that is %s', (state) => {
+    expect(messageWith([], [payment(state)])).toMatch(paymentWarning);
+    expect(messageWith([], [payment(state)])).not.toMatch(requestWarning);
+  });
+
+  it('gives both warnings when both are open', () => {
+    const message = messageWith([request('waiting')], [payment('unsure')]);
+    expect(message).toMatch(requestWarning);
+    expect(message).toMatch(paymentWarning);
+  });
+
+  it('adds nothing for what has ended, or is with someone else', () => {
+    const ended = (['not-sent', 'paid', 'not-confirmed', 'paid-too-late', 'rejected', 'cancelled'] as const).map((state) => request(state));
+    expect(messageWith(ended, [payment('paid'), payment('failed')])).toBe(plain);
+    expect(messageWith([request('waiting', 'someone-else')], [payment('on-its-way', 'someone-else')])).toBe(plain);
   });
 });

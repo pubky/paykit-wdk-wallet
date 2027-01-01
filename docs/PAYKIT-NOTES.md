@@ -240,6 +240,10 @@ is easy to get wrong:
   was still open when its app left, Paykit refuses a new one with
   `may_be_paid_reconcile`. The host must then call `reconcile` and
   `resolveConfirmedAttempt`, which this app does not do.
+- **Removing a contact hides what is still open.** They can still pay an open
+  request, but the app does not see or credit it. A payment to them may still go
+  out, and the contacts do not show it. The dialog warns about both. Adding the
+  person again brings everything back into view.
 - **Contacts sync only while the app is in front.** There are no push messages.
 - **Names stay on the phone.** They are not sent to the contact or to another
   device.

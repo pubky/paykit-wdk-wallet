@@ -1,5 +1,5 @@
 // Words for the contact screens. Pure, unit tested.
-import type { AddContactResult, Contact, PaykitStatus } from '../../paykit/service';
+import type { AddContactResult, Contact, PaykitStatus, PeopleSnapshot } from '../../paykit/service';
 import { middleEllipsis } from '../../ui/format';
 
 const REFUSED_TEXT: Record<Exclude<AddContactResult, 'added'>, string> = {
@@ -30,10 +30,25 @@ export function linkText(state: Contact['state']): string | undefined {
   return state === 'linking' ? 'Waiting for them to add you' : undefined;
 }
 
-export function removeContactText(name: string): { title: string; message: string; action: string } {
+/** Warns about open requests and payments, because Paykit drops what a removed contact sends. */
+export function removeContactText(
+  { pubky, name }: Contact,
+  { sentRequests, outgoingPayments }: Pick<PeopleSnapshot, 'sentRequests' | 'outgoingPayments'>,
+): { title: string; message: string; action: string } {
+  const canStillPay = sentRequests.some(
+    ({ payer, state }) => payer === pubky && (state === 'sending' || state === 'waiting' || state === 'confirming'),
+  );
+  const mayStillGoOut = outgoingPayments.some(
+    ({ payee, state }) => payee === pubky && (state === 'on-its-way' || state === 'unsure'),
+  );
+  const sentences = [
+    'This wallet forgets their name and stops sharing your USD₮ address with them. You can add them again later.',
+    canStillPay && 'They can still pay your open requests, but this wallet will not see it. Cancel those first if you can.',
+    mayStillGoOut && 'Your open payment to them may still go out, and your contacts will not show it.',
+  ];
   return {
     title: `Remove ${name}?`,
-    message: 'This wallet forgets their name and stops sharing your USD₮ address with them. You can add them again later.',
+    message: sentences.filter(Boolean).join(' '),
     action: 'Remove',
   };
 }
