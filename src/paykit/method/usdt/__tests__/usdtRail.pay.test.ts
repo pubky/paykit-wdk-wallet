@@ -73,7 +73,7 @@ const signedMethods = () => mockCall.mock.calls.map(([, , method]) => method).fi
 
 describe('sign', () => {
   it('fills in the nonce, the gas and the fees, and sends nothing', async () => {
-    const signed = await rail.sign(payment);
+    const signed = await rail.sign(payment, []);
     const transaction = Transaction.from(signed.raw);
     expect(transaction.toJSON()).toMatchObject({ type: 2, chainId: '42161', nonce: NONCE, value: '0', gasLimit: '90000' });
     expect(transaction.maxFeePerGas).toBe(2n * node.baseFee + 7n);
@@ -86,32 +86,52 @@ describe('sign', () => {
     expect(node.paramsOf('eth_sendRawTransaction')).toEqual([]);
   });
 
+  it('goes past the nonces of earlier transactions that the node does not list yet', async () => {
+    const nonceAfter = async (earlier: SignedTransaction[]) => {
+      const signed = await rail.sign(payment, earlier);
+      return { signed, nonce: Transaction.from(signed.raw).nonce };
+    };
+    const first = await nonceAfter([]);
+    const second = await nonceAfter([first.signed]);
+    expect(second.nonce).toBe(NONCE + 1);
+    expect((await nonceAfter([first.signed, second.signed])).nonce).toBe(NONCE + 2);
+    // The node counts more: a send that was not a Paykit payment.
+    node.nonce = NONCE + 5;
+    expect((await nonceAfter([second.signed, first.signed])).nonce).toBe(NONCE + 5);
+  });
+
+  it('offers at least 1 gwei plus the tip when the base fee is tiny', async () => {
+    node.baseFee = 44n;
+    const { raw } = await rail.sign(payment, []);
+    expect(Transaction.from(raw).maxFeePerGas).toBe(10n ** 9n + 7n);
+  });
+
   it('caps the whole fee', async () => {
     node.baseFee = 60n * 10n ** 9n;
-    expect(await reasonOf(rail.sign(payment))).toContain('fee is too high');
+    expect(await reasonOf(rail.sign(payment, []))).toContain('fee is too high');
     expect(signedMethods()).toEqual([]);
   });
 
   it('needs ETH for the fee', async () => {
     node.balance = 90_000n * (2n * node.baseFee + 7n) - 1n;
-    expect(await reasonOf(rail.sign(payment))).toContain('not enough ETH');
+    expect(await reasonOf(rail.sign(payment, []))).toContain('not enough ETH');
     node.balance += 1n;
-    await expect(rail.sign(payment)).resolves.toBeDefined();
+    await expect(rail.sign(payment, [])).resolves.toBeDefined();
   });
 
   it('says when the token refuses the transfer', async () => {
     for (const error of [rpcError('execution reverted', 3), rpcError('VM Exception: revert')]) {
       node.answers.eth_estimateGas = () => { throw error; };
-      expect(await reasonOf(rail.sign(payment))).toContain('token refuses');
+      expect(await reasonOf(rail.sign(payment, []))).toContain('token refuses');
     }
     node.answers.eth_estimateGas = () => { throw rpcError('rate limit'); };
-    await expect(rail.sign(payment)).rejects.toThrow('rate limit');
+    await expect(rail.sign(payment, [])).rejects.toThrow('rate limit');
     expect(signedMethods()).toEqual([]);
   });
 
   it('signs nothing for a node on another chain', async () => {
     node.chain.chain_id = '0x1';
-    await expect(rail.sign(payment)).rejects.toThrow('another chain');
+    await expect(rail.sign(payment, [])).rejects.toThrow('another chain');
     expect(signedMethods()).toEqual([]);
   });
 
@@ -119,7 +139,7 @@ describe('sign', () => {
     mockCall.mockImplementation((network, index, method, arg) =>
       callAccount(network, index, method, method === 'signTransaction' ? { ...arg, nonce: NONCE + 1 } : arg),
     );
-    await expect(rail.sign(payment)).rejects.toThrow('another nonce');
+    await expect(rail.sign(payment, [])).rejects.toThrow('another nonce');
   });
 });
 
@@ -135,16 +155,41 @@ describe('broadcast', () => {
     }
   });
 
-  it('passes on every other error', async () => {
+  it('passes on every other error, and does not send again', async () => {
     node.answers.eth_sendRawTransaction = () => { throw rpcError('nonce too low'); };
     await expect(rail.broadcast(signed)).rejects.toThrow('nonce too low');
+    expect(node.paramsOf('eth_sendRawTransaction')).toHaveLength(1);
+  });
+
+  describe('when the node is too busy', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+    const busy = () => new Response('', { status: 429 });
+
+    it('sends the same bytes again after a second', async () => {
+      const fetch = jest.spyOn(globalThis, 'fetch').mockImplementationOnce(async () => busy());
+      const sent = rail.broadcast(signed);
+      await jest.advanceTimersByTimeAsync(999);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1);
+      await sent;
+      expect(node.paramsOf('eth_sendRawTransaction')).toEqual([['0x02']]);
+    });
+
+    it('gives up after three tries', async () => {
+      const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => busy());
+      const refused = expect(rail.broadcast(signed)).rejects.toThrow('answered 429');
+      await jest.advanceTimersByTimeAsync(10_000);
+      await refused;
+      expect(fetch).toHaveBeenCalledTimes(3);
+    });
   });
 });
 
 describe('progress', () => {
   let signed: SignedTransaction;
   beforeEach(async () => {
-    signed = await rail.sign(payment);
+    signed = await rail.sign(payment, []);
   });
 
   it('proves a mined transfer, in a way that the payee confirms', async () => {

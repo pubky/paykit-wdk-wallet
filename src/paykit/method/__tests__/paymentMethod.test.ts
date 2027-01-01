@@ -197,14 +197,17 @@ describe('pay and payment', () => {
     const signing = jest.spyOn(btc, 'sign');
     btc.network = async () => ({ state: 'paid', proof: { txid: 'tx-1' }, paidAtMs: 1_800_000_000_000 });
     const outcome = await method.pay(payment());
-    expect(signing).toHaveBeenCalledWith({
-      attemptId: '1',
-      endpoint: 'btc-test',
-      payer: ANA.pubky,
-      payee: BEN.pubky,
-      address: 'address-1',
-      amount: 10_000n,
-    });
+    expect(signing).toHaveBeenCalledWith(
+      {
+        attemptId: '1',
+        endpoint: 'btc-test',
+        payer: ANA.pubky,
+        payee: BEN.pubky,
+        address: 'address-1',
+        amount: 10_000n,
+      },
+      [],
+    );
     if (outcome.tag !== MethodOutcome_Tags.Paid) throw new Error('not paid');
     expect(outcome.inner.proofJson).toEqual(jsonBytes({ txid: 'tx-1' }));
     expect(outcome.inner.paidAtMs).toBe(1_800_000_000_000n);

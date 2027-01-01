@@ -10,6 +10,7 @@ import { EVM_CHAIN } from '../../../config/evmChain';
 import { EVM_NETWORK } from '../../../config/wdk';
 import { parseUnits } from '../../../wallet/amounts';
 import { ASSETS } from '../../../wallet/assets';
+import { HttpStatusError } from '../../../wallet/http';
 import { notSubmitted } from '../notSubmitted';
 import type { Payment, PaymentRail, Progress, ProofToCheck, SignedTransaction } from '../rail';
 import { withTimeLimit } from '../timeLimit';
@@ -26,7 +27,14 @@ const MAX_FRACTION_DIGITS = 18;
 /** The most that one payment may cost in network fees: 0.01 ETH, in wei. */
 const MAX_FEE = 10n ** 16n;
 
+/** The least that a payment offers per gas, before the tip: 1 gwei, in wei. */
+const MIN_BASE_FEE_LIMIT = 10n ** 9n;
+
 const ADDRESS_LIMIT_MS = 2_000;
+
+/** How often a transaction is sent while the node is too busy, and the pause in between. */
+const BROADCAST_TRIES = 3;
+const BROADCAST_PAUSE_MS = 1_000;
 
 export class UsdtRail implements PaymentRail {
   readonly identifier = EVM_CHAIN.endpointId;
@@ -42,10 +50,10 @@ export class UsdtRail implements PaymentRail {
     return readAddress(payload);
   }
 
-  async sign(payment: Payment): Promise<SignedTransaction> {
+  async sign(payment: Payment, earlier: SignedTransaction[]): Promise<SignedTransaction> {
     const from = await ownAddress();
     const call = { to: EVM_CHAIN.usdtToken, data: transferCallData(payment.address, payment.amount) };
-    const [nonce, gas, latest, maxPriorityFeePerGas, balance] = await Promise.all([
+    const [nodeNonce, gas, latest, maxPriorityFeePerGas, balance] = await Promise.all([
       this.rpc.nextNonce(from),
       this.estimateGas({ from, ...call }),
       this.rpc.block('latest'),
@@ -55,10 +63,18 @@ export class UsdtRail implements PaymentRail {
     ]);
     if (latest?.baseFeePerGas === undefined) throw new Error('The node gave no base fee');
 
+    // The node may not list our last transactions yet. With the nonce of one of
+    // them, only one of the two payments could run.
+    const nonce = Math.max(nodeNonce, ...earlier.map(({ raw }) => nonceOf(raw) + 1));
+
     // The estimate is for this moment. What is not used is not paid.
     const gasLimit = (gas * 3n) / 2n;
-    // Twice the base fee is still enough after five full blocks in a row.
-    const maxFeePerGas = latest.baseFeePerGas * 2n + maxPriorityFeePerGas;
+    // Twice the base fee is still enough after five full blocks in a row. But a
+    // tiny base fee can grow 500 times within minutes, as on Sepolia, and the
+    // payment would be stuck. Here too, what is not used is not paid.
+    const twiceBaseFee = latest.baseFeePerGas * 2n;
+    const baseFeeLimit = twiceBaseFee > MIN_BASE_FEE_LIMIT ? twiceBaseFee : MIN_BASE_FEE_LIMIT;
+    const maxFeePerGas = baseFeeLimit + maxPriorityFeePerGas;
     const maxFee = gasLimit * maxFeePerGas;
     if (maxFee > MAX_FEE) throw notSubmitted('the network fee is too high now');
     // The node would refuse the transaction, and the payment would stay pending.
@@ -70,11 +86,16 @@ export class UsdtRail implements PaymentRail {
     return { id: transactionHash(raw), raw };
   }
 
+  /** Public nodes limit requests, and `sign` has just made several. So a busy node is asked again. */
   async broadcast(signed: SignedTransaction): Promise<void> {
-    try {
-      await this.rpc.sendRawTransaction(signed.raw);
-    } catch (error) {
-      if (!isAlreadyKnown(error)) throw error;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.rpc.sendRawTransaction(signed.raw);
+      } catch (error) {
+        if (isAlreadyKnown(error)) return;
+        if (!isTooBusy(error) || attempt === BROADCAST_TRIES) throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, BROADCAST_PAUSE_MS));
     }
   }
 
@@ -193,6 +214,10 @@ function paysExpectedAmount(received: bigint, { asset, amount, requested }: Proo
 /** Code 3 is a revert. Some nodes give it another code. */
 function isRevert(error: unknown): boolean {
   return error instanceof RpcError && (error.code === 3 || /revert/i.test(error.message));
+}
+
+function isTooBusy(error: unknown): boolean {
+  return error instanceof HttpStatusError && error.status === 429;
 }
 
 /** The node has these bytes already. Each kind of node says it in its own words. */

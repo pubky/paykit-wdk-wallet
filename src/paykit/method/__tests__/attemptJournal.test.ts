@@ -74,6 +74,34 @@ it('finds the payments that are not settled, by endpoint', () => {
   journal.markFailed('1');
 });
 
+it('finds the last transactions that were paid or may be sent again, by endpoint', () => {
+  const clock = jest.spyOn(Date, 'now');
+  const journal = newJournal();
+  const sign = (attemptId: string, startedAtMs: number, endpoint?: string) => {
+    clock.mockReturnValue(startedAtMs);
+    journal.start(paymentFor(attemptId, endpoint));
+    journal.saveSigned(attemptId, { id: `tx-${attemptId}`, raw: `raw-${attemptId}` });
+  };
+  sign('old-paid', 1_000);
+  journal.markPaid('old-paid', PROOF, undefined);
+  sign('old-open', 1_000);
+  sign('open', 1_001);
+  sign('failed', 1_001);
+  journal.markFailed('failed');
+  sign('other-rail', 1_001, 'usdt-test');
+  journal.start(paymentFor('not-signed'));
+  expect(journal.lastSent('btc-test', 1_000)).toEqual([
+    { id: 'tx-open', raw: 'raw-open' },
+    { id: 'tx-old-paid', raw: 'raw-old-paid' },
+  ]);
+
+  for (let i = 1; i <= 30; i++) sign(`${i}`, 2_000);
+  const last = journal.lastSent('btc-test', 1_000);
+  expect(last).toHaveLength(20);
+  expect(last[0]?.id).toBe('tx-30');
+  clock.mockRestore();
+});
+
 it('knows an address until the payment to it has failed', () => {
   const journal = newJournal();
   const { endpoint, address } = paymentFor('1');

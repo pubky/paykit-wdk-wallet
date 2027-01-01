@@ -16,8 +16,8 @@ describe('evmChainFromEnv', () => {
       expect(evmChainFromEnv(value)).toEqual({
         id: 'sepolia',
         chainId: 11155111,
-        // It keeps old receipts. Check that before you change it.
-        rpc: 'https://sepolia.gateway.tenderly.co',
+        // It keeps old receipts, and takes a broadcast right after reads. Check both before you change it.
+        rpc: 'https://rpc.sepolia.ethpandaops.io',
         usdtToken: '0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0',
         explorer: SEPOLIA_EXPLORER,
         activityApi: SEPOLIA_BLOCKSCOUT_API,

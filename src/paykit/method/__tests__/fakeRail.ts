@@ -9,6 +9,8 @@ export class FakeRail implements PaymentRail {
 
   /** Every call, in order: "sign 1", "broadcast raw-1", "progress tx-1". */
   readonly calls: string[] = [];
+  /** What the last `sign` was told about earlier transactions. */
+  earlier: SignedTransaction[] = [];
   signing: (payment: Payment) => Promise<void> = async () => {};
   broadcasting: (signed: SignedTransaction) => Promise<void> = async () => {};
   network: (signed: SignedTransaction) => Promise<Progress> = async () => ({ state: 'waiting', sendAgain: true });
@@ -19,7 +21,8 @@ export class FakeRail implements PaymentRail {
     this.waitsForEarlier = this.asset === 'btc';
   }
 
-  async sign(payment: Payment): Promise<SignedTransaction> {
+  async sign(payment: Payment, earlier: SignedTransaction[]): Promise<SignedTransaction> {
+    this.earlier = earlier;
     this.calls.push(`sign ${payment.attemptId}`);
     await this.signing(payment);
     return { id: `tx-${payment.attemptId}`, raw: `raw-${payment.attemptId}` };

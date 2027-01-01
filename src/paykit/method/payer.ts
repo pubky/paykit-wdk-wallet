@@ -84,7 +84,9 @@ export class Payer {
     return new Promise((resolve, reject) => {
       const send = async () => {
         if (rail.waitsForEarlier) await this.requireNoOpenPayment(rail);
-        const signed = await withTimeLimit(timeLeft(), () => rail.sign(payment));
+        // An older open transaction is not sent again, so the new one may take its place.
+        const earlier = this.journal.lastSent(rail.identifier, Date.now() - LONGEST_COMPLETION_MS);
+        const signed = await withTimeLimit(timeLeft(), () => rail.sign(payment, earlier));
         this.journal.saveSigned(payment.attemptId, signed);
         // Activity shows it from now on, before a history server lists it.
         recordOutgoingSend({ asset: rail.asset, hash: signed.id, to: payment.address, amount: payment.amount });

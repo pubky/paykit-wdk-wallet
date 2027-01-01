@@ -61,8 +61,10 @@ export interface PaymentRail {
   /**
    * Makes the transaction and sends nothing. To tell Paykit why it cannot, throw
    * MethodError.NotSubmitted with a reason that names no address or amount.
+   * `earlier` are this rail's last transactions that were paid or may still be
+   * sent again: the network may not show them yet.
    */
-  sign(payment: Payment): Promise<SignedTransaction>;
+  sign(payment: Payment, earlier: SignedTransaction[]): Promise<SignedTransaction>;
   /** Sends the transaction. Repeats with the same bytes must be harmless. */
   broadcast(signed: SignedTransaction): Promise<void>;
   /** Asks the network how the payment stands. Sends nothing. Throws when the network cannot say. */

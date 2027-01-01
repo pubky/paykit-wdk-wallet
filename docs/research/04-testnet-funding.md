@@ -270,7 +270,7 @@ still never be committed or logged.
 `ethers@6.17.0`:
 
 ```bash
-export RPC=https://sepolia.gateway.tenderly.co
+export RPC=https://rpc.sepolia.ethpandaops.io
 export FAUCET=0xC959483DBa39aa9E78757139af0e9a2EDEb3f42D
 export USDT=0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0
 # 1) Mint 1,000 test USDT straight to each app wallet (any caller; costs about 55k gas)
@@ -354,7 +354,7 @@ which produces `bcrt1` addresses. If the worklet turns out to need WebSocket Ele
 anvil --host 0.0.0.0 --port 8545 --chain-id 31337 --block-time 2
 cast rpc anvil_setBalance $APP_ADDR 0x8AC7230489E80000 --rpc-url http://127.0.0.1:8545   # 10 ETH
 # Test USDT: deploy a 6-decimals ERC-20 with public mint (contracts/TestUSDT.sol) using forge create, or:
-anvil --fork-url https://sepolia.gateway.tenderly.co --chain-id 11155111 --host 0.0.0.0
+anvil --fork-url https://rpc.sepolia.ethpandaops.io --chain-id 11155111 --host 0.0.0.0
 ```
 
 The second `anvil` command runs a local fork of Sepolia. The same Aave faucet and USDT addresses

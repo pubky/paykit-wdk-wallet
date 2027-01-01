@@ -189,6 +189,27 @@ describe('pay', () => {
     expect(journal.find('1')?.state).toBe('signed');
   });
 
+  it('tells the rail which transactions are paid or may be sent again, but not older open ones', async () => {
+    rail = new FakeRail('usdt-test');
+    payer = new Payer(journal, [rail]);
+    const payOpen = async (attemptId: string) => {
+      const result = resultOf(pay(attemptId, 'usdt-test'));
+      await jest.advanceTimersByTimeAsync(20_000);
+      expect(await result).toBe('Pending');
+    };
+    rail.network = async () => PAID;
+    await pay('paid', 'usdt-test');
+    rail.network = async () => WAITING;
+    await payOpen('open');
+    jest.setSystemTime(journal.find('open')!.startedAtMs + LONGEST_COMPLETION_MS - 1);
+    await payOpen('next');
+    expect(rail.earlier.map(({ raw }) => raw)).toEqual(['raw-open', 'raw-paid']);
+
+    jest.setSystemTime(journal.find('open')!.startedAtMs + LONGEST_COMPLETION_MS);
+    await payOpen('last');
+    expect(rail.earlier.map(({ raw }) => raw)).toEqual(['raw-next', 'raw-paid']);
+  });
+
   it('answers NotSubmitted with the reason when it cannot sign', async () => {
     rail.signing = async () => {
       throw new MethodError.NotSubmitted({ reason: 'not enough money' });
@@ -276,7 +297,7 @@ describe('when the journal fails', () => {
   it('stays pending when it cannot save that the payment was made', async () => {
     rail.network = async () => PAID;
     database.beforeStatement = (sql) => {
-      if (sql.includes(`state = 'paid'`)) throw new Error('database or disk is full');
+      if (sql.includes(`SET state = 'paid'`)) throw new Error('database or disk is full');
     };
     const result = resultOf(pay('1'));
     await jest.advanceTimersByTimeAsync(20_000);

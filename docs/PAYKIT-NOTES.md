@@ -106,9 +106,13 @@ is easy to get wrong:
 - **A missing receipt proves nothing.** Nodes drop old receipts. A public Sepolia
   RPC dropped them after about 1.5 days, so a payment that had succeeded looked
   replaced. Without a receipt, answer `Pending`.
-- **Pick an RPC that keeps old receipts**, because payees check them later.
-  `https://sepolia.gateway.tenderly.co` had receipts that were 40 days old on
-  1 January 2027.
+- **Pick an RPC that keeps old receipts**, because payees check them later. It must
+  also take a broadcast right after a burst of reads.
+  `https://rpc.sepolia.ethpandaops.io` did both on 1 January 2027, with receipts
+  that were 40 days old.
+- **Test the payment method with real payments.** Public RPCs limit broadcasts
+  after reads: one answered 429 every time. Their pending count can also be
+  behind, which gave two payments the same nonce. Fakes show neither.
 - **Answer `Failed` only when it is final.** A reorganization can undo a reverted
   transaction, and also the one that spent your coins.
 - **Do not share Paykit's database connection without care.** If a COMMIT and its

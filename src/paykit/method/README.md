@@ -52,9 +52,11 @@ Your app must also do this:
   account in `inSpendingTurn`. Two transactions made at once can use the same
   coins or the same nonce. A send that gets no turn in time throws
   `StillSendingError`, and nothing was sent.
-- **Use an RPC that keeps old receipts.** A payee can check a payment long after
+- **Use an RPC that keeps old receipts and takes a broadcast right after a burst
+  of reads.** A payee can check a payment long after
   it was made. Without the receipt it cannot credit it, and a payer never learns
-  that it paid.
+  that it paid. Some public RPCs answer 429 to the broadcast, because signing has
+  just made six requests.
 - **Call `resumePayments`**, and `flush` after it. Call it once the feed was read
   to its end: at each start, on each return to the front, and when the network is
   back. Otherwise call it with growing pauses, and only while the wallet's
@@ -69,7 +71,8 @@ Your app must also do this:
 1. **Start.** Write the attempt ID to the journal.
 2. **Sign.** WDK signs, and nothing is sent.
 3. **Save.** Write the raw transaction to the journal.
-4. **Broadcast.** Send the saved bytes.
+4. **Broadcast.** Send the saved bytes. If an EVM node is too busy (HTTP 429), send
+   them again after a second, three times at most in all.
 5. **Ask the network** until it has the payment, for at most 20 seconds in all.
 
 Steps 2 to 4 hold the chain's turn to spend, so that no other send picks the same
@@ -87,6 +90,21 @@ send that took the same coins or nonce meanwhile. So each rail says with
 `sendAgain` whether a repeat makes sense: for Bitcoin while no other transaction
 spends one of the coins, and for USD₮ while the node does not count the nonce as
 used. Without an answer, nothing is sent this time.
+
+### The nonce of a USD₮ payment
+
+The node may not list our last transaction yet, and two payments with one nonce
+can never both run. So the payer gives `sign` the rail's last transactions from
+the journal. The next nonce is the highest of:
+
+- the node's count, with its pending transactions, and
+- 1 + the nonce of each transaction that is paid, or that is open and less than
+  24 hours old.
+
+Older open ones are left out on purpose. They are not sent again, so the new
+payment takes their nonce, and once it is in a block they can never run. The
+Bitcoin rail does not need the list. Sends from outside Paykit are not in the
+journal: for those, only the node's count helps.
 
 ## What it answers
 
@@ -140,6 +158,9 @@ a Bitcoin address that this wallet has already paid. It never answers
   pending.
 - **A cap on fees.** 500 sats per vbyte for Bitcoin, and 0.01 ETH for USD₮.
   Without a fee rate from esplora there is no Bitcoin payment.
+- **A USD₮ payment offers at least 1 gwei per gas, plus the tip.** A tiny base fee
+  can grow 500 times within minutes, and the payment would be stuck. What is not
+  used is not paid, but the account must hold the whole limit in ETH.
 - **Bitcoin counts with one confirmation, USD₮ with its block.** A
   reorganization can take a credited payment back.
 - **A payment to a list's address needs the record of `addresses`.** There is no

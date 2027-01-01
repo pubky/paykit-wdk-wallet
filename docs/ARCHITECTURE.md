@@ -231,6 +231,8 @@ The [method's README](../src/paykit/method/README.md) has the details. In short:
   before the network can see it. A repeat sends the same bytes, for 24 hours at
   most, and only when it can replace no other transaction of this wallet. The
   `bitkit-regtest` build cannot always tell ([BITKIT-DEMO.md](BITKIT-DEMO.md)).
+- **The journal helps to choose the nonce.** A node may not list our last USD₮
+  transaction yet, so the next nonce also counts the ones in the journal.
 - **Failed only when it is final.** A missing receipt never means failed. A
   reverted USD₮ transfer fails once its block is final, and a Bitcoin payment
   once another transaction that spends its coins has 6 confirmations.

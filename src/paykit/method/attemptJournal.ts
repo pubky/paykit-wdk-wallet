@@ -53,6 +53,9 @@ const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS payment_attempts (
   created_at INTEGER NOT NULL
 )`;
 
+/** Enough to hold the highest nonce, because nonces go up from one payment to the next. */
+const LAST_SENT = 20;
+
 export class AttemptJournal {
   constructor(private readonly database: SqlDatabase) {
     outsideTransaction(database, () => database.exec(CREATE_TABLE));
@@ -65,6 +68,18 @@ export class AttemptJournal {
   /** The endpoint's transactions that may have been sent and are not settled. */
   signed(endpoint: string): SignedAttempt[] {
     return this.read(`WHERE state = 'signed' AND endpoint = ? ORDER BY created_at`, [endpoint]) as SignedAttempt[];
+  }
+
+  /** The endpoint's last transactions that are paid, or signed for a payment that started after `signedSinceMs`. */
+  lastSent(endpoint: string, signedSinceMs: number): SignedTransaction[] {
+    return outsideTransaction(this.database, () =>
+      this.database.all<{ id: string; raw: string }>(
+        `SELECT tx_id AS id, raw_tx AS raw FROM payment_attempts
+         WHERE endpoint = ? AND (state = 'paid' OR (state = 'signed' AND created_at > ?))
+         ORDER BY rowid DESC LIMIT ${LAST_SENT}`,
+        [endpoint, signedSinceMs],
+      ),
+    );
   }
 
   /** Whether a payment to this address was made or may still be. */
