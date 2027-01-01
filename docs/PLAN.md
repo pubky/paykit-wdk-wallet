@@ -49,7 +49,7 @@ There is no migration from the Paykit 0.1 version.
    proofs. It replaces `src/paykit/service/placeholderMethod.ts`, and calls
    `resumePayments` in the host loop, after the first whole read and before
    the flush. This PR also puts `signTypedData` back in `wdk.config.js`,
-   together with its guard. [ARCHITECTURE.md](ARCHITECTURE.md#kept-for-pr-3)
+   together with its guard. [ARCHITECTURE.md](ARCHITECTURE.md#kept-for-payment-proofs)
    lists the code kept for it.
 4. **The screens.** Contacts, payment requests, payments to people, and
    backup. It stores Paykit's events first and then acknowledges them. Until
