@@ -18,14 +18,12 @@ export type Row = Record<string, string | number | null>;
 
 type Table = {
   create: string;
-  /** Adds what the table of an earlier version does not have. */
-  upgrade?: (database: SqlDatabase) => void;
+  /** Runs before the backup's rows are written. */
+  prepare?: (database: SqlDatabase) => void;
   /** The columns in the backup, each with the check of its values. */
   columns: Record<string, (value: unknown) => boolean>;
   /** What happens to a row that the database has already. */
   onConflict?: string;
-  /** The backup's rows replace all others. */
-  replacesAll?: true;
   /** Which rows of a backup are written. All of them when this is missing. */
   isRestored?: (row: Row) => boolean;
   /** Checks what one column alone does not show. */
@@ -44,9 +42,11 @@ const isOneOf =
 const TABLES = {
   contacts: {
     create: CREATE_CONTACTS,
-    // Without list_message_id: a restore withdraws the lists, and a contact without one gets it again.
+    // A restore withdraws the lists, and the restored app knows nothing of a contact that only this phone has.
+    prepare: (database) => database.exec('UPDATE contacts SET linked = 0, list_message_id = NULL'),
+    // Without list_message_id, so that each contact gets the list again.
     columns: { pubky: isText, name: isText, linked: isOneOf(0, 1) },
-    replacesAll: true,
+    onConflict: 'ON CONFLICT (pubky) DO UPDATE SET name = excluded.name, linked = excluded.linked',
   },
   orders: {
     create: CREATE_ORDERS,
@@ -76,7 +76,7 @@ const TABLES = {
   },
   payments: {
     create: CREATE_PAYMENTS,
-    upgrade: addNotPaidColumn,
+    prepare: addNotPaidColumn,
     columns: {
       attempt_id: isText,
       payee: isText,
@@ -156,10 +156,9 @@ export function readAppRows(database: SqlDatabase): AppRows {
 /** Writes the rows of a backup, all or none. Writing the same ones again changes nothing. */
 export function writeAppRows(database: SqlDatabase, rows: AppRows): void {
   inTransaction(database, () => {
-    for (const [name, { create, upgrade, columns, onConflict = '', replacesAll, isRestored = () => true }] of tables) {
+    for (const [name, { create, prepare, columns, onConflict = '', isRestored = () => true }] of tables) {
       database.exec(create);
-      upgrade?.(database);
-      if (replacesAll) database.run(`DELETE FROM ${name}`);
+      prepare?.(database);
       const names = Object.keys(columns);
       const insert = `INSERT INTO ${name} (${names.join(', ')}) VALUES (${names.map(() => '?').join(', ')}) ${onConflict}`;
       for (const row of rows[name].filter(isRestored)) {

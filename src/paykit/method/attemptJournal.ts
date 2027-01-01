@@ -53,6 +53,9 @@ export const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS payment_attempts (
   created_at INTEGER NOT NULL
 )`;
 
+/** What the user said about a payment without a clear end. */
+export type SettledAs = (attemptId: string) => 'paid' | 'not-paid' | undefined;
+
 /** Enough to hold the highest nonce, because nonces go up from one payment to the next. */
 const LAST_SENT = 20;
 
@@ -60,12 +63,13 @@ export class AttemptJournal {
   private readonly listeners = new Set<() => void>();
 
   /**
-   * `isCalledNotPaid` says that the user called an attempt not paid. Its row stays
-   * as it is, because the transaction can still run. If it does, `paid` counts.
+   * `settledAs` says how the user called an attempt that the network says nothing
+   * about. Its row stays as it is, because the transaction can still run. If it
+   * does, `paid` counts.
    */
   constructor(
     private readonly database: SqlDatabase,
-    readonly isCalledNotPaid: (attemptId: string) => boolean = () => false,
+    readonly settledAs: SettledAs = () => undefined,
   ) {
     outsideTransaction(database, () => database.exec(CREATE_TABLE));
   }
@@ -111,7 +115,7 @@ export class AttemptJournal {
   /** Whether a payment to this address was made or may still be, as far as the user knows. */
   hasPaidTo(endpoint: string, address: string): boolean {
     return this.read(`WHERE state != 'failed' AND endpoint = ? AND address = ?`, [endpoint, address]).some(
-      ({ state, payment }) => state === 'paid' || !this.isCalledNotPaid(payment.attemptId),
+      ({ state, payment }) => state === 'paid' || this.settledAs(payment.attemptId) !== 'not-paid',
     );
   }
 

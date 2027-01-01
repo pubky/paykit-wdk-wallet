@@ -126,9 +126,10 @@ export class Payer {
     for (const earlier of this.journal.signed(rail.identifier)) {
       // Its `pay` may still wait for the result, so this asks the network and not `outcomeOf`.
       const { state } = await this.progressOf(earlier, rail);
-      if (state === 'waiting' && !this.journal.isCalledNotPaid(earlier.payment.attemptId)) {
-        throw notSubmitted('an earlier payment is not settled yet');
-      }
+      // The user's answer counts once this app no longer sends the transaction again.
+      const isSettled =
+        this.journal.settledAs(earlier.payment.attemptId) !== undefined && !mayBeSentAgain(earlier.startedAtMs);
+      if (state === 'waiting' && !isSettled) throw notSubmitted('an earlier payment is not settled yet');
       // The user can have called it not paid, and the network shows only now that it was.
       if (state === 'paid' && earlier.payment.address === address) throw notSubmitted('this address was already paid');
     }

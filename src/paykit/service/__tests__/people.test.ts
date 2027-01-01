@@ -29,6 +29,7 @@ function restart() {
     journal,
     ownUsdtAddress: async () => '0xMe',
     randomBytes: (length) => new Uint8Array(length).fill(7),
+    restoredAtMs: undefined,
     resumeSoon: () => {},
     backUpSoon,
   });

@@ -15,7 +15,7 @@ import {
 import { DISPATCH_ORIGIN, PUBKY_CLIENT_ID } from '../../config/paykit';
 import type { PubkyIdentity } from '../../pubky/identity';
 import { toBuffer, toHex } from './bytes';
-import type { EnrolmentRecordAt, EnrolmentRecords } from './enrolmentRecord';
+import type { EnrolmentRecord, EnrolmentRecordAt, EnrolmentRecords } from './enrolmentRecord';
 import { withPaykitErrors } from './paykitErrors';
 import { secretOf, withSignerRestore, type SignerSetup } from './signer';
 
@@ -44,13 +44,12 @@ export function enrol(setup: EnrolmentSetup, identity: PubkyIdentity): Promise<N
   });
 }
 
-/** Replaces any enrolment on record, and later the backup too. Call it only when the user asks for a new app. */
-export function startNewApp(setup: EnrolmentSetup, publicKey: string): void {
-  startRecord(setup, publicKey, true);
-}
-
-function startRecord(
-  { records, randomBytes }: EnrolmentSetup,
+/**
+ * Puts a new enrolment on record, in place of any other. With `startedOver`, the
+ * new app replaces the backup, whatever that is.
+ */
+export function startRecord(
+  { records, randomBytes }: Pick<EnrolmentSetup, 'records' | 'randomBytes'>,
   publicKey: string,
   startedOver?: true,
 ): EnrolmentRecordAt<'started'> {
@@ -120,7 +119,7 @@ async function complete(
   { host, records }: EnrolmentSetup,
   { publicKey, reference, startedOver }: EnrolmentRecordAt<'accepted'>,
 ): Promise<NativeWalletInterface> {
-  return saveJoined(records, publicKey, await host.completeEnrollment(toBuffer(reference)), startedOver);
+  return saveJoined(records, publicKey, await host.completeEnrollment(toBuffer(reference)), { startedOver });
 }
 
 /** Puts the app of the open wallet on record, so that the next launch loads it. */
@@ -128,10 +127,10 @@ export async function saveJoined(
   records: EnrolmentRecords,
   publicKey: string,
   wallet: NativeWalletInterface,
-  startedOver?: true,
+  more: Pick<EnrolmentRecord, 'startedOver' | 'restoredAtMs'>,
 ): Promise<NativeWalletInterface> {
   try {
-    records.save({ step: 'joined', publicKey, appId: toHex(await wallet.appId()), startedOver });
+    records.save({ step: 'joined', publicKey, appId: toHex(await wallet.appId()), ...more });
   } catch (error) {
     // The caller gets no wallet to close, and an open one would block the retry.
     await wallet.shutdown();

@@ -25,7 +25,7 @@ export type PaykitState =
   | { state: 'ready'; connection: 'connecting' | 'online' | 'offline' }
   /** Another app or device signs for the identity. Only the user may change that. */
   | { state: 'signer-elsewhere' }
-  /** The user removed this app from the identity. A retry connects it as a new app. */
+  /** The user removed this app from the identity. A retry restores another app from the backup, or makes a new one. */
   | { state: 'removed' }
   /** The wallet is open but does nothing until the reason is gone. It goes on by itself then. */
   | { state: 'stopped'; reason: StopReason }
@@ -45,7 +45,7 @@ type ReadPhrase = () => Promise<string>;
 const SIGN_IN_PAUSE_MS = 60_000;
 
 const NO_BACKUP: BackupStatus = { failing: false };
-const NOTHING_PENDING: PendingRequests = { asNewApp: false, takeOver: false };
+const NOTHING_PENDING: PendingRequests = { newApp: false, takeOver: false };
 
 export class PaykitService {
   private status = this.withPubky(getSetUpPubky() ? { state: 'working', step: 'connecting' } : { state: 'not-set-up' });
@@ -117,15 +117,14 @@ export class PaykitService {
     });
   }
 
-  /** Call this only when the user asks for it. */
+  /** Call this only when the user asks for it. After `backup-unusable` it gives the backup up, so ask the user first. */
   retry(): Promise<void> {
     return this.inTurn(async () => {
       const { status } = this;
       if (status.state === 'ready') return;
-      const needsNewApp =
-        status.state === 'removed' ||
-        (status.state === 'failed' && (status.failure === 'start-over' || status.failure === 'backup-unusable'));
-      if (needsNewApp) this.pending.asNewApp = true;
+      const failure = status.state === 'failed' ? status.failure : undefined;
+      if (status.state === 'removed' || failure === 'start-over') this.pending.newApp = 'if-no-backup';
+      if (failure === 'backup-unusable') this.pending.newApp = 'without-backup';
       await this.lastAttempt();
     });
   }
@@ -142,7 +141,8 @@ export class PaykitService {
   /**
    * Goes on with Paykit on this phone after another one took over. That one
    * pauses then. Call this only when the user asks for it. Answers why it
-   * failed, and then this phone stays as it was.
+   * failed. This phone then stays paused and loses nothing, but it can have
+   * the contacts and payments of the backup already.
    */
   useThisPhone(): Promise<ConnectFailure | undefined> {
     return this.inTurn(async () => {

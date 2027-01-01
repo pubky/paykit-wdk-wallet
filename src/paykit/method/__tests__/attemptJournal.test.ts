@@ -114,13 +114,21 @@ it('knows an address until the payment to it has failed', () => {
 });
 
 it('gives an address free when the user called the payment to it not paid, until it is paid', () => {
-  const journal = new AttemptJournal(openNodeDatabase(':memory:'), (attemptId) => attemptId === '1');
+  const journal = new AttemptJournal(openNodeDatabase(':memory:'), () => 'not-paid');
   const { endpoint, address } = paymentFor('1');
   journal.start(paymentFor('1'));
   journal.saveSigned('1', { id: 'tx', raw: 'raw' });
   expect(journal.hasPaidTo(endpoint, address)).toBe(false);
   expect(journal.stateOf('1')).toBe('signed');
   journal.markPaid('1', {}, undefined);
+  expect(journal.hasPaidTo(endpoint, address)).toBe(true);
+});
+
+it('keeps an address taken when the user called the payment to it paid', () => {
+  const journal = new AttemptJournal(openNodeDatabase(':memory:'), () => 'paid');
+  const { endpoint, address } = paymentFor('1');
+  journal.start(paymentFor('1'));
+  journal.saveSigned('1', SIGNED);
   expect(journal.hasPaidTo(endpoint, address)).toBe(true);
 });
 

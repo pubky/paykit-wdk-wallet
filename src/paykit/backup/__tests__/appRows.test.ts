@@ -162,22 +162,22 @@ it.each<[PaymentRecord['state'], PaymentRecord['state'], PaymentRecord['state']]
 /** What the phone knows of the payment '1'. */
 function addPayment({ payments }: Phone, state: PaymentRecord['state'] | 'called-not-paid') {
   payments.save({ ...PAYMENT, attemptId: '1', state: state === 'called-not-paid' ? 'unsure' : state });
-  if (state === 'called-not-paid') payments.callNotPaid('1');
+  if (state === 'called-not-paid') payments.saveAnswer('1', 'not-paid');
 }
 
 it.each([
-  ['called-not-paid', 'unsure', 'failed', true],
-  ['unsure', 'called-not-paid', 'failed', true],
-  ['called-not-paid', 'paid', 'paid', false],
-  ['paid', 'called-not-paid', 'paid', false],
-] as const)('keeps the answer "not paid" unless it was paid: %s here, %s in the backup', (local, inBackup, state, isCalledNotPaid) => {
+  ['called-not-paid', 'unsure', 'failed', 'not-paid'],
+  ['unsure', 'called-not-paid', 'failed', 'not-paid'],
+  ['called-not-paid', 'paid', 'paid', 'paid'],
+  ['paid', 'called-not-paid', 'paid', 'paid'],
+] as const)('keeps the answer "not paid" unless it was paid: %s here, %s in the backup', (local, inBackup, state, settledAs) => {
   const [first, second] = [newPhone(), newPhone()];
   addPayment(first, inBackup);
   addPayment(second, local);
   expect(isAppRows(readAppRows(first.database))).toBe(true);
   restore(first, second);
   expect(second.payments.all()).toMatchObject([{ state }]);
-  expect(second.payments.isCalledNotPaid('1')).toBe(isCalledNotPaid);
+  expect(second.payments.settledAs('1')).toBe(settledAs);
 });
 
 it('writes into a table of payments that an earlier version made', () => {
@@ -186,7 +186,7 @@ it('writes into a table of payments that an earlier version made', () => {
   const database = openNodeDatabase(':memory:');
   database.exec(CREATE_PAYMENTS);
   writeAppRows(database, readAppRows(first.database));
-  expect(new PaymentRecords(database).isCalledNotPaid('1')).toBe(true);
+  expect(new PaymentRecords(database).settledAs('1')).toBe('not-paid');
 });
 
 it.each<[Order['state'], Order['state'], Order['state']]>([
@@ -224,7 +224,7 @@ it('keeps the credits and addresses of both, and the local row of each', async (
   expect(issued.map(({ account_index, payer }) => [account_index, payer])).toEqual([[1, 'cleo'], [2, 'ben'], [3, 'dan']]);
 });
 
-it('takes the contacts of the backup only, each without a list message', () => {
+it('takes the contacts of the backup, and keeps the others, all without a list message', () => {
   const [first, second] = [newPhone(), newPhone()];
   first.contacts.add('ana', 'Anna');
   first.contacts.markLinked('ana');
@@ -232,6 +232,12 @@ it('takes the contacts of the backup only, each without a list message', () => {
   second.contacts.add('ana', 'Ana');
   second.contacts.saveListMessage('ana', 'message-2');
   second.contacts.add('ben', 'Ben');
+  second.contacts.markLinked('ben');
+  second.contacts.saveListMessage('ben', 'message-3');
   restore(first, second);
-  expect(second.contacts.all()).toEqual([{ pubky: 'ana', name: 'Anna', linked: true, listMessageId: null }]);
+  expect(second.contacts.all()).toEqual([
+    { pubky: 'ana', name: 'Anna', linked: true, listMessageId: null },
+    // The restored app has to reach this one again.
+    { pubky: 'ben', name: 'Ben', linked: false, listMessageId: null },
+  ]);
 });

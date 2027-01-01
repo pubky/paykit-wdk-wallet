@@ -25,8 +25,10 @@ export type EnrolmentRecord = (
   | { step: 'accepted'; publicKey: string; reference: string }
   | { step: 'joined'; publicKey: string; appId: string }
 ) & {
-  /** The user chose this app over the one in the backup. Gone once this app has made its first backup, which replaces that. */
+  /** This app may replace the backup of another one: the user started over, or removed that one. Gone once this app has made its first backup, which replaces that. */
   startedOver?: true;
+  /** When this phone last restored the app from its backup. Missing when it never did. */
+  restoredAtMs?: number;
 };
 
 export type EnrolmentRecordAt<Step extends EnrolmentRecord['step']> = Extract<EnrolmentRecord, { step: Step }>;

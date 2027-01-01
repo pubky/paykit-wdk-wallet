@@ -14,13 +14,13 @@ import { createPaymentMethod } from '../method';
 import { withTimeLimit } from '../method/timeLimit';
 import { openWalletDatabase, SqliteWalletStore, type SqlDatabase } from '../store';
 import { BackupKeeper, type BackupStatus } from './backupKeeper';
-import { enrol, startNewApp, type EnrolmentSetup } from './enrol';
+import { enrol, startRecord, type EnrolmentSetup } from './enrol';
 import { EnrolmentRecords } from './enrolmentRecord';
 import { HostLoop, type FeedState } from './hostLoop';
 import { failureFrom } from './paykitErrors';
 import { PaymentRecords } from './paymentRecords';
 import { People, type PeopleOptions } from './people';
-import { restoreApp, takeAppBack, type RestoreSetup } from './restore';
+import { replaceApp, restoreApp, takeAppBack, type RestoreSetup } from './restore';
 import { resumeAppApprovals, takeOverSigning } from './signer';
 import { loadSigner, saveSignerId } from './signerIdStorage';
 
@@ -32,14 +32,14 @@ const APPROVALS_INTERVAL_MS = 60 * 60 * 1000;
 
 /** What the user asked for and has not happened yet. */
 export type PendingRequests = {
-  /** Forget the enrolment on record and make a new app. */
-  asNewApp: boolean;
+  /** Forget the enrolment on record and make a new app. `if-no-backup` restores the backup of another app instead. */
+  newApp: false | 'if-no-backup' | 'without-backup';
   /** Make this phone the signer first. */
   takeOver: boolean;
 };
 
 export type OpenWalletOptions = {
-  /** `open` sets each one to false as soon as it is done, also when a later step fails. */
+  /** `open` sets each one to false as soon as that is done, also when a later step fails. */
   pending: PendingRequests;
   /** Restore the newest backup over the app of this phone, because another phone took over from it. */
   takeBack: boolean;
@@ -94,7 +94,7 @@ export class OpenWallet {
       });
       const payments = new PaymentRecords(database);
       const { method, addresses, journal, ownUsdtAddress } = createPaymentMethod(database, (attemptId) =>
-        payments.isCalledNotPaid(attemptId),
+        payments.settledAs(attemptId),
       );
       const setup: EnrolmentSetup & RestoreSetup = {
         enrollment: new WalletEnrollment(store),
@@ -111,18 +111,19 @@ export class OpenWallet {
 
       const { pending, takeBack, readPhrase } = options;
       const { publicKey } = identity;
-      if (pending.asNewApp) {
+      if (pending.newApp === 'without-backup') {
         // On record at once, so that a retry after a later failure does not restore the old app.
-        startNewApp(setup, publicKey);
-        pending.asNewApp = false;
+        startRecord(setup, publicKey, true);
+        pending.newApp = false;
       }
       if (pending.takeOver) {
         await takeOverSigning(setup, identity);
         pending.takeOver = false;
       }
-      const opened = takeBack
-        ? await takeAppBack(setup, identity)
-        : ((await restoreApp(setup, identity)) ?? (await enrol(setup, identity)));
+      const bringBack = takeBack ? takeAppBack : pending.newApp ? replaceApp : restoreApp;
+      const restored = await bringBack(setup, identity);
+      pending.newApp = false;
+      const opened = restored ?? (await enrol(setup, identity));
       // The bindings return the class, which also has uniffiDestroy.
       wallet = opened as NativeWallet;
       const backups = new BackupKeeper({
@@ -143,6 +144,7 @@ export class OpenWallet {
         journal,
         ownUsdtAddress,
         randomBytes,
+        restoredAtMs: setup.records.load(publicKey)?.restoredAtMs,
       });
     } catch (error) {
       // Paykit must let go of the database, or the next wallet could not open it.

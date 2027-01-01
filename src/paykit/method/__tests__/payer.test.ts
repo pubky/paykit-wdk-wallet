@@ -177,10 +177,25 @@ describe('pay', () => {
     expect(journal.find('1')?.state).toBe('paid');
   });
 
+  it.each(['paid', 'not-paid'] as const)(
+    'goes on after the user called an earlier payment %s, once that is not sent again',
+    async (answer) => {
+      await leaveSigned('1');
+      payer = new Payer(new AttemptJournal(database, (attemptId) => (attemptId === '1' ? answer : undefined)), [rail]);
+      rail.network = async ({ id }) => (id === 'tx-1' ? WAITING : PAID);
+      const startedAtMs = journal.find('1')!.startedAtMs;
+      jest.setSystemTime(startedAtMs + LONGEST_COMPLETION_MS - 1);
+      expect(await resultOf(pay('2'))).toBe('NotSubmitted');
+      jest.setSystemTime(startedAtMs + LONGEST_COMPLETION_MS);
+      expect(await resultOf(pay('3'))).toBe('Paid');
+    },
+  );
+
   describe('after the user called an earlier payment not paid', () => {
     beforeEach(async () => {
       await leaveSigned('1');
-      payer = new Payer(new AttemptJournal(database, (attemptId) => attemptId === '1'), [rail]);
+      payer = new Payer(new AttemptJournal(database, (attemptId) => (attemptId === '1' ? 'not-paid' : undefined)), [rail]);
+      jest.setSystemTime(journal.find('1')!.startedAtMs + LONGEST_COMPLETION_MS);
     });
     /** To the address of the first one, as for the same request. */
     const payAgain = () => resultOf(payer.pay('2', () => ({ ...paymentFor('2'), address: 'address-1' })));

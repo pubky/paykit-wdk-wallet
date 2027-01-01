@@ -127,7 +127,7 @@ it('shows how a payment of the method stands', async () => {
 
 it('pays an address again once the user called the payment to it not paid', () => {
   const calledNotPaid = new Set<string>();
-  const { method: real } = createPaymentMethod(database, (attemptId) => calledNotPaid.has(attemptId));
+  const { method: real } = createPaymentMethod(database, (attemptId) => (calledNotPaid.has(attemptId) ? 'not-paid' : undefined));
   const address = 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx';
   const endpoint = BTC_CHAIN.endpointId;
   new AttemptJournal(database).start({ ...paymentFor('1', endpoint), address });

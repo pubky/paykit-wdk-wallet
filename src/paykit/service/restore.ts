@@ -13,10 +13,10 @@ import { openBackup } from '../backup/sealedFile';
 import type { IssuedAddresses } from '../method/issuedAddresses';
 import type { SqlDatabase } from '../store';
 import { toBuffer } from './bytes';
-import { saveJoined, type EnrolmentSetup } from './enrol';
+import { saveJoined, startRecord, type EnrolmentSetup } from './enrol';
 import { codeOf, logPaykitError, PaykitError, withPaykitErrors } from './paykitErrors';
 
-export type RestoreSetup = Pick<EnrolmentSetup, 'records' | 'loadSigner' | 'saveSignerId'> & {
+export type RestoreSetup = Pick<EnrolmentSetup, 'records' | 'randomBytes' | 'loadSigner' | 'saveSignerId'> & {
   host: Pick<WalletHostInterface, 'restore'>;
   homeserver: Pick<WalletHomeserver, 'get'>;
   database: SqlDatabase;
@@ -38,6 +38,24 @@ export function restoreApp(setup: RestoreSetup, identity: PubkyIdentity): Promis
     // Also with an unfinished enrolment: another phone can have enrolled and made a backup since.
     const backup = await fetchBackup(setup.homeserver, identity);
     return backup && restore(setup, publicKey, backup);
+  });
+}
+
+/**
+ * As `restoreApp`, for when the app on record was removed from the identity or
+ * can never finish its enrolment. Without the backup of another app, this puts a
+ * new enrolment on record for `enrol`. Call it only when the user asks for it.
+ */
+export function replaceApp(setup: RestoreSetup, identity: PubkyIdentity): Promise<NativeWalletInterface | undefined> {
+  return withPaykitErrors(async () => {
+    const { publicKey } = identity;
+    const record = setup.records.load(publicKey);
+    const backup = await fetchBackup(setup.homeserver, identity);
+    const isOfRemovedApp = record?.step === 'joined' && backup?.appId === record.appId;
+    if (backup && !isOfRemovedApp) return restore(setup, publicKey, backup);
+    // A removed app never comes back, so the new one may replace its backup.
+    startRecord(setup, publicKey, isOfRemovedApp || undefined);
+    return undefined;
   });
 }
 
@@ -86,5 +104,5 @@ async function restore(
     logPaykitError(error);
     throw new PaykitError('backup-unusable');
   }
-  return saveJoined(records, publicKey, wallet);
+  return saveJoined(records, publicKey, wallet, { restoredAtMs: Date.now() });
 }

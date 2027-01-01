@@ -31,6 +31,7 @@ import { readAmount } from './amounts';
 import { toHex } from './bytes';
 import {
   codeOf,
+  isRefusal,
   isSavedForLater,
   logPaykitError,
   PaykitError,
@@ -90,7 +91,7 @@ type Confirmed = {
   shown: PaymentConfirmation;
   /** Paykit's own object. */
   refusal?: PaymentRefusalInterface;
-  /** For our own warning: the attempt IDs of the earlier payments. */
+  /** The attempt IDs of the earlier payments that may have been made. */
   earlier?: string[];
 };
 
@@ -123,6 +124,8 @@ export class Paying {
     private readonly journal: JournalView,
     /** Asks for a `resumePayments` soon. Paykit settles open payments there. */
     private readonly resumeSoon: () => void,
+    /** When this phone last restored its app. Undefined when it never did. */
+    private readonly restoredAtMs?: number,
   ) {}
 
   /** The requests that we received. One in an asset that this wallet does not have is left out. */
@@ -229,7 +232,8 @@ export class Paying {
       const open = earlier.filter(
         (payment) => isOpenPayment(payment) && (requestHash === null || payment.requestHash === requestHash),
       );
-      if (open.some((payment) => this.mayStillBeSent(payment))) failure = 'in-progress';
+      const warnedOf = approved.confirmed.flatMap((confirmed) => confirmed.earlier ?? []);
+      if (open.some((payment) => this.mayStillBeSent(payment)) || this.mayBeMissing(warnedOf)) failure = 'in-progress';
       // The next preview then starts with the warning. For a request, Paykit gives its own.
       else if (requestHash === null && hasUnconfirmed(open, approved.confirmed)) failure = 'changed';
     } catch (error) {
@@ -296,15 +300,23 @@ export class Paying {
         .filter(({ requestHash }) => requestHash && toHex(requestHash) === id)
         .flatMap((payment) => payment.attempts);
       if (attempts.length === 0) return 'other';
+      const attemptIds = attempts.map((attempt) => attempt.attemptId());
+      if (answer === 'not-paid' && this.mayBeMissing(attemptIds)) return 'in-progress';
+
+      // "Not paid" is about the request, so it holds for each payment of it, also one that Paykit has no doubt about.
+      const answered = answer === 'paid' ? attemptIds : [...attemptIds, ...mine.map(({ attemptId }) => attemptId)];
+      // Ours first: once Paykit has the answer it has no doubt any more, and never says what the user answered.
+      const takeBack = new Map([...new Set(answered)].map((attemptId) => [attemptId, this.records.saveAnswer(attemptId, answer)]));
       const resolution = answer === 'paid' ? ConfirmedResolution.Paid : ConfirmedResolution.Failed;
-      for (const attempt of attempts) {
-        await this.wallet.resolveConfirmedAttempt(attempt, resolution);
-        // Paykit then lists the payment as finished, and does not say that the user called it paid.
-        const payment = mine.find(({ attemptId }) => attemptId === attempt.attemptId());
-        if (payment && answer === 'paid') this.records.save({ ...payment, state: 'paid' });
+      try {
+        for (const attempt of attempts) {
+          await this.wallet.resolveConfirmedAttempt(attempt, resolution);
+          takeBack.delete(attempt.attemptId());
+        }
+      } catch (error) {
+        if (isRefusal(error)) takeBack.forEach((undo) => undo());
+        throw error;
       }
-      // The answer is about the request, so it holds for each payment of it, also one that Paykit has no doubt about.
-      if (answer === 'not-paid') mine.forEach(({ attemptId }) => this.records.callNotPaid(attemptId));
       this.resumeSoon();
       return 'done';
     } catch (error) {
@@ -433,6 +445,16 @@ export class Paying {
     return isOpenPayment(payment) && mayBeSentAgain(this.startOf(payment));
   }
 
+  /**
+   * Whether one of these attempts can be from between the backup and the restore.
+   * This phone has no record of such a payment, and its transaction may still run.
+   */
+  private mayBeMissing(attemptIds: string[]): boolean {
+    if (this.restoredAtMs === undefined || !mayBeSentAgain(this.restoredAtMs)) return false;
+    const known = new Set(this.records.all().map(({ attemptId }) => attemptId));
+    return attemptIds.some((attemptId) => !known.has(attemptId));
+  }
+
   /** The journal decides by its own time whether it sends a payment again, so that one comes first. */
   private startOf({ attemptId, createdAtMs }: PaymentRecord): number {
     return this.journal.startedAtMs(attemptId) ?? createdAtMs;
@@ -471,7 +493,7 @@ export class Paying {
       case PaymentStage.Finished:
       case PaymentStage.Abandoned:
         // Another app of the user can end a payment whose transaction is still out there.
-        return attempt === 'signed' && !this.records.isCalledNotPaid(attemptId) ? 'unsure' : 'failed';
+        return attempt === 'signed' && this.records.settledAs(attemptId) !== 'not-paid' ? 'unsure' : 'failed';
       default:
         return 'unsure';
     }
@@ -545,7 +567,10 @@ function warningFrom(error: unknown): Confirmed | undefined {
   if (!refusal || !kind) return undefined;
   if (kind.tag === RefusalKind_Tags.HeldAfterRestore) return { refusal, shown: { kind: 'may-be-cancelled' } };
   // Without a doubt in it, Paykit takes no confirmation.
-  if (kind.tag === RefusalKind_Tags.MayBePaid && kind.inner.doubt) return { refusal, shown: { kind: 'may-be-paid' } };
+  if (kind.tag === RefusalKind_Tags.MayBePaid && kind.inner.doubt) {
+    const { restored, unknown, orphaned, pendingAtMethod } = kind.inner.doubt;
+    return { refusal, shown: { kind: 'may-be-paid' }, earlier: [...restored, ...unknown, ...orphaned, ...pendingAtMethod] };
+  }
   return undefined;
 }
 

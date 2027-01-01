@@ -2,7 +2,7 @@ import { WalletError, WalletScopes } from '@synonymdev/react-native-paykit';
 import * as SecureStore from 'expo-secure-store';
 
 import { openNodeDatabase } from '../../store/__tests__/nodeDatabase';
-import { enrol, startNewApp, type EnrolmentSetup } from '../enrol';
+import { enrol, startRecord, type EnrolmentSetup } from '../enrol';
 import { EnrolmentRecords } from '../enrolmentRecord';
 import { takeOverSigning } from '../signer';
 import { deleteSignerId, loadSigner, saveSignerId } from '../signerIdStorage';
@@ -190,7 +190,7 @@ describe('when the identity has a signer already', () => {
     const restoreOwnSigner = jest.spyOn(paykit.host, 'restoreOwnSigner');
     jest.spyOn(paykit.host, 'approveOwnEnrollment').mockRejectedValue(new WalletError.SignerRestoreRequired());
     paykit.reinstall();
-    startNewApp(setup, 'ana');
+    startRecord(setup, 'ana', true);
 
     await expect(enrol(setup, ANA)).rejects.toMatchObject({ failure: 'unknown' });
     expect(restoreOwnSigner).toHaveBeenCalledTimes(1);
@@ -231,7 +231,7 @@ it('keeps a refused enrolment until the user starts a new one', async () => {
   expect(setup.records.load('ana')).toMatchObject({ step: 'prepared' });
   expect(paykit.enrolments.size).toBe(1);
 
-  startNewApp(setup, 'ana');
+  startRecord(setup, 'ana', true);
   await enrol(setup, ANA);
   expect(paykit.enrolments.size).toBe(2);
   expect(paykit.joinedApps).toHaveLength(1);
@@ -240,7 +240,7 @@ it('keeps a refused enrolment until the user starts a new one', async () => {
 it('remembers at every step that the user started over, and only then', async () => {
   const { setup } = setUp();
   const save = jest.spyOn(setup.records, 'save');
-  startNewApp(setup, 'ana');
+  startRecord(setup, 'ana', true);
   await (await enrol(setup, ANA)).shutdown();
   expect(save.mock.calls.map(([{ step, startedOver }]) => [step, startedOver])).toEqual([
     ['started', true],

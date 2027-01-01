@@ -26,6 +26,8 @@ export type PeopleOptions = {
   /** Give it a time limit. */
   ownUsdtAddress: () => Promise<string>;
   randomBytes: (length: number) => Uint8Array;
+  /** When this phone last restored its app. */
+  restoredAtMs: number | undefined;
   resumeSoon: () => void;
   /** Must wait for nothing. */
   backUpSoon: () => void;
@@ -52,7 +54,7 @@ export class People {
   private nextRefresh: Promise<void> | undefined;
 
   constructor(wallet: NativeWalletInterface, options: PeopleOptions) {
-    const { database, ownPubky, addresses, journal, ownUsdtAddress, randomBytes, resumeSoon, backUpSoon } = options;
+    const { database, ownPubky, addresses, journal, ownUsdtAddress, randomBytes, restoredAtMs, resumeSoon, backUpSoon } = options;
     this.backUpSoon = backUpSoon;
     this.contacts = new Contacts(wallet, new ContactRecords(database), ownPubky, ownUsdtAddress);
     this.selling = new Selling(
@@ -63,7 +65,7 @@ export class People {
       ownUsdtAddress,
       randomBytes,
     );
-    this.paying = new Paying(wallet, new PaymentRecords(database), journal, resumeSoon);
+    this.paying = new Paying(wallet, new PaymentRecords(database), journal, resumeSoon, restoredAtMs);
     this.snapshot = {
       contacts: this.contacts.all(),
       sentRequests: [],

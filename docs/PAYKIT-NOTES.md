@@ -242,9 +242,9 @@ is easy to get wrong:
 - **Some doubts only the user can end.** Paykit can refuse a request with
   `may_be_paid_reconcile`. The request page then asks whether the user paid it,
   and passes the answer on with `reconcile` and `resolveConfirmedAttempt`. It also
-  saves "I did not pay this" in its own table, so that the request can be paid
-  again and nothing warns about the old payment. A wrong answer can lead to a
-  second payment.
+  saves the answer in its own table, so that nothing waits for the old payment any
+  more. It saves it before it tells Paykit: once Paykit has the answer, it never
+  says what the user answered. A wrong answer can lead to a second payment.
 - **Removing a contact hides what is still open.** They can still pay an open
   request, but the app does not see or credit it. A payment to them may still go
   out, and the contacts do not show it. The dialog warns about both. Adding the
@@ -295,9 +295,10 @@ secret, so the recovery phrase is all that the user needs.
   backup of the new app would replace the good one.
 - **Never replace another app's backup.** Two phones that set up at the same time
   are two apps. Open the file before each write, and check its app ID. This app
-  replaces another one's backup only once, after the user chose to start over. It
-  saves that choice with the enrolment. Two writes at the same moment can still
-  cross, because the homeserver has no conditional write.
+  replaces another one's backup only once, after the user chose to start over, or
+  when it is of the app that the user removed. It saves that with the enrolment.
+  Two writes at the same moment can still cross, because the homeserver has no
+  conditional write.
 
 ### When to back up
 
@@ -339,7 +340,7 @@ up then answer `paused`.
   that it has the same app ID, and restore it over the same store. Keep that
   store: it can hold proofs that the backup does not have.
 - Your tables have rows already then. Decide for each one which row wins. This app
-  keeps the more final state of a payment.
+  keeps the more final state of a payment, and the contacts of both.
 
 ### What a restore cannot bring back
 
@@ -349,7 +350,9 @@ and more if the phone was offline.
 - **A request sent then is not shown.** If the contact pays it, the money arrives,
   but the app does not credit it.
 - **A request paid then can show as "may be paid".** The user can check with the
-  contact and say how it ended.
+  contact and say how it ended. In the first 24 hours after the restore the app does
+  not take "I did not pay this", and does not pay the request again: the transaction
+  could still run.
 - **A payment without a request made then is not shown**, so the app cannot warn
   before a second one either.
 - **A contact added or renamed then is missing**, or has the old name.
@@ -379,7 +382,9 @@ repeated. After "accepted", go straight to `completeEnrollment`:
 
 Start with a new reference only when the person asks for it, after
 `EnrollmentConflict`, `ApprovalRefused` or `app_removed`, or when the backup
-cannot be used.
+cannot be used. In the first three cases look for a backup again first: another app
+of this identity may have made one. The backup of the removed app itself is of no
+use, because a removed app never comes back.
 
 ## Signer ID
 

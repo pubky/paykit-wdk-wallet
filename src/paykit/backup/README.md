@@ -23,8 +23,9 @@ in the Paykit notes explains the order of the steps, and why.
   signing key.
 - **Never replace the backup of another app.** `BackupKeeper` opens the file
   before each write. If it holds another app ID or does not open, the keeper
-  writes nothing and reports `other-app`. Only the first backup after the user
-  started over as a new app replaces it.
+  writes nothing and reports `other-app`. There are two exceptions, each for the
+  first backup of a new app only: the user started over without the backup, or the
+  backup is of an app that the user removed from the identity.
 - **Only a sure "nothing there" may enrol a new app**
   ([why](../../../docs/PAYKIT-NOTES.md#the-order)). `readBackupFile` answers
   undefined then. Any other failure throws a `HomeserverError`.
@@ -38,7 +39,7 @@ that another one took over from.
 
 | Table | What wins |
 |---|---|
-| `contacts` | The backup's replace all. They have no list message, so each contact gets the list again. |
+| `contacts` | The backup's. A contact that only this phone has stays, and is linked again. So one that was removed on the other phone comes back. No contact has a list message, so each one gets the list again. |
 | `orders` | `sent`, then `not-sent`, then `saved`. |
 | `payments` | `paid`, then the user's answer "I did not pay this", from either side. Otherwise the backup's. |
 | `payment_attempts` | `paid`, then `failed`, then `signed`, then `started`. |

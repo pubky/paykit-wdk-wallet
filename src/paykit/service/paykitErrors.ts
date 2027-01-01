@@ -14,7 +14,7 @@ export type PaykitFailure =
   | 'try-again'
   /** Another app or device signs for the identity. Only the user may take that over. */
   | 'signer-elsewhere'
-  /** This enrolment cannot go on. A retry by the user starts a new one. */
+  /** This enrolment cannot go on. A retry by the user looks for a backup, and starts a new one if there is none. */
   | 'start-over'
   /** There is a backup, but it cannot be restored. A retry by the user starts a new app. */
   | 'backup-unusable'
@@ -119,6 +119,22 @@ export function paymentFailureFrom(error: unknown): PaymentFailure {
 /** Whether Paykit saved the call and sends it later by itself. Do not make the call again. */
 export function isSavedForLater(error: unknown): boolean {
   return WalletError.instanceOf(error) && detailsOf(error)?.keptBatch() !== undefined;
+}
+
+/** Whether Paykit certainly did not do what the call asked for. After any other error it may have, or may do it later. */
+export function isRefusal(error: unknown): boolean {
+  if (!WalletError.instanceOf(error)) return false;
+  switch (error.tag) {
+    case WalletError_Tags.NeedsUser:
+    // With a batch that goes out later, Paykit answers OutcomeUnknown instead.
+    case WalletError_Tags.RetryLater:
+    case WalletError_Tags.NotSent:
+    case WalletError_Tags.Permanent:
+    case WalletError_Tags.InvalidInput:
+      return true;
+    default:
+      return false;
+  }
 }
 
 export function logPaykitError(error: unknown): void {

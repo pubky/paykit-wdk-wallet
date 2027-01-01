@@ -20,6 +20,8 @@ export type PaymentRecord = {
   createdAtMs: number;
 };
 
+type AnswerRow = { state: PaymentRecord['state']; called_not_paid: number };
+
 export const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS payments (
   attempt_id TEXT PRIMARY KEY,
   payee TEXT NOT NULL,
@@ -71,20 +73,31 @@ export class PaymentRecords {
     );
   }
 
-  /** Saves the user's answer that this payment was not made. The journal keeps its transaction, which could still run. */
-  callNotPaid(attemptId: string): void {
-    outsideTransaction(this.database, () =>
-      this.database.run(`UPDATE payments SET state = 'failed', called_not_paid = 1 WHERE attempt_id = ? AND state != 'paid'`, [
-        attemptId,
-      ]),
-    );
+  /**
+   * Saves the user's answer about a payment. One that is paid stays paid. The
+   * journal keeps the transaction, which could still run. Call the returned
+   * function to take the answer back.
+   */
+  saveAnswer(attemptId: string, answer: 'paid' | 'not-paid'): () => void {
+    return outsideTransaction(this.database, () => {
+      const before = this.database.get<AnswerRow>('SELECT state, called_not_paid FROM payments WHERE attempt_id = ?', [attemptId]);
+      if (!before || before.state === 'paid') return () => {};
+      const [state, calledNotPaid] = answer === 'paid' ? ['paid', before.called_not_paid] : ['failed', 1];
+      const change = 'UPDATE payments SET state = ?, called_not_paid = ? WHERE attempt_id = ? AND state = ?';
+      this.database.run(change, [state, calledNotPaid, attemptId, before.state]);
+      return () =>
+        outsideTransaction(this.database, () =>
+          this.database.run(change, [before.state, before.called_not_paid, attemptId, state]),
+        );
+    });
   }
 
-  /** False again once the payment turns out to be paid. */
-  isCalledNotPaid(attemptId: string): boolean {
+  /** How the payment ended for sure, or by the user's answer. Undefined when neither says it. */
+  settledAs(attemptId: string): 'paid' | 'not-paid' | undefined {
     const row = outsideTransaction(this.database, () =>
-      this.database.get(`SELECT 1 FROM payments WHERE attempt_id = ? AND called_not_paid = 1 AND state != 'paid'`, [attemptId]),
+      this.database.get<AnswerRow>('SELECT state, called_not_paid FROM payments WHERE attempt_id = ?', [attemptId]),
     );
-    return row !== undefined;
+    if (row?.state === 'paid') return 'paid';
+    return row?.called_not_paid ? 'not-paid' : undefined;
   }
 }

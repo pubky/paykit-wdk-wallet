@@ -160,27 +160,45 @@ describe('payments', () => {
   it('stay failed once the user called them not paid, until they are paid', () => {
     const payments = newPayments();
     payments.save({ ...PAYMENT, state: 'unsure' });
-    payments.callNotPaid('01');
+    payments.saveAnswer('01', 'not-paid');
     for (const state of ['on-its-way', 'unsure'] as const) {
       payments.save({ ...PAYMENT, state });
       expect(payments.all()).toMatchObject([{ state: 'failed' }]);
-      expect(payments.isCalledNotPaid('01')).toBe(true);
+      expect(payments.settledAs('01')).toBe('not-paid');
     }
     payments.save({ ...PAYMENT, state: 'paid' });
-    payments.callNotPaid('01');
+    payments.saveAnswer('01', 'not-paid');
     expect(payments.all()).toMatchObject([{ state: 'paid' }]);
-    expect(payments.isCalledNotPaid('01')).toBe(false);
+    expect(payments.settledAs('01')).toBe('paid');
+  });
+
+  it.each([
+    ['paid', 'paid'],
+    ['not-paid', 'failed'],
+  ] as const)('can take back the answer "%s", unless the payment has changed since', (answer, state) => {
+    const payments = newPayments();
+    payments.save({ ...PAYMENT, state: 'unsure' });
+    const takeBack = payments.saveAnswer('01', answer);
+    expect(payments.all()).toMatchObject([{ state }]);
+    takeBack();
+    expect(payments.all()).toMatchObject([{ state: 'unsure' }]);
+    expect(payments.settledAs('01')).toBeUndefined();
+
+    const takeBackLater = payments.saveAnswer('01', 'not-paid');
+    payments.save({ ...PAYMENT, state: 'paid' });
+    takeBackLater();
+    expect(payments.settledAs('01')).toBe('paid');
   });
 
   it('can be called not paid in a table that an earlier version made', () => {
     const database = openNodeDatabase(':memory:');
     database.exec(CREATE_PAYMENTS);
     database.run(`INSERT INTO payments VALUES ('01', 'ben', '02', 'usdt', '2.5', 'unsure', 1)`);
-    new PaymentRecords(database).callNotPaid('01');
+    new PaymentRecords(database).saveAnswer('01', 'not-paid');
     // Opening it again changes nothing.
     const payments = new PaymentRecords(database);
     expect(payments.all()).toMatchObject([{ attemptId: '01', state: 'failed', createdAtMs: 1 }]);
-    expect(payments.isCalledNotPaid('01')).toBe(true);
+    expect(payments.settledAs('01')).toBe('not-paid');
   });
 });
 

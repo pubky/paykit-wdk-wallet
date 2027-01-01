@@ -21,6 +21,7 @@ import { pubkyError, serverError } from '../../homeserver/__tests__/fakePubkyCli
 import { AttemptJournal } from '../../method/attemptJournal';
 import { openNodeDatabase } from '../../store/__tests__/nodeDatabase';
 import type { SqlDatabase } from '../../store';
+import { toHex } from '../bytes';
 import { ContactRecords } from '../contactRecords';
 import { CreditRecords } from '../creditRecords';
 import { EnrolmentRecords } from '../enrolmentRecord';
@@ -1064,6 +1065,24 @@ describe('the backup', () => {
     expect(paykit.calls.at(-1)).toBe('load');
   });
 
+  it('makes the phone refuse "not paid" for a payment that it has no record of, also after a launch', async () => {
+    const { service, paykit, readPhrase, wallet } = await setUpNewPhone();
+    const answerNotPaid = (opened: PaykitService) => {
+      const payment = { obligation: bytes32(1), payee: undefined, requestHash: bytes32(20), beforeLoss: undefined };
+      wallet().doubtful = [{ ...payment, attempts: [{ attemptId: () => '1' }] }];
+      return opened.people!.resolveDoubt(toHex(bytes32(20)), 'not-paid');
+    };
+    await service.setUp({ signIn: true });
+    expect(await answerNotPaid(service)).toBe('in-progress');
+
+    paykit.restart();
+    const next = new PaykitService();
+    await next.start(readPhrase);
+    expect(await answerNotPaid(next)).toBe('in-progress');
+    await jest.advanceTimersByTimeAsync(24 * HOUR);
+    expect(await answerNotPaid(next)).toBe('done');
+  });
+
   it.each([
     ['is offline', () => err(pubkyError({ kind: 'transport' }))],
     ['does not say for sure that there is none', notFound],
@@ -1123,6 +1142,85 @@ describe('the backup', () => {
     expect(wallet().count('backup')).toBe(before + 1);
   });
 
+  /** The user removed the app of this phone from the identity. */
+  async function remove(wallet: FakeWallet) {
+    wallet.reads.push(new WalletError.NeedsUser(failure('app_removed')));
+    wallet.wake(FeedWake.Ready);
+    await settle();
+  }
+
+  it('of another app is restored when the user connects again after a removal', async () => {
+    const { service: other, readPhrase, paykit, wallet } = await setUpReady();
+    other.people!.addContact(BEN, 'Ben');
+    await other.signOut();
+    const backup = mockFiles.get(PATH)!;
+    // This phone enrolled an app of its own before that backup was there.
+    mockFiles.clear();
+    const service = new PaykitService();
+    await service.start(readPhrase);
+    await service.setUp({ signIn: true });
+    await settle();
+    expect(paykit.joinedApps).toHaveLength(2);
+    mockFiles.set(PATH, backup);
+
+    await remove(wallet());
+    expect(service.getSnapshot()).toMatchObject({ state: 'removed' });
+    await service.retry();
+    await settle();
+    expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
+    expect(service.people!.getSnapshot().contacts).toMatchObject([{ name: 'Ben' }]);
+    expect(paykit.calls.at(-1)).toBe('restore');
+    expect(paykit.joinedApps).toHaveLength(2);
+    expect(await service.signOut()).toBeUndefined();
+  });
+
+  it('that does not open needs a second answer of the user after a removal', async () => {
+    const { service, paykit, wallet } = await setUpReady();
+    mockFiles.set(PATH, 'AQID');
+    await remove(wallet());
+    await service.retry();
+    expect(service.getSnapshot()).toMatchObject({ state: 'failed', failure: 'backup-unusable' });
+    expect(paykit.joinedApps).toHaveLength(1);
+    await service.retry();
+    expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
+    expect(paykit.joinedApps).toHaveLength(2);
+    expect(await service.signOut()).toBeUndefined();
+    expect(mockFiles.get(PATH)).not.toBe('AQID');
+  });
+
+  it('is looked for again when the homeserver could not say after a removal', async () => {
+    const { service, paykit, wallet } = await setUpReady();
+    await jest.advanceTimersByTimeAsync(3_000);
+    await remove(wallet());
+    mockPubkyAnswers.sessionGetBytes = [err(pubkyError({ kind: 'transport' }))];
+    await service.retry();
+    expect(service.getSnapshot()).toMatchObject({ state: 'failed', failure: 'try-again' });
+    expect(paykit.joinedApps).toHaveLength(1);
+    await service.retry();
+    expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
+    expect(paykit.joinedApps).toHaveLength(2);
+    // The new app replaces the backup of the removed one.
+    const removed = mockFiles.get(PATH);
+    expect(await service.signOut()).toBeUndefined();
+    expect(mockFiles.get(PATH)).not.toBe(removed);
+  });
+
+  it('is looked for when an enrolment was refused, before a new one starts', async () => {
+    const { service, paykit } = await setUpNewPhone();
+    const backup = mockFiles.get(PATH)!;
+    mockFiles.clear();
+    mockHost.approveOwnEnrollment = async () => {
+      throw new WalletError.ApprovalRefused();
+    };
+    await service.setUp({ signIn: true });
+    expect(service.getSnapshot()).toMatchObject({ state: 'failed', failure: 'start-over' });
+    mockFiles.set(PATH, backup);
+    await service.retry();
+    expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
+    expect(paykit.calls.at(-1)).toBe('restore');
+    expect(paykit.joinedApps).toHaveLength(1);
+  });
+
   it('does not bring the old app back when the user wanted a new one and a later step failed', async () => {
     const { service, paykit, wallet } = await setUpReady();
     await jest.advanceTimersByTimeAsync(3_000);
@@ -1154,7 +1252,7 @@ it('tells the payment method which payment the user called not paid', async () =
   const candidate = { id: 1, identifier: endpoint, payload: address, source: EndpointSource.Request, paidFor: PaidFor.Request };
   const payable = () => method.selectEndpoints([candidate], undefined).payable;
   expect(payable()).toEqual([]);
-  payments.callNotPaid('1');
+  payments.saveAnswer('1', 'not-paid');
   expect(payable()).toEqual([1]);
 });
 

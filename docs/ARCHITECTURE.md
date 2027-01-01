@@ -267,12 +267,13 @@ The [method's README](../src/paykit/method/README.md) has the details. In short:
   transaction that the store could not end.
 - **Each Bitcoin address is for one payer and one payment.** `IssuedAddresses`
   uses account 1 and up, and never gives an address out twice, also not after a
-  sign-out or when a replaced wallet is restored on this phone. A restore goes
-  on 10 addresses after the highest known one, because some may have been given
-  out after the backup. On a new phone without a backup it starts after the
-  highest address used on the chain. Account 0 stays the spending account. The
-  balance and the Send screen use only account 0, so Bitcoin that a contact paid
-  does not show there and cannot be spent here yet.
+  sign-out or when a replaced wallet is restored on this phone. A restore goes on
+  10 addresses after the highest known one, because some may have been given out
+  after the backup. The method's README says [when that is not
+  enough](../src/paykit/method/README.md#limits). On a new phone without a backup
+  it starts after the highest address used on the chain. Account 0 stays the
+  spending account. The balance and the Send screen use only account 0, so Bitcoin
+  that a contact paid does not show there and cannot be spent here yet.
 - **USD₮ always arrives at account 0.** The signed proof says who paid.
 
 ### Contacts, requests and payments
@@ -319,7 +320,10 @@ most 5 payments, because each check can take 10 seconds.
   paid and that nobody can look up, such as one from before a restore, the user
   can say "I paid this" or "I did not pay this" (`resolveDoubt`). After the second
   answer the payment counts as failed everywhere, unless its transaction runs after
-  all. Before 24 hours are over, the app does not take that answer.
+  all. The app does not take that answer in the 24 hours after the payment started.
+  It may have no record of a payment made after the backup, so for those it counts
+  from the restore. The answer is saved before Paykit gets it, and taken back only
+  if Paykit refuses it.
 
 The screen shows "Paid" as soon as the payment journal says so. Paykit's own
 answer also waits until its record is written. Only requests and Private Payment
@@ -356,6 +360,11 @@ own, `inSessionQueue`.
 "Pubky is set up" is its own flag, separate from "onboarding complete". The
 flag is saved after step 1, so a launch finishes an interrupted step 2 or 3
 without asking for the code again.
+
+**Connect again**, after the user removed this app from the identity, also looks for
+a backup first. So does a retry after an enrolment that was refused. The backup of
+another app is restored. The removed app's own backup is of no use, so the new app
+replaces it.
 
 A backup that does not open, or that Paykit refuses for good, stops the set-up
 too. **Start over** then sets up a new app, after a confirmation. The enrolment
@@ -437,7 +446,9 @@ file is made. In this app:
 - **Use this phone.** A phone that another one took over from shows this button.
   It restores the newest backup over its own state, and the other phone pauses.
   The app never does this by itself: two phones would take over in turns. If it
-  fails, this phone stays paused as it was.
+  fails, this phone stays paused and loses nothing. If it failed after the file was
+  opened, the contacts and payments of the backup can be here already, and trying
+  again is safe.
 
 ### Signing out and replacing the wallet
 

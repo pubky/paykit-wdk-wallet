@@ -8,7 +8,7 @@ import { openNodeDatabase } from '../../store/__tests__/nodeDatabase';
 import { copyToBuffer } from '../../store/copyToBuffer';
 import { toHex } from '../bytes';
 import { EnrolmentRecords, type AuthValues, type EnrolmentRecord } from '../enrolmentRecord';
-import { restoreApp, takeAppBack } from '../restore';
+import { replaceApp, restoreApp, takeAppBack } from '../restore';
 import type { SavedSigner } from '../signerIdStorage';
 import { bytes32 } from './fakeWallet';
 
@@ -65,6 +65,7 @@ function setUp({ signer, joined, record, backup = {} }: Options = {}) {
     database,
     onRestoring: () => step('say so'),
     addresses: { skipAfterRestore: jest.fn(async (highest: number) => step(`skip after ${highest}`)) },
+    randomBytes: (length: number) => new Uint8Array(length).fill(3),
     loadSigner: async () => phone.signer,
     saveSignerId: async (_publicKey: string, id: string, sinceMs = Date.now()) => {
       step('save signer ID');
@@ -87,7 +88,8 @@ describe('restoreApp', () => {
     expect(phone.steps).toEqual(STEPS);
     expect(restore.mock.calls[0]![1]).toEqual(new Uint8Array([123, 125]).buffer);
     expect(phone.signer).toEqual(BACKUP_SIGNER);
-    expect(records.load(ANA.publicKey)).toEqual({ step: 'joined', publicKey: ANA.publicKey, appId: APP_ID });
+    const restoredAtMs = expect.any(Number);
+    expect(records.load(ANA.publicKey)).toEqual({ step: 'joined', publicKey: ANA.publicKey, appId: APP_ID, restoredAtMs });
   });
 
   it.each(STEPS)('can run again after the app ended at: %s', async (step) => {
@@ -149,7 +151,7 @@ describe('restoreApp', () => {
     async (record) => {
       const { setup, records } = setUp({ record });
       expect(await restoreApp(setup, ANA)).toBeDefined();
-      expect(records.load(publicKey)).toEqual({ step: 'joined', publicKey, appId: APP_ID });
+      expect(records.load(publicKey)).toMatchObject({ step: 'joined', publicKey, appId: APP_ID });
     },
   );
 
@@ -173,14 +175,50 @@ describe('restoreApp', () => {
   });
 });
 
+describe('replaceApp', () => {
+  const { publicKey } = ANA;
+  const OTHER_APP_ID = '0d'.repeat(16);
+  const NEW_ENROLMENT = { step: 'started', publicKey, reference: '03'.repeat(16) };
+
+  it.each<EnrolmentRecord>([
+    { step: 'joined', publicKey, appId: OTHER_APP_ID },
+    { step: 'accepted', publicKey, reference: '01' },
+    { step: 'started', publicKey, reference: '01', startedOver: true },
+  ])('restores the backup of another app over this on record: %j', async (record) => {
+    const { setup, records } = setUp({ record });
+    expect(await replaceApp(setup, ANA)).toBeDefined();
+    expect(records.load(publicKey)).toMatchObject({ step: 'joined', appId: APP_ID });
+  });
+
+  it('starts a new app in place of the removed one, and lets it replace that backup', async () => {
+    const { setup, records, restore } = setUp({ joined: APP_ID });
+    expect(await replaceApp(setup, ANA)).toBeUndefined();
+    expect(restore).not.toHaveBeenCalled();
+    expect(records.load(publicKey)).toEqual({ ...NEW_ENROLMENT, startedOver: true });
+  });
+
+  it('starts a new app without a backup, which may not replace one that another phone makes meanwhile', async () => {
+    const { setup, records } = setUp({ joined: APP_ID, backup: null });
+    expect(await replaceApp(setup, ANA)).toBeUndefined();
+    expect(records.load(publicKey)).toEqual(NEW_ENROLMENT);
+  });
+
+  it('keeps what is on record when the file does not open', async () => {
+    const { setup, records } = setUp({ joined: APP_ID });
+    const identity = { ...ANA, secret: new Uint8Array(32) };
+    await expect(replaceApp(setup, identity)).rejects.toMatchObject({ failure: 'backup-unusable' });
+    expect(records.load(publicKey)).toMatchObject({ step: 'joined', appId: APP_ID });
+  });
+});
+
 describe('takeAppBack', () => {
   it('merges the rows, skips addresses and takes the newer signer ID', async () => {
     const { setup, phone, database } = setUp({ joined: APP_ID, signer: OLDER_SIGNER });
     writeAppRows(database, { ...NO_ROWS, contacts: [{ pubky: 'cleo', name: 'Cleo', linked: 0 }] });
     await takeAppBack(setup, ANA);
-    expect(phone.steps).toEqual(STEPS);
+    expect(phone.steps).toEqual(STEPS.map((step) => step.replace('1 contacts', '2 contacts')));
     expect(phone.signer).toEqual(BACKUP_SIGNER);
-    expect(readAppRows(database).contacts).toEqual(ROWS.contacts);
+    expect(readAppRows(database).contacts).toEqual([{ pubky: 'cleo', name: 'Cleo', linked: 0 }, ...ROWS.contacts]);
   });
 
   it('keeps a newer signer ID on this phone', async () => {

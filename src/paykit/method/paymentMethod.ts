@@ -28,7 +28,7 @@ import { identityToPubky } from '../homeserver';
 import type { SqlDatabase } from '../store';
 // Not from ../store: that loads expo-sqlite, which unit tests do not have.
 import { copyToBuffer } from '../store/copyToBuffer';
-import { AttemptJournal } from './attemptJournal';
+import { AttemptJournal, type SettledAs } from './attemptJournal';
 import { hasTransactions } from './bitcoin/bitcoinChain';
 import { BitcoinRail } from './bitcoin/bitcoinRail';
 import { scriptOf } from './bitcoin/script';
@@ -53,12 +53,13 @@ export type JournalView = Pick<AttemptJournal, 'stateOf' | 'startedAtMs' | 'onCh
 
 /**
  * Give `method` to Paykit. `addresses` gives out the addresses for being paid in
- * Bitcoin. In USD₮, every payment goes to `ownUsdtAddress`. `isCalledNotPaid`
- * says whether the user called a payment not paid, so that it holds up no other.
+ * Bitcoin. In USD₮, every payment goes to `ownUsdtAddress`. `settledAs`
+ * says how the user called a payment without a clear end, so that it holds up no
+ * other.
  */
 export function createPaymentMethod(
   database: SqlDatabase,
-  isCalledNotPaid?: (attemptId: string) => boolean,
+  settledAs?: SettledAs,
 ): {
   method: WdkPaymentMethod;
   addresses: IssuedAddresses;
@@ -71,7 +72,7 @@ export function createPaymentMethod(
     scriptOf,
   });
   const bitcoin = new BitcoinRail((payer, script) => addresses.wasGivenInList(payer, script));
-  const journal = new AttemptJournal(database, isCalledNotPaid);
+  const journal = new AttemptJournal(database, settledAs);
   return {
     method: new WdkPaymentMethod(journal, [bitcoin, new UsdtRail()]),
     addresses,
