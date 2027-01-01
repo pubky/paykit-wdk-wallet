@@ -59,6 +59,12 @@ export function parseUnits(text: string, decimals: number): ParseResult {
   return { ok: true, value };
 }
 
+/**
+ * The smallest amount that WDK sends, in base units. For Bitcoin it must be
+ * above the dust limit, which is 294 sats for this wallet's P2WPKH account.
+ */
+export const SMALLEST_PAYMENT: Record<AssetId, bigint> = { btc: 295n, usdt: 1n, eth: 1n };
+
 /** How many fraction digits each asset shows by default. */
 const DISPLAY: Record<AssetId, Required<Pick<FormatOptions, 'minFractionDigits' | 'maxFractionDigits'>>> = {
   btc: { minFractionDigits: 0, maxFractionDigits: 8 },

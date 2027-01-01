@@ -10,6 +10,8 @@ import type {
   ReceivedRequest,
   SentRequest,
 } from '../../paykit/service';
+// Not from ../../wallet: that loads WDK, which unit tests do not have.
+import { formatAssetAmount, SMALLEST_PAYMENT } from '../../wallet/amounts';
 
 const UNSURE = 'We do not know yet if this was sent. Do not pay again. We keep checking.';
 
@@ -29,12 +31,18 @@ export const RECEIVED_REQUEST_TEXT: Record<ReceivedRequest['state'], string> = {
   open: 'Waiting for you to pay.',
   'on-its-way': 'Your payment is on its way.',
   unsure: UNSURE,
+  'may-be-paid': 'You may have paid this already. Check with them before you pay.',
   paid: 'You paid this request.',
   rejected: 'You rejected this request.',
   cancelled: 'This request was cancelled.',
   expired: 'The time to pay this request is over.',
   'cannot-pay': 'This wallet cannot pay this request right now.',
 };
+
+/** Whether the user can open the payment of a received request. If it may be paid already, a warning comes first. */
+export function canBePaid({ state }: Pick<ReceivedRequest, 'state'>): boolean {
+  return state === 'open' || state === 'may-be-paid';
+}
 
 export const OUTGOING_PAYMENT_TEXT: Record<OutgoingPayment['state'], string> = {
   'on-its-way': 'On its way.',
@@ -68,6 +76,13 @@ export const PAY_ANSWER_TEXT: Record<PayAnswer, string> = {
   failed: 'The payment failed. They got no money.',
   other: "Couldn't make this payment. Try again later.",
 };
+
+/** Why nobody could pay a request for this amount. Undefined for zero, which is no amount yet, and when it is fine. */
+export function tooSmallText(asset: PaymentAsset, amount: bigint): string | undefined {
+  const smallest = SMALLEST_PAYMENT[asset];
+  if (amount === 0n || amount >= smallest) return undefined;
+  return `Ask for at least ${formatAssetAmount(smallest, asset, { withSymbol: true })}. Less cannot be sent.`;
+}
 
 /** Whether the money of a request has arrived in each state. */
 const MONEY_IS_HERE: Record<SentRequest['state'], boolean> = {

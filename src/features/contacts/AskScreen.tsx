@@ -8,6 +8,7 @@ import { Button, EmptyState, Input, ProblemText, SheetScreen, space, useExclusiv
 import { parseTypedAmount } from '../../wallet';
 import { AssetPicker } from '../wallet/AssetPicker';
 import { AMOUNT_ERRORS, AmountField } from '../wallet/send/AmountField';
+import { tooSmallText } from './paymentText';
 
 const LONGEST_NOTE = 100;
 
@@ -23,6 +24,7 @@ export function AskScreen({ navigation, route }: RootScreenProps<'Ask'>) {
 
   const parsed = parseTypedAmount(amountText, asset);
   const amount = parsed.ok ? parsed.value : 0n;
+  const tooSmall = tooSmallText(asset, amount);
   const close = () => navigation.goBack();
 
   const ask = () =>
@@ -43,7 +45,7 @@ export function AskScreen({ navigation, route }: RootScreenProps<'Ask'>) {
     <SheetScreen
       title={contact ? `Ask ${contact.name}` : 'Ask'}
       onClose={close}
-      footer={contact ? <Button label="Ask" onPress={() => void ask()} loading={asking} disabled={amount === 0n} testID="ask-send" /> : undefined}
+      footer={contact ? <Button label="Ask" onPress={() => void ask()} loading={asking} disabled={amount === 0n || !!tooSmall} testID="ask-send" /> : undefined}
       testID="ask-screen"
     >
       {contact ? (
@@ -53,7 +55,7 @@ export function AskScreen({ navigation, route }: RootScreenProps<'Ask'>) {
             asset={asset}
             text={amountText}
             onChangeText={setAmountText}
-            error={parsed.ok ? undefined : AMOUNT_ERRORS[parsed.reason]}
+            error={parsed.ok ? tooSmall : AMOUNT_ERRORS[parsed.reason]}
           />
           <Input
             label="Note (optional)"

@@ -122,18 +122,22 @@ export class Paying {
   /** The requests that we received. One in an asset that this wallet does not have is left out. */
   async requests(): Promise<ReceivedRequest[]> {
     const { entries } = await this.wallet.requests();
-    const paid = new Set(this.records.all().flatMap(({ requestHash, state }) => (state === 'paid' ? [requestHash] : [])));
+    const payments = this.records.all();
+    const requestsOf = (some: PaymentRecord[]) => new Set(some.map(({ requestHash }) => requestHash));
+    const paid = requestsOf(payments.filter(({ state }) => state === 'paid'));
+    const beingPaid = requestsOf(payments.filter((payment) => this.mayStillBeSent(payment)));
     return entries.flatMap((request) => {
       const amount = readAmount(request.amount);
       if (!amount) return [];
       const id = toHex(request.id.requestHash);
+      const state = requestStateFrom(request);
       return {
         id,
         payee: identityToPubky(request.id.payee),
         ...amount,
         note: readNote(request.metadataJson),
         // Paykit says "paid" a little later than our own record.
-        state: paid.has(id) ? 'paid' : requestStateFrom(request),
+        state: paid.has(id) ? 'paid' : state === 'may-be-paid' && beingPaid.has(id) ? 'unsure' : state,
         stopReason: readPeerText(request.stopReason),
         createdAtMs: Number(request.createdAtMs),
       };
@@ -215,11 +219,13 @@ export class Paying {
     try {
       await this.refresh();
       earlier = this.records.all().filter((payment) => payment.payee === payee);
-      // Paykit pays a request only once. Without a request, each call is a new payment, so only we can stop a second one.
-      const open = requestHash === null ? earlier.filter(isOpenPayment) : [];
-      if (open.some((payment) => mayBeSentAgain(this.startOf(payment)))) failure = 'in-progress';
-      // The next preview then starts with the warning.
-      else if (hasUnconfirmed(open, approved.confirmed)) failure = 'changed';
+      // Without a request, each call is a new payment, so every open one counts.
+      const open = earlier.filter(
+        (payment) => isOpenPayment(payment) && (requestHash === null || payment.requestHash === requestHash),
+      );
+      if (open.some((payment) => this.mayStillBeSent(payment))) failure = 'in-progress';
+      // The next preview then starts with the warning. For a request, Paykit gives its own.
+      else if (requestHash === null && hasUnconfirmed(open, approved.confirmed)) failure = 'changed';
     } catch (error) {
       earlier = [];
       failure = failureBeforePaying(error);
@@ -384,7 +390,12 @@ export class Paying {
     await this.refresh();
     return this.records
       .all()
-      .filter((payment) => payment.payee === payee && isOpenPayment(payment) && !mayBeSentAgain(this.startOf(payment)));
+      .filter((payment) => payment.payee === payee && isOpenPayment(payment) && !this.mayStillBeSent(payment));
+  }
+
+  /** Whether the payment is open and its transaction may still be sent again. */
+  private mayStillBeSent(payment: PaymentRecord): boolean {
+    return isOpenPayment(payment) && mayBeSentAgain(this.startOf(payment));
   }
 
   /** The journal decides by its own time whether it sends a payment again, so that one comes first. */
@@ -477,7 +488,7 @@ function requestStateFrom({ status, divergent }: OneTimeRequest): ReceivedReques
     case OneTimeRequestStatus.BeingHandledByOtherWallet:
       return 'on-its-way';
     case OneTimeRequestStatus.MayBePaid:
-      return 'unsure';
+      return 'may-be-paid';
     case OneTimeRequestStatus.Paid:
       return 'paid';
     case OneTimeRequestStatus.Rejected:

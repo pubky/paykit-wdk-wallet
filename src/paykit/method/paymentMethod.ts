@@ -22,7 +22,7 @@ import {
 } from '@synonymdev/react-native-paykit';
 
 import { BTC_NETWORK, EVM_NETWORK } from '../../config/wdk';
-import { fromPaykitDecimal } from '../../wallet/amounts';
+import { fromPaykitDecimal, SMALLEST_PAYMENT } from '../../wallet/amounts';
 import { ASSETS } from '../../wallet/assets';
 import { identityToPubky } from '../homeserver';
 import type { SqlDatabase } from '../store';
@@ -197,11 +197,11 @@ export class WdkPaymentMethod implements PaymentMethod {
   }
 }
 
-/** Undefined unless it is an amount above zero, in the rail's asset, that the rail can send exactly. */
+/** Undefined unless it is an amount in the rail's asset that WDK can send exactly. */
 function baseUnitsOf({ asset, value }: Amount, rail: PaymentRail): bigint | undefined {
   if (asset !== rail.asset) return undefined;
   const parsed = fromPaykitDecimal(value, rail.asset);
-  return parsed.ok && parsed.value > 0n ? parsed.value : undefined;
+  return parsed.ok && parsed.value >= SMALLEST_PAYMENT[rail.asset] ? parsed.value : undefined;
 }
 
 function readProof({ payer, payee, payload, amount, paidFor, proofJson }: MethodProof): ProofToCheck {

@@ -38,6 +38,7 @@ describe('paymentFailureFrom', () => {
     [new WalletError.Permanent(failed('no_private_lists')), 'no-list'],
     [new WalletError.NotSent(failed('unsupported_endpoint')), 'cannot-pay-this'],
     [new WalletError.NotSent(failed('destination')), 'cannot-pay-this'],
+    [new WalletError.NeedsUser(failed('transfer')), 'cannot-pay-this'],
     [new WalletError.NotSent(failed('recurring')), 'cannot-pay-this'],
     [new WalletError.NeedsUser(failed('blocked')), 'blocked'],
     [new WalletError.NeedsUser(failed('counterparty_blocked')), 'blocked'],

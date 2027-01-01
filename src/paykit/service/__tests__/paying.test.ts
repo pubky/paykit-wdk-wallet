@@ -171,7 +171,7 @@ describe('the received requests', () => {
     ['Held', 'open'],
     ['BeingPaidHere', 'on-its-way'],
     ['BeingHandledByOtherWallet', 'on-its-way'],
-    ['MayBePaid', 'unsure'],
+    ['MayBePaid', 'may-be-paid'],
     ['Paid', 'paid'],
     ['Rejected', 'rejected'],
     ['Cancelled', 'cancelled'],
@@ -200,6 +200,42 @@ describe('the received requests', () => {
     wallet.entries.push(entry('a1', { requestHash: REQUEST.requestHash, paidByMethod: true }));
     await paying.refresh();
     expect(await paying.requests()).toMatchObject([{ state: 'paid' }]);
+  });
+});
+
+describe('a request that Paykit says may be paid', () => {
+  let now: number;
+  let clock: jest.SpyInstance;
+
+  beforeEach(() => {
+    now = Date.now();
+    clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    wallet.received[0].status = OneTimeRequestStatus.MayBePaid;
+    wallet.requestDestinationPreview.mockRejectedValueOnce(needsUser('may_be_paid', mayBePaid));
+  });
+  afterEach(() => clock.mockRestore());
+
+  const acceptWarning = async () =>
+    reviewIn(await paying.confirmWarning(warningIn(await paying.previewRequest(REQUEST_ID))));
+
+  it('can be paid after a warning when this install knows no open payment of it', async () => {
+    wallet.entries.push(entry('a1', { requestHash: REQUEST.requestHash, stage: PaymentStage.Finished }), entry('other'));
+    await paying.refresh();
+    expect(await paying.requests()).toMatchObject([{ state: 'may-be-paid' }]);
+    expect(await paying.pay(await acceptWarning())).toBe('paid');
+    expect(wallet.payRequest.mock.calls[0][1].confirmedRefusals).toEqual([mayBePaid]);
+  });
+
+  it('is not paid again while our own payment of it may still be sent', async () => {
+    wallet.entries.push(entry('a1', { requestHash: REQUEST.requestHash }));
+    await paying.refresh();
+    now += LONGEST_COMPLETION_MS - 1;
+    expect(await paying.requests()).toMatchObject([{ state: 'unsure' }]);
+    expect(await paying.pay(await acceptWarning())).toBe('in-progress');
+    expect(wallet.payRequest).not.toHaveBeenCalled();
+
+    now += 1;
+    expect(await paying.requests()).toMatchObject([{ state: 'may-be-paid' }]);
   });
 });
 
@@ -249,6 +285,7 @@ describe('a preview', () => {
 
   it.each([
     ['a list on its way', new WalletError.RetryLater(failure('waiting_for_list')), 'waiting-for-list'],
+    ['an amount that our payment method refuses', needsUser('transfer', refusal(new RefusalKind.Transfer({ ...quote, requested: USDT, amount: undefined }))), 'cannot-pay-this'],
     ['a closed wallet, where nothing was paid', new WalletError.Closed(), 'other'],
     ['a doubt that nobody can confirm', needsUser('may_be_paid_reconcile', refusal(new RefusalKind.MayBePaid({ doubt: undefined }))), 'unsure'],
   ])('says why it failed: %s', async (_name, error, reason) => {

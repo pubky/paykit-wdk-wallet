@@ -7,7 +7,7 @@ import type { RootScreenProps } from '../../navigation/types';
 import { paykitService, usePeople } from '../../paykit/service';
 import { AssetAmount, Button, DetailRow, Divider, EmptyState, KeyText, ProblemText, PushedScreen, Text, confirm, formatDateTime, space } from '../../ui';
 import { nameOf } from './contactText';
-import { RECEIVED_REQUEST_TEXT, SENT_REQUEST_TEXT, separateBitcoinText } from './paymentText';
+import { RECEIVED_REQUEST_TEXT, SENT_REQUEST_TEXT, canBePaid, separateBitcoinText } from './paymentText';
 
 export function RequestScreen({ navigation, route }: RootScreenProps<'Request'>) {
   const { id, direction } = route.params;
@@ -94,10 +94,13 @@ export function RequestScreen({ navigation, route }: RootScreenProps<'Request'>)
         {sent?.state === 'waiting' ? (
           <Button label="Cancel request" variant="destructive" loading={stopping} onPress={() => void cancel()} testID="request-cancel" />
         ) : null}
-        {received?.state === 'open' ? (
+        {received && canBePaid(received) ? (
           <View style={styles.actions}>
             <Button label="Pay" disabled={stopping} onPress={() => navigation.navigate('Pay', { requestId: id })} testID="request-pay" />
-            <Button label="Reject" variant="destructive" loading={stopping} onPress={() => void reject()} testID="request-reject" />
+            {/* Paykit rejects no request that an earlier try has accepted. */}
+            {received.state === 'open' ? (
+              <Button label="Reject" variant="destructive" loading={stopping} onPress={() => void reject()} testID="request-reject" />
+            ) : null}
           </View>
         ) : null}
       </View>

@@ -55,8 +55,10 @@ export type ReceivedRequest = {
   state:
     | 'open'
     | 'on-its-way'
-    /** It may be paid already. */
+    /** Our own payment of it has no clear end yet. Do not pay again. */
     | 'unsure'
+    /** An earlier try, also of another app of the user, may have paid it. The user can still pay, after a warning. */
+    | 'may-be-paid'
     | 'paid'
     | 'rejected'
     | 'cancelled'
@@ -116,7 +118,7 @@ export type PaymentReview = {
 export type PaymentConfirmation =
   | { kind: 'may-be-paid' }
   | { kind: 'may-be-cancelled' }
-  /** An earlier payment to this person, also without a request, never got a clear end. */
+  /** For a payment without a request: an earlier payment to this person, with or without one, never got a clear end. */
   | { kind: 'earlier-may-be-paid' }
   /** The review's amount is not the one that was asked for. */
   | { kind: 'priced-by-rate' | 'other-amount'; asked: { asset: string; amount: string } };

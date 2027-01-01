@@ -98,6 +98,7 @@ Tabs
     activity: on-chain transactions, newest first
   Contacts
     requests for you: who asks, and how much, while they are open
+                      or may be paid already
     actions: Add contact, My pubky
     people: seal, name, "Waiting for them to add you" until linked
     without a pubky: one sentence and "Set up Pubky"
@@ -122,7 +123,8 @@ Pushed
   Contact           seal, key, "Ask for money", "Pay", requests and payments with
                     them, name, remove
   Request           amount, how it stands, who, note; "Cancel request" on one you
-                    sent, "Pay" and "Reject" on one you got
+                    sent, "Pay" and "Reject" on one you got, only "Pay"
+                    (a warning comes first) if it may be paid already
   Set up Pubky      invite code -> "Create my pubky", or "I already have an
                     account" -> progress -> your pubky, "Done"
 ```

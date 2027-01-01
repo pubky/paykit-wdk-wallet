@@ -1,13 +1,15 @@
-import type { PaymentAsset, PeopleSnapshot, SentRequest } from '../../../paykit/service';
+import type { PaymentAsset, PeopleSnapshot, ReceivedRequest, SentRequest } from '../../../paykit/service';
 import {
   INCOMING_PAYMENT_TEXT,
   OUTGOING_PAYMENT_TEXT,
   PAY_ANSWER_TEXT,
   RECEIVED_REQUEST_TEXT,
   SENT_REQUEST_TEXT,
+  canBePaid,
   confirmationText,
   historyWith,
   separateBitcoinText,
+  tooSmallText,
 } from '../paymentText';
 
 const BEN = '5fpe1iozempar1row5gyyn51y4i1sir7r7eu9krab1x3i5oen1gy';
@@ -32,6 +34,20 @@ describe('the texts of states and answers', () => {
 
 it('does not say who cancelled a request, because both sides can', () => {
   expect(SENT_REQUEST_TEXT.cancelled).toBe('This request was cancelled.');
+});
+
+it('offers to pay a request that is open or may be paid, and does not promise to check the second', () => {
+  const states = Object.keys(RECEIVED_REQUEST_TEXT) as ReceivedRequest['state'][];
+  expect(states.filter((state) => canBePaid({ state }))).toEqual(['open', 'may-be-paid']);
+  expect(RECEIVED_REQUEST_TEXT['may-be-paid']).toMatch(/may have paid/);
+  expect(RECEIVED_REQUEST_TEXT['may-be-paid']).not.toMatch(/keep checking/);
+});
+
+it('refuses to ask for an amount that nobody could send', () => {
+  expect(tooSmallText('btc', 294n)).toBe('Ask for at least 0.00000295 BTC. Less cannot be sent.');
+  expect(tooSmallText('btc', 295n)).toBeUndefined();
+  expect(tooSmallText('btc', 0n)).toBeUndefined();
+  expect(tooSmallText('usdt', 1n)).toBeUndefined();
 });
 
 describe('confirmationText', () => {

@@ -180,13 +180,16 @@ describe('selectEndpoints', () => {
 
 describe('transfer', () => {
   it('moves exactly the given amount', () => {
+    const smallest = { asset: 'btc', value: '0.00000295' };
     expect(method.transfer('usdt-test', 'address-1', USDT)).toMatchObject({ amount: USDT });
+    expect(method.transfer('btc-test', 'address-1', smallest)).toMatchObject({ amount: smallest });
   });
 
   it.each([
     ['another asset', 'btc-test', 'address-1', { asset: 'usdt', value: '1' }],
     ['another spelling of the asset', 'btc-test', 'address-1', { asset: 'BTC', value: '1' }],
     ['zero', 'btc-test', 'address-1', { asset: 'btc', value: '0' }],
+    ['Bitcoin that WDK cannot send', 'btc-test', 'address-1', { asset: 'btc', value: '0.00000294' }],
     ['too many digits', 'usdt-test', 'address-1', { asset: 'usdt', value: '0.0000001' }],
     ['an address it cannot read', 'btc-test', 'junk', { asset: 'btc', value: '1' }],
   ])('refuses %s', async (_name, endpoint, payload, amount) => {

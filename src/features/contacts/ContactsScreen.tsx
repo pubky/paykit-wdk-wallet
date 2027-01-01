@@ -6,6 +6,7 @@ import type { MainTabScreenProps } from '../../navigation/types';
 import { usePeople } from '../../paykit/service';
 import { Button, Divider, EmptyState, Row, Screen, Seal, Text, space } from '../../ui';
 import { linkText, nameOf } from './contactText';
+import { RECEIVED_REQUEST_TEXT, canBePaid } from './paymentText';
 import { PubkyNeeded } from './PubkyNeeded';
 import { RequestRow } from './RequestRow';
 
@@ -21,18 +22,18 @@ export function ContactsScreen({ navigation }: MainTabScreenProps<'Contacts'>) {
   }
 
   const { contacts, receivedRequests } = people;
-  const openRequests = receivedRequests.filter(({ state }) => state === 'open');
+  const openRequests = receivedRequests.filter(canBePaid);
 
   return (
     <Screen scroll title="Contacts" edges={['top']} testID="contacts-screen">
       {openRequests.length > 0 ? (
         <View style={styles.requests}>
           <Text variant="heading">Requests for you</Text>
-          {openRequests.map(({ id, payee, asset, amount, createdAtMs }) => (
+          {openRequests.map(({ id, payee, asset, amount, state, createdAtMs }) => (
             <RequestRow
               key={id}
               title={nameOf(contacts, payee)}
-              status="Asks you for money."
+              status={state === 'open' ? 'Asks you for money.' : RECEIVED_REQUEST_TEXT[state]}
               asset={asset}
               amount={amount}
               atMs={createdAtMs}

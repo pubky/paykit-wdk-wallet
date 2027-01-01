@@ -294,7 +294,8 @@ each payment, and saves a credit when Paykit answers a receipt. A request is
 paid when a credit names its reference; no other flag says so. It credits
 requests that this install sent, and payments without a request. Some answers
 are final, such as "paid too late" or "may be counted already". The app then
-shows that, and asks again only after a restart or a change.
+shows that, and asks again only after a restart or a change. One pass checks at
+most 5 payments, because each check can take 10 seconds.
 
 **Paying.** `paying.ts` keeps three rules:
 
@@ -303,7 +304,8 @@ shows that, and asks again only after a restart or a change.
   screen shows a new review (`previewAgain`).
 - **One call at a time for each contact.** Paykit starts a new payment for each
   call without a request. So the app refuses a second one while an earlier one
-  is open or unclear.
+  is open or unclear. That holds for 24 hours. After that the app warns, and lets
+  the user pay.
 - **Unclear is not failed.** An answer that does not rule out a payment shows as
   "on its way" or "unsure", and the loop finds out.
 
@@ -356,7 +358,8 @@ After each whole read it does this, in this order:
 7. Settle open payments, if that is due.
 8. Save how payments ended, then acknowledge those outcomes (`takeOutcomes`).
 9. Bring the screens up to date again, if steps 5 to 8 changed something.
-10. Acknowledge the events of step 2, but only if steps 3, 5, 6 and 8 worked.
+10. Acknowledge the events of step 2, but only if steps 3, 5, 6 and 8 worked and
+    every payment to us was checked at least once.
     Otherwise it acknowledges none, and the next read tries again.
 
 One step that fails does not stop the others. The events themselves are not

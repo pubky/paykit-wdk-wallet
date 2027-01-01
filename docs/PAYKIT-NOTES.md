@@ -236,6 +236,10 @@ is easy to get wrong:
   refuses another payment without a request to the same contact. After that it
   warns that the earlier one may have been made, and pays only if the user
   accepts.
+- **Some requests that may be paid already cannot be paid here.** If a payment
+  was still open when its app left, Paykit refuses a new one with
+  `may_be_paid_reconcile`. The host must then call `reconcile` and
+  `resolveConfirmedAttempt`, which this app does not do.
 - **Contacts sync only while the app is in front.** There are no push messages.
 - **Names stay on the phone.** They are not sent to the contact or to another
   device.

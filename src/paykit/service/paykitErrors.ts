@@ -73,6 +73,8 @@ const PAYMENT_FAILURES: Partial<Record<string, PaymentFailure>> = {
   no_private_lists: 'no-list',
   unsupported_endpoint: 'cannot-pay-this',
   destination: 'cannot-pay-this',
+  // A preview fails with this only when our payment method refused the amount.
+  transfer: 'cannot-pay-this',
   recurring: 'cannot-pay-this',
   blocked: 'blocked',
   counterparty_blocked: 'blocked',
