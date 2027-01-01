@@ -21,21 +21,29 @@ with a fee quote, scan a payment code, mint test USD₮, and read activity.
 New in this version: set up a pubky from the wallet's recovery phrase, keep
 Paykit connected, and sign out again.
 
-Checks of this version:
+Checks of this version, on 1 January 2027, with Release builds on an iPhone 17
+simulator (iOS 26.5) and an Android API 36 emulator (arm64), against the
+staging homeserver and Dispatch:
 
-| Check | Result |
-|---|---|
-| Typecheck, lint and unit tests | Pass |
-| `expo export` and `expo prebuild` for iOS and Android | Not run yet |
-| Release build on an iOS simulator and an Android emulator | Not run yet |
-| The encrypted database opens again after a relaunch, and its file is encrypted | Not run yet |
-| Create a pubky with an invite code | Not run yet |
-| Sign in to an existing pubky | Not run yet |
-| Setup goes on after the app is killed halfway | Not run yet |
-| Delete and reinstall the app on iOS, then sign in again | Not run yet |
-| Sign out of Pubky | Not run yet |
-| Replace the wallet, which also forgets the pubky | Not run yet |
-| The databases stay out of device backups | Not run yet |
+| Check | iOS | Android |
+|---|---|---|
+| Typecheck, lint and 590 unit tests | Pass | Pass |
+| `expo export`, `expo prebuild` and the Release build | Pass | Pass |
+| Create a pubky with an invite code; a wrong code is refused | Pass | Not run |
+| Sign in to an existing pubky | Pass | Pass |
+| Setup goes on after the app is killed halfway | Pass | Not run |
+| Paykit connects again after a relaunch and after the background | Pass | Pass |
+| Go offline and online again | Not run | Pass |
+| Sign with this phone, after another one signed | Pass | Pass, after one failure (see below) |
+| Sign out of Pubky, then sign in again | Pass | Pass, also offline |
+| Delete and reinstall the app, then sign in again | Pass | Not run |
+| Replace the wallet, which also forgets the pubky | Pass | Not run |
+| The database file is encrypted | Pass | Not run |
+| The database stays out of device backups | File attribute set | Manifest rules set |
+
+**Sign with this phone** failed once in six tries on Android with "Couldn't
+connect to Pubky". The next try worked, and the failure did not come back. Its
+cause is not known.
 
 The unit tests run on Node with stand-ins for the native modules. They do
 not prove that Paykit, Pubky or the encrypted database work on a phone.

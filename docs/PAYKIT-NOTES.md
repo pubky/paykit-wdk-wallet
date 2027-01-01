@@ -19,7 +19,8 @@ The reference for hosts is Paykit's
 - **No polyfills were added.** Our code needs `TextEncoder`, `BigInt`,
   `AbortController` and a `fetch` with a streaming body, which Expo installs.
   Random bytes come from `getRandomValues` in `expo-crypto`. Jest runs on
-  Node, which has all of these, so only a run on a device proves it.
+  Node, which has all of these, so it proves nothing here. Release builds on an
+  iOS simulator and an Android emulator run without polyfills.
 
 ## Jest
 
