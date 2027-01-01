@@ -1,0 +1,132 @@
+# Paykit notes
+
+What to know before you use Paykit 0.2 in a React Native app. These notes
+come from the code and sources of the pinned versions:
+`@synonymdev/react-native-paykit` 0.2.0-rc22 and
+`@synonymdev/react-native-pubky` 0.16.0. Check them again when you update.
+
+The reference for hosts is Paykit's
+[host guide](https://github.com/pubky/paykit-rs/blob/v0.2.0-rc22/docs/paykit-host-guide.md).
+
+## Native builds
+
+- **iOS simulators: arm64 only.** Both packages ship no x86_64 simulator
+  code. A Release simulator build compiles every architecture and fails to
+  link. `plugins/withPaykitSimulatorArchs.js` excludes x86_64.
+- **Android: API 28 or later, 64-bit only.** An app with a lower
+  `minSdkVersion` fails in the manifest merger. This app uses 29 and builds
+  arm64 only.
+- **No polyfills were added.** Our code needs `TextEncoder`, `BigInt`,
+  `AbortController` and a `fetch` with a streaming body, which Expo installs.
+  Random bytes come from `getRandomValues` in `expo-crypto`. Jest runs on
+  Node, which has all of these, so only a run on a device proves it.
+
+## Jest
+
+Importing Paykit installs its native library. `jest.setup.js` replaces only
+that step and the check after it. Tests then use the package's real enums,
+records and errors. `@synonymdev` and `uniffi-bindgen-react-native` must be
+in `transformIgnorePatterns`, because they ship untranspiled modules.
+
+## Values and errors
+
+- Most values from Paykit are redacted: printing, spreading or
+  `JSON.stringify` shows no fields. Read each field by name. A field that you
+  read is plain data again, so do not log it.
+- Log only the case and code of an error (`enrolmentErrors.ts`).
+- Throw Paykit's own error types from callbacks. Paykit does not see the text
+  of any other error.
+
+## Callbacks
+
+Paykit calls the store, the homeserver and the payment method on the
+JavaScript thread, and waits for the answer. **Never call the wallet from
+inside a callback.** The call waits behind the one that waits for the
+callback, so both hang until Paykit gives up.
+
+Paykit waits 10 seconds for a homeserver call and never cancels it. Answer
+only when the request is really over: after a write, Paykit starts the next
+write of the same file.
+
+## Store
+
+The [store README](../src/paykit/store/README.md) has the full rules. The
+ones that are easy to get wrong:
+
+- Every method is synchronous.
+- `acquire` answers false while anyone owns the namespace, also for the same
+  owner.
+- `Unknown` is only for a commit that may have been applied. After a
+  successful rollback, give the precise error.
+- Keep the store when Paykit says it is corrupt. A store from another Paykit
+  version gives the same answer.
+
+## Homeserver
+
+The [homeserver README](../src/paykit/homeserver/README.md) lists every
+answer.
+
+- **A 404 can be about the session.** Each session call first exchanges the
+  grant for a new homeserver session. An unknown grant gives a 404 too, and a
+  file that only looks missing could hide a payment. So the adapter calls
+  `sessionExists` on the same path. Only a plain `false` means "absent".
+- **Run session calls one at a time.** Each exchange ends the grant's
+  previous session, so two calls at once would break each other.
+- **Lists end with an empty page.** `nextCursor` is the last entry of every
+  page, also of the final one. Never return part of a list.
+- **Read `/pub/` files publicly.** Paykit's contract does not tie them to the
+  session. Public reads also work after a sign-out and do not wait for the
+  session queue. The host guide needs this to notice that the app was
+  removed.
+- **Ask the pkarr relays with `?policy=NetworkOnly`.** By default a relay may
+  answer from its own cache, which can name an old homeserver. The app checks
+  the signature of every answer.
+
+## Enrolment when the app holds the identity key
+
+`enrol.ts` runs these steps, and saves its progress between them:
+
+1. Save a random reference, then call `beginEnrollment`.
+2. Save the values to sign, then call `prepareEnrollment`.
+3. `approveOwnEnrollment`, then save the signer ID.
+4. `acceptApproval`, then save "accepted".
+5. `completeEnrollment`, then save the App ID. Later launches call `load`.
+
+Every retry must use the same reference and values. Steps 2 to 4 can be
+repeated. After "accepted", go straight to `completeEnrollment`:
+`prepareEnrollment` refuses an app that has joined.
+
+Start with a new reference only when the person asks for it, after
+`EnrollmentConflict`, `ApprovalRefused` or `app_removed`.
+
+## Signer ID
+
+Paykit returns a signer ID when this app signs for the identity. Save it
+outside the database, next to the identity key.
+
+- `SignerRestoreRequired`: call `restoreOwnSigner` with the saved ID, save the
+  new one, and repeat the refused call once.
+- No saved ID, or `NotSigner`: another app or device signs. Call
+  `takeOverSigning` only when the person asks for it.
+
+## Signing out
+
+The order matters:
+
+1. Stop the feed loop, and wait for a running `resumeAppApprovals`.
+2. `leaveDispatch`, once. Every answer, also an error, ends the wallet.
+3. `shutdown`, then `uniffiDestroy`. Wait for the first before you touch the
+   store.
+4. Close the database.
+5. End the homeserver session, and delete it from the phone.
+6. Delete the database and its key. Keep the signer ID.
+
+## Gaps in the Pubky binding
+
+| Gap in react-native-pubky 0.16.0 | What this app does |
+|---|---|
+| No time limit or cancel for one call | `configureClient` sets 4 seconds per request for the whole process. Looking up a homeserver's address is not covered, so a call can still take longer than Paykit waits. |
+| No size limit for a response body | The adapter checks the size after the whole body has arrived. |
+| No call for the current homeserver past the cache | `sessionIsCurrent` asks two pkarr relays. Delete that folder when the binding exists ([issue 84](https://github.com/pubky/pubky-core-ffi/issues/84)). |
+| A timeout and a lost connection look the same | Reads answer `Unavailable`. Writes answer `Timeout`, because they may have been stored. |
+| Sign-up, sign-in and homeserver lookup fail with text only | `accountErrors.ts` matches the exact text of this version. |

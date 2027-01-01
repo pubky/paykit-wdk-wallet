@@ -98,8 +98,10 @@ Tabs
     activity: on-chain transactions, newest first
   You
     test funds        "Get test USD₮", faucets, your Ethereum address
+    pubky             "Set up Pubky"; then your pubky, its connection, and
+                      "Sign out of Pubky" after a confirmation
     recovery phrase   shown after a confirmation
-    network details   servers, chain ids, token and WDK versions
+    network details   servers, chain ids, token, WDK and Paykit versions
 
 Modals
   Send      To (address) -> asset -> amount -> review fee -> sent
@@ -108,6 +110,8 @@ Modals
 
 Pushed
   Activity detail   amount, status, address, fee, time, explorer link
+  Set up Pubky      invite code -> "Create my pubky", or "I already have an
+                    account" -> progress -> your pubky, "Done"
 ```
 
 Wireframe of the wallet tab:
