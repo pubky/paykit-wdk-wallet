@@ -1,0 +1,56 @@
+// Remembers how far enrolment got, so that it can go on after a restart.
+//
+// The record lives in Paykit's own encrypted database. Both are then lost or
+// kept together: a record without Paykit's state could never be finished.
+import type { WalletScopes } from '@synonymdev/react-native-paykit';
+
+import type { SqlDatabase } from '../store';
+import { withStorageErrors } from '../store/storageErrors';
+
+/** What enrolment signs. Every retry must use the same values. All bytes are hex. */
+export type AuthValues = {
+  clientId: string;
+  clientKey: string;
+  capabilities: string;
+  /** Secret: never log it. */
+  authSecret: string;
+  scopes: WalletScopes;
+};
+
+/** `publicKey` is the identity that enrols. `reference` names the enrolment in Paykit. */
+export type EnrolmentRecord =
+  | { step: 'started'; publicKey: string; reference: string }
+  | { step: 'prepared'; publicKey: string; reference: string; auth: AuthValues }
+  | { step: 'accepted'; publicKey: string; reference: string }
+  | { step: 'joined'; publicKey: string; appId: string };
+
+export type EnrolmentRecordAt<Step extends EnrolmentRecord['step']> = Extract<EnrolmentRecord, { step: Step }>;
+
+export class EnrolmentRecords {
+  constructor(private readonly database: SqlDatabase) {
+    withStorageErrors(() =>
+      database.exec('CREATE TABLE IF NOT EXISTS enrolment (id INTEGER PRIMARY KEY CHECK (id = 1), record TEXT NOT NULL)'),
+    );
+  }
+
+  /** The record of `publicKey`. Undefined when there is none, or only another identity's. */
+  load(publicKey: string): EnrolmentRecord | undefined {
+    return withStorageErrors(() => {
+      const row = this.database.get<{ record: string }>('SELECT record FROM enrolment');
+      const record = row && (JSON.parse(row.record) as EnrolmentRecord);
+      return record?.publicKey === publicKey ? record : undefined;
+    });
+  }
+
+  /** Replaces the record. It is on disk when this returns. */
+  save(record: EnrolmentRecord): void {
+    withStorageErrors(() =>
+      this.database.run('INSERT OR REPLACE INTO enrolment (id, record) VALUES (1, ?)', [JSON.stringify(record)]),
+    );
+  }
+
+  /** Makes the next enrolment a new one. Call it only when the user retries after `start-over`. */
+  clear(): void {
+    withStorageErrors(() => this.database.run('DELETE FROM enrolment'));
+  }
+}
