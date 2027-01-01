@@ -38,7 +38,7 @@ type Row = {
 };
 
 // `amount` is text: a bigint can be larger than SQLite's integers.
-const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS payment_attempts (
+export const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS payment_attempts (
   attempt_id TEXT PRIMARY KEY,
   endpoint TEXT NOT NULL,
   payer TEXT NOT NULL,
@@ -53,13 +53,24 @@ const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS payment_attempts (
   created_at INTEGER NOT NULL
 )`;
 
+/** What the user said about a payment without a clear end. */
+export type SettledAs = (attemptId: string) => 'paid' | 'not-paid' | undefined;
+
 /** Enough to hold the highest nonce, because nonces go up from one payment to the next. */
 const LAST_SENT = 20;
 
 export class AttemptJournal {
   private readonly listeners = new Set<() => void>();
 
-  constructor(private readonly database: SqlDatabase) {
+  /**
+   * `settledAs` says how the user called an attempt that the network says nothing
+   * about. Its row stays as it is, because the transaction can still run. If it
+   * does, `paid` counts.
+   */
+  constructor(
+    private readonly database: SqlDatabase,
+    readonly settledAs: SettledAs = () => undefined,
+  ) {
     outsideTransaction(database, () => database.exec(CREATE_TABLE));
   }
 
@@ -101,9 +112,11 @@ export class AttemptJournal {
     );
   }
 
-  /** Whether a payment to this address was made or may still be. */
+  /** Whether a payment to this address was made or may still be, as far as the user knows. */
   hasPaidTo(endpoint: string, address: string): boolean {
-    return this.read(`WHERE state != 'failed' AND endpoint = ? AND address = ? LIMIT 1`, [endpoint, address]).length > 0;
+    return this.read(`WHERE state != 'failed' AND endpoint = ? AND address = ?`, [endpoint, address]).some(
+      ({ state, payment }) => state === 'paid' || this.settledAs(payment.attemptId) !== 'not-paid',
+    );
   }
 
   /** Throws if the attempt is already known. */

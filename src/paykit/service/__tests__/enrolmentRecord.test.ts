@@ -43,13 +43,6 @@ it("never answers another identity's record", () => {
   expect(records.load('ben')).toBeUndefined();
 });
 
-it('forgets the record when it is cleared', () => {
-  const records = new EnrolmentRecords(openNodeDatabase(':memory:'));
-  records.save(PREPARED);
-  records.clear();
-  expect(records.load('ana')).toBeUndefined();
-});
-
 it('reports a failed write as a storage error', () => {
   const database = openNodeDatabase(':memory:');
   const records = new EnrolmentRecords(database);

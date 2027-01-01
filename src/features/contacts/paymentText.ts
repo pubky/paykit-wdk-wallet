@@ -1,6 +1,7 @@
 // Words for requests and payments with contacts. Every state and failure has
 // its text here and nowhere else. Pure, unit tested.
 import type {
+  DoubtAnswer,
   IncomingPayment,
   OutgoingPayment,
   PayAnswer,
@@ -76,6 +77,24 @@ export const PAY_ANSWER_TEXT: Record<PayAnswer, string> = {
   failed: 'The payment failed. They got no money.',
   other: "Couldn't make this payment. Try again later.",
 };
+
+/** For a request that still may be paid after the user's answer. */
+export const DOUBT_SAVED_TEXT = 'Saved. You are still warned before you pay.';
+
+/** Why the user's answer about a payment that may be made was not saved. Undefined when it was. */
+export function doubtProblem(answer: DoubtAnswer): string | undefined {
+  switch (answer) {
+    case 'done':
+      return undefined;
+    case 'not-needed':
+      return 'This wallet needs no answer about this request right now. Nothing was changed.';
+    case 'in-progress':
+    case 'offline':
+      return PAY_ANSWER_TEXT[answer];
+    default:
+      return "Couldn't save your answer yet. Try again in a few minutes.";
+  }
+}
 
 /** Why nobody could pay a request for this amount. Undefined for zero, which is no amount yet, and when it is fine. */
 export function tooSmallText(asset: PaymentAsset, amount: bigint): string | undefined {

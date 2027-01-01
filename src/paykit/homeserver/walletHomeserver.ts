@@ -9,7 +9,7 @@ import { identityToPubky } from './z32';
 /** Paykit stops waiting for a call after this long. */
 const PAYKIT_WAIT_MS = 10_000;
 
-const DEFAULT_MAX_READ_BYTES = 5 * 1024 * 1024;
+export const DEFAULT_MAX_READ_BYTES = 5 * 1024 * 1024;
 
 export type HomeserverSession = {
   /** The grant secret from signing in. */

@@ -46,6 +46,11 @@ module.exports = defineConfig([
     rules: noImportsMatching('^\\.\\.(/|$)'),
   },
   {
+    // It holds the rows of the tables next door, so it may import from src/paykit only.
+    files: ['src/paykit/backup/*.{ts,tsx}'],
+    rules: noImportsMatching('^\\.\\./\\.\\.(/|$)'),
+  },
+  {
     // One folder deeper, a single '../' is still inside.
     files: ['src/paykit/{store,homeserver}/*/**/*.{ts,tsx}'],
     ignores: ['**/__tests__/**'],

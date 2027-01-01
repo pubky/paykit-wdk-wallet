@@ -41,7 +41,8 @@ export function clearSetUpPubky(): void {
 
 /**
  * The highest Bitcoin account index whose address may have been given to
- * somebody. 0 when there is none: account 0 is the spending account.
+ * somebody. 0 when there is none: account 0 is the spending account. Below 0 while
+ * IssuedAddresses owes a skip after a restore.
  *
  * An address must never be given out twice, so the number is never deleted: a
  * sign-out deletes Paykit's database, and a wallet that was replaced can be

@@ -17,6 +17,7 @@ let wallet: FakeWallet;
 let database: NodeDatabase;
 let journal: AttemptJournal;
 let people: People;
+let backUpSoon: jest.Mock;
 
 /** The app starts again. The database and what Paykit keeps stay. */
 function restart() {
@@ -28,13 +29,16 @@ function restart() {
     journal,
     ownUsdtAddress: async () => '0xMe',
     randomBytes: (length) => new Uint8Array(length).fill(7),
+    restoredAtMs: undefined,
     resumeSoon: () => {},
+    backUpSoon,
   });
 }
 
 beforeEach(() => {
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   wallet = new FakeWallet();
+  backUpSoon = jest.fn();
   database = openNodeDatabase(':memory:');
   restart();
 });
@@ -150,4 +154,36 @@ describe('a request that Paykit held back', () => {
     await people.duties.matchOrders(true);
     expect(await state()).toBe('waiting');
   });
+});
+
+it('asks for a backup after each thing that the user does, and when a payment moves', async () => {
+  const asks = async (action: () => unknown) => {
+    backUpSoon.mockClear();
+    await action();
+    await settle();
+    return backUpSoon.mock.calls.length > 0;
+  };
+  expect(await asks(() => people.addContact(BEN, 'Ben'))).toBe(true);
+  expect(await asks(() => people.renameContact(BEN, 'Benno'))).toBe(true);
+  expect(await asks(() => people.ask(REQUEST))).toBe(true);
+  expect(await asks(() => people.cancelRequest(people.getSnapshot().sentRequests[0]!.id))).toBe(true);
+  expect(await asks(() => people.resolveDoubt('00', 'paid'))).toBe(true);
+  expect(await asks(() => people.removeContact(BEN))).toBe(true);
+  expect(
+    await asks(() =>
+      journal.start({ attemptId: '1', endpoint: 'e', payer: ME, payee: BEN, address: '0xBen', amount: 1n }),
+    ),
+  ).toBe(true);
+  expect(await asks(() => people.duties.refresh())).toBe(false);
+});
+
+it('asks once more after a slow refresh, which can save how a payment stands', async () => {
+  let finish = (_: never[]) => {};
+  wallet.payments.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+  people.addContact(BEN, 'Ben');
+  await settle();
+  backUpSoon.mockClear();
+  finish([]);
+  await settle();
+  expect(backUpSoon).toHaveBeenCalled();
 });

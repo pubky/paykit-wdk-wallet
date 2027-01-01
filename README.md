@@ -11,23 +11,52 @@ other people for money and pay them.
 > for developers. Keys are stored with simple demo-grade protection. Never
 > put real funds on a phrase from this app.
 
-> **Paying people is new.** Contacts, payment requests and payments to people
-> were checked on an Android emulator, not on iOS or a physical phone. See
+> **Checked on an Android emulator only.** Contacts, requests, payments to
+> people, backup and restore have not run on iOS or on a physical phone. See
 > [Status](#status).
 
 ## Status
 
 What the app does: create or restore a wallet, see balances, receive, send
 with a fee quote, scan a payment code or a pubky, mint test USD₮, read activity,
-and set up a pubky from the wallet's recovery phrase.
-
-New in this version: add contacts by their pubky, ask them for Bitcoin or test
-USD₮, answer their requests, and pay them. WDK makes the payments, and Paykit
-carries the requests and the payment proofs. Received Bitcoin that a contact
-paid does not show in the balance yet
+and set up a pubky from the wallet's recovery phrase. Add contacts by their
+pubky, ask them for Bitcoin or test USD₮, answer their requests, and pay them.
+WDK makes the payments, and Paykit carries the requests and the payment proofs.
+Received Bitcoin that a contact paid does not show in the balance yet
 ([limits](docs/PAYKIT-NOTES.md#limits-of-this-app)).
 
-Checks of this version, on 1 January 2027:
+New in this version: an encrypted backup of the contacts, requests and payments
+in the user's own homeserver. It comes back with the recovery phrase, after a
+sign-out, a reinstall or on a new phone. The user can also say whether they paid
+a request that the app is not sure about.
+
+Checks of this version:
+
+| Check | Result |
+|---|---|
+| Typecheck, lint and the unit tests | Pass |
+| A Release build for Android | Pass |
+| A native build for iOS, and anything on a physical phone | Not run |
+
+Two wallets then ran in Release builds on an Android API 36 emulator (arm64) on
+2 January 2027, against the staging homeserver and Dispatch:
+
+| Check of backup and restore on Android | Result |
+|---|---|
+| A backup is made by itself after a change | Pass |
+| Delete the app's data and restore the phrase: contacts, requests and payments are back | Pass |
+| Sign out and in again, then ask and pay | Pass |
+| Delete the data a few seconds after a payment. The restored app shows it as paid, and the other person gets the proof | Pass |
+| Delete the data right after the money went out, before any backup | The app says that it does not know yet, and does not let you pay again |
+| Restore on a second phone: the first one pauses. **Use this phone** takes it back | Pass |
+| Sign out without a connection, or on the paused phone | The app warns before it deletes anything |
+| A backup that the app cannot open: it is not replaced until the user starts over | Pass |
+
+Only the unit tests cover the buttons **I paid this** and **I did not pay this**,
+because they appear 24 hours after an unfinished payment at the earliest.
+
+The version before this one added contacts, requests and payments to people. Its
+checks, on 1 January 2027:
 
 | Check | Result |
 |---|---|
@@ -58,8 +87,8 @@ several apps on one pubky.
 The unit tests run on Node with stand-ins for the native modules. They do not
 prove that the native parts work on a phone.
 
-The version before this one added the payment method, without a screen. Its
-checks, on the same day:
+The version before that added the payment method, without a screen. Its checks,
+on the same day:
 
 | Check | Result |
 |---|---|
@@ -72,7 +101,7 @@ checks, on the same day:
 No screen paid through Paykit then, so temporary test code, which is not in this
 repository, called the payment method.
 
-The version before that, without the payment method, ran on the same day.
+An earlier one, without the payment method, ran on the same day.
 These were Release builds on an iPhone 17 simulator (iOS 26.5) and an Android
 API 36 emulator (arm64), against the staging homeserver and Dispatch:
 
@@ -133,12 +162,15 @@ wallet fails, and with 0.16 the worklet stops at start.
 The `bare-*` versions under `overrides` in `package.json` belong to the
 same set, so change them together.
 
-### If you set up Pubky with an earlier version of this rewrite
+### If you set up Pubky with a version that had no Contacts tab
 
-Go to You > Pubky, tap **Sign out of Pubky**, then set it up again with **I
-already have an account**. The app now needs permission to manage contacts, and
-it asks for its permissions only when it is set up. Without it, each contact
-stays at "Waiting for them to add you".
+Sign out of Pubky in that version **before you update**. Then set it up again in
+this one with **I already have an account**.
+
+The app needs permission to manage contacts, and asks for its permissions only
+when it is set up as a new app. Without it, each contact stays at "Waiting for
+them to add you". Once this version has made a backup, signing out and in again
+does not help: the backup brings back the same app with its old permissions.
 
 ### Upgrading from the Paykit 0.1 version
 
@@ -166,10 +198,13 @@ erased simulator.
 | Mint test USD₮ (Aave faucet) | You > Test funds | `src/features/wallet/GetTestUsdtButton.tsx`, `src/wallet/useUsdtFaucet.ts` |
 | Set up a pubky: create one with an invite code, or sign in | You > Pubky > Set up Pubky | `src/features/you/PubkySetupScreen.tsx`, `src/pubky/account.ts`, `src/paykit/service/enrol.ts` |
 | See the pubky and its connection, sign with this phone, sign out | You > Pubky | `src/features/you/PubkySection.tsx`, `src/paykit/service/paykitService.ts` |
+| Encrypted backup: made by itself, restored when you sign in | You > Pubky | `src/paykit/service/backupKeeper.ts`, `src/paykit/service/restore.ts`, `src/paykit/backup/` |
+| Take a paused phone back after another one took over | You > Pubky > Use this phone | `src/features/you/PubkySection.tsx`, `src/paykit/service/restore.ts` |
 | Contacts: add, rename, remove | Contacts tab | `src/features/contacts/ContactsScreen.tsx`, `src/paykit/service/contacts.ts` |
 | Show or share your own pubky | Contacts > My pubky | `src/features/contacts/MyPubkyScreen.tsx` |
 | Ask a contact for Bitcoin or USD₮, and cancel a request | Contacts > a person > Ask for money | `src/features/contacts/AskScreen.tsx`, `src/paykit/service/selling.ts` |
 | Pay or reject a request | Contacts > Requests for you | `src/features/contacts/RequestScreen.tsx`, `src/features/contacts/PayScreen.tsx`, `src/paykit/service/paying.ts` |
+| Say whether you paid a request that may be paid already | Contacts > Requests for you | `src/features/contacts/RequestScreen.tsx`, `src/paykit/service/paying.ts` |
 | Pay a contact in USD₮ without a request | Contacts > a person > Pay | `src/features/contacts/PayScreen.tsx`, `src/paykit/service/paying.ts` |
 | Show the recovery phrase | You > Recovery phrase | `src/features/you/RecoveryPhraseSection.tsx` |
 | Networks, Pubky servers and package versions in use | You > Network details | `src/features/you/NetworkDetailsSection.tsx` |
@@ -189,6 +224,7 @@ together.
 | `src/paykit/store/` | Paykit's encrypted store. You can copy this folder into another app. |
 | `src/paykit/homeserver/` | Paykit's access to Pubky homeservers. You can copy this one too. |
 | `src/paykit/method/` | WDK as Paykit's payment method: pays and checks Bitcoin and USD₮ |
+| `src/paykit/backup/` | The encrypted backup file: what is in it, and how its rows are written back |
 | `src/paykit/service/` | Connects the wallet to Paykit, keeps it running, and does the work for contacts, requests and payments |
 | `src/config/` | Networks, servers and versions |
 | `plugins/` | Expo config plugins for the native projects |
@@ -343,7 +379,8 @@ recovery phrase, so the same words bring it back.
 - **Create my pubky** makes an account on the Pubky staging homeserver. It
   needs an invite code.
 - **I already have an account** signs in, without a code. Use it after you
-  restore a phrase that already has a pubky.
+  restore a phrase that already has a pubky. If there is a backup, this brings
+  the contacts, requests and payments back.
 
 **Where invite codes come from.** The staging homeserver makes them, and only
 someone with its admin password can ask for one. Ask the Pubky team. Each
@@ -357,6 +394,24 @@ Use a phrase that you made for testing.
 Only one app or device signs for a pubky. If another one does, the app says
 so and offers **Sign with this phone**, which stops the other one from
 signing.
+
+### Backup, sign-out and a second phone
+
+The app backs up by itself, a few seconds after something changed. You > Pubky
+shows when it last did. The file is encrypted with a key from the recovery
+phrase, so you need nothing else to open it.
+
+- **Sign out of Pubky** makes a last backup, then deletes the Pubky and Paykit
+  data on this phone. Signing in again brings it back. If the backup fails, you
+  stay signed in, and can choose **Sign out anyway**. A paused phone cannot make
+  one, so it asks too.
+- **One phone at a time.** When you sign in on a second phone with the same
+  phrase, that one goes on and the first one pauses. **Use this phone** on the
+  first one takes it back.
+
+What happened after the last backup is not in it. The
+[limits](docs/PAYKIT-NOTES.md#what-a-restore-cannot-bring-back) say what that
+means for a request or a payment.
 
 ## Ask and pay between two wallets
 
@@ -432,9 +487,12 @@ xcrun simctl spawn <udid> defaults write com.jasonvdb.paykitwdkwallet EXDevMenuS
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): how the app is built.
 - [`docs/PAYKIT-NOTES.md`](docs/PAYKIT-NOTES.md): what to know before you
-  use Paykit 0.2 in React Native, the limits of this app, and gaps in Paykit.
+  use Paykit 0.2 in React Native, backup and restore, the limits of this app, and
+  gaps in Paykit.
 - [`src/paykit/method/README.md`](src/paykit/method/README.md): how WDK pays
   for Paykit, and how to use that in another app.
+- [`src/paykit/backup/README.md`](src/paykit/backup/README.md): the encrypted
+  backup file.
 - [`src/paykit/store/README.md`](src/paykit/store/README.md) and
   [`src/paykit/homeserver/README.md`](src/paykit/homeserver/README.md): the
   two folders you can copy.

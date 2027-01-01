@@ -4,7 +4,7 @@ Gives Paykit its `PaymentMethod` on top of Tether WDK. It pays and checks
 payments in Bitcoin and in USD₮ on an EVM chain.
 
 ```ts
-const { method, addresses, journal, ownUsdtAddress } = createPaymentMethod(database);
+const { method, addresses, journal, ownUsdtAddress } = createPaymentMethod(database, wasRestored, settledAs);
 const host = new WalletHost(store, homeserver, method, method.declaration, method.endpoints);
 
 // For a Payment Request, or for one version of a contact's Private Payment List:
@@ -20,6 +20,16 @@ const stop = journal.onChange(() => refreshSoon());
 
 `database` is the same encrypted database that holds Paykit's own state. The
 journal of payments and Paykit's state must be kept or lost together.
+
+`wasRestored()` says whether that database ever came from a backup. It must be true
+before you call `host.restore`, and stay true after a restart. The journal then
+lacks what was paid after the backup, so the method never says "not known".
+
+`settledAs(attemptId)` says how the user called a payment without a clear end:
+`paid`, `not-paid`, or undefined. After 24 hours, a payment with an answer holds up
+no other one. Only after `not-paid` can its address be paid again. The journal
+keeps the payment as it is, because its transaction could still run. If it does, it
+counts as paid. Leave the argument out if your app never asks the user.
 
 This app issues addresses for requests only. Its lists hold no Bitcoin, because
 a Bitcoin payment without a request cannot be credited.
@@ -53,7 +63,8 @@ The folder is not self-contained. Copy it, and replace these imports:
 - `src/wallet`: assets and amounts, the fee rate, HTTP, the encoding of contract
   calls, the queue for spending, and the list of sent transactions.
 - `src/settings`: one number for each wallet, the highest address that was given
-  out. Never delete it, or a restored wallet gives out an address twice.
+  out, or -1 while a skip is owed. Never delete it, or a restored wallet gives out
+  an address twice.
 - `src/serialQueue.ts`: runs tasks one at a time. You can copy it as it is.
 - `../store` and `../homeserver`: the database type, its errors, copying bytes,
   and the text form of a pubky. You can copy those two folders as they are.
@@ -78,6 +89,13 @@ Your app must also do this:
   `payments()` lists one whose stage is neither `Finished` nor `Abandoned`. Start
   with the short pause again when a new one is open. A new
   block is not news that Paykit hears about. `HostLoop` in `../service` does this.
+- **Back up the journal and the issued addresses** together with Paykit's own
+  backup, and call `addresses.skipAfterRestore` on every restore. Never restore an
+  attempt in the state `started`, because that [could pay
+  twice](../../../docs/PAYKIT-NOTES.md#a-started-payment-in-a-backup).
+  `../backup` and `../service/restore.ts` do this. The method declares
+  `historySurvivesRestore: true`, which is right only with the journal in the
+  backup and with `wasRestored`.
 - **Never show an issued address as a receive address**, and never send your
   own money to one. Everything that it receives counts as that payer's payment.
 
@@ -125,8 +143,8 @@ journal: for those, only the node's count helps.
 
 | Situation | `pay` | `payment` |
 |---|---|---|
-| The ID was never used | Pays | Undefined |
-| It cannot be paid: amount, address, balance, fee, another payment is still being sent, or for Bitcoin an earlier payment is still open or a coin is not confirmed | Throws `NotSubmitted` | Undefined if the payment itself was not valid, otherwise `Failed` |
+| The ID is not in the journal | Pays | Undefined. `Pending` if the phone was ever restored: the payment may have been made after the backup |
+| It cannot be paid: amount, address, balance, fee, another payment is still being sent, or for Bitcoin an earlier payment is still open or a coin is not confirmed | Throws `NotSubmitted` | As for an ID that is not in the journal if the payment itself was not valid, otherwise `Failed` |
 | The app stopped before the transaction was saved | `Failed` | `Failed` |
 | Another call is making this payment now | `Pending` | `Pending` |
 | Saved, but the network does not show it, or cannot be asked | `Pending` | `Pending`. In the first 24 hours it also sends the same bytes again if that can replace no other transaction, without waiting for that |
@@ -156,7 +174,9 @@ a Bitcoin address that this wallet has already paid. It never answers
 - **One open Bitcoin payment.** The next one is refused until the earlier one is
   settled: an old transaction with a higher fee could replace a newer one that
   spends the same coins. A payment that no node took within 24 hours is not sent
-  again, and stays open until another transaction spends its coins.
+  again, and stays open until another transaction spends its coins, or until the
+  user says "I paid this" or "I did not pay this" about its request. After a wrong
+  "I did not pay this" both can be paid, which the user is told.
 - **Bitcoin pays with confirmed coins only.** After a payment the change has to
   confirm first. An unconfirmed coin can vanish, and the payment that spends it
   would stay open for ever.
@@ -170,8 +190,9 @@ a Bitcoin address that this wallet has already paid. It never answers
   refuses a second payment without a request to the same contact for 24 hours,
   while the saved bytes may still be sent again. After that it asks first
   (`paying.ts`).
-- **A Bitcoin address is paid once.** That includes a public one, so a second
-  payment without a request to the same public address is refused.
+- **A Bitcoin address is paid once**, unless the user called that payment not
+  paid. That includes a public one, so a second payment without a request to the
+  same public address is refused.
 - **No fee bump.** A Bitcoin transaction with a fee that is too low stays
   pending.
 - **A cap on fees.** 500 sats per vbyte for Bitcoin, and 0.01 ETH for USD₮.
@@ -181,12 +202,24 @@ a Bitcoin address that this wallet has already paid. It never answers
   used is not paid, but the account must hold the whole limit in ETH.
 - **Bitcoin counts with one confirmation, USD₮ with its block.** A
   reorganization can take a credited payment back.
-- **A payment to a list's address needs the record of `addresses`.** There is no
-  backup of it yet, so after a restore such a payment cannot be credited.
-- **After a reinstall, an unpaid address can be given out again.** The phone then
-  has no record, so it looks at the chain: it starts after the highest used
-  address, and stops looking after 20 unused ones in a row. An address that was
-  given out and not paid yet looks unused. Only a backup closes this gap.
+- **A payment to a list's address needs the record of `addresses`.** The backup
+  holds it. An address that was given out after the last backup is unknown after
+  a restore, so a payment to it cannot be credited. A restore skips 10
+  addresses, so that nobody else gets it. That is not enough when more than 10 were
+  given out. It also does not help when the same backup is restored twice, and the
+  first restored phone never made a backup of its own: both phones then give out the
+  same addresses. With no address on record, neither here nor in the backup, a
+  restore only notes that it owes the skip, so it does not need the Bitcoin server.
+  The next `issue` then looks for the highest used one on the chain, and skips 10
+  after that. `highest` answers 0 until then, so a later restore owes it again.
+- **Restores in a row make a gap.** Once there is an address on record, each one
+  without a new address in between skips 10 more. A later search of the chain, after
+  a loss of every record, looks past gaps of fewer than 40, so it can miss what comes
+  after four such restores.
+- **After a reinstall without a backup, an unpaid address can be given out
+  again.** The phone then has no record, so it looks at the chain: it starts
+  after the highest used address, and stops looking after 40 unused ones in a
+  row. An address that was given out and not paid yet looks unused.
 - **No account-wide history.** `allowanceHistory` is undefined.
 - **The networks are the build's.** An open payment of another build stays
   pending until that build runs again.

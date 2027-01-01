@@ -42,6 +42,7 @@ export class Payer {
   constructor(
     private readonly journal: AttemptJournal,
     rails: readonly PaymentRail[],
+    private readonly wasRestored: () => boolean,
   ) {
     this.rails = new Map(rails.map((rail) => [rail.identifier, rail]));
   }
@@ -74,10 +75,14 @@ export class Payer {
     }
   }
 
-  /** Undefined only when `pay` was never called with this ID. */
+  /**
+   * Undefined only when `pay` was never called with this ID. A restored phone
+   * cannot know that, because its journal lacks what was paid after the backup.
+   */
   async lookUp(attemptId: string): Promise<MethodOutcome | undefined> {
     const attempt = this.find(attemptId);
-    return attempt && this.outcomeOf(attempt);
+    if (attempt) return this.outcomeOf(attempt);
+    return this.mayBeMissing() ? new MethodOutcome.Pending() : undefined;
   }
 
   /**
@@ -88,7 +93,7 @@ export class Payer {
   private sendInTurn(payment: Payment, rail: PaymentRail, timeLeft: () => number): Promise<SignedTransaction> {
     return new Promise((resolve, reject) => {
       const send = async () => {
-        if (rail.waitsForEarlier) await this.requireNoOpenPayment(rail);
+        if (rail.waitsForEarlier) await this.requireNoOpenPayment(rail, payment.address);
         // An older open transaction is not sent again, so the new one may take its place.
         const earlier = this.journal.lastSent(rail.identifier, Date.now() - LONGEST_COMPLETION_MS);
         const signed = await withTimeLimit(timeLeft(), () => rail.sign(payment, earlier));
@@ -122,10 +127,16 @@ export class Payer {
     return outcomeFrom(progress);
   }
 
-  private async requireNoOpenPayment(rail: PaymentRail): Promise<void> {
+  private async requireNoOpenPayment(rail: PaymentRail, address: string): Promise<void> {
     for (const earlier of this.journal.signed(rail.identifier)) {
       // Its `pay` may still wait for the result, so this asks the network and not `outcomeOf`.
-      if ((await this.progressOf(earlier, rail)).state === 'waiting') throw notSubmitted('an earlier payment is not settled yet');
+      const { state } = await this.progressOf(earlier, rail);
+      // The user's answer counts once this app no longer sends the transaction again.
+      const isSettled =
+        this.journal.settledAs(earlier.payment.attemptId) !== undefined && !mayBeSentAgain(earlier.startedAtMs);
+      if (state === 'waiting' && !isSettled) throw notSubmitted('an earlier payment is not settled yet');
+      // The user can have called it not paid, and the network shows only now that it was.
+      if (state === 'paid' && earlier.payment.address === address) throw notSubmitted('this address was already paid');
     }
   }
 
@@ -203,6 +214,15 @@ export class Payer {
     } catch {
       // "Not known" would let Paykit pay again.
       throw new MethodError.Unknown({ reason: 'the payment journal cannot be read' });
+    }
+  }
+
+  /** Whether the journal can lack an attempt that was made. */
+  private mayBeMissing(): boolean {
+    try {
+      return this.wasRestored();
+    } catch {
+      throw new MethodError.Unknown({ reason: 'it cannot be read whether this phone was restored' });
     }
   }
 }

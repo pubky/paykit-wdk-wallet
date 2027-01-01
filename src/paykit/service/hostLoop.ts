@@ -99,11 +99,15 @@ export class HostLoop {
   /** Settles when no call of the loop runs any more. */
   ended: Promise<void> = Promise.resolve();
 
-  /** `onState` runs when the state changes. */
+  /**
+   * `onState` runs when the state changes. `backUpSoon` only asks for a backup.
+   * It gets the feed position after a read, which can move that without any event.
+   */
   constructor(
     private readonly wallet: LoopWallet,
     private readonly duties: HostDuties,
     private readonly onState: (state: FeedState) => void,
+    private readonly backUpSoon: (feedPosition?: string) => void,
   ) {}
 
   /** Call it when the wallet opens, and when the app returns to the front. */
@@ -167,14 +171,17 @@ export class HostLoop {
       heldBack ||= report.events.some(isKeptBatchesWaiting);
     } while (report.more && !report.stopped && !signal.aborted);
 
+    const position = `${report.generation}:${report.sequence}`;
     if (!signal.aborted) {
       this.report(report.stopped ? 'account-problem' : 'online');
-      if (!report.stopped) hasQueued = await this.doDuties(heldBack);
+      if (!report.stopped) {
+        hasQueued = await this.doDuties(heldBack);
+        this.backUpSoon(position);
+      }
     }
 
     // Reading can queue messages. Without news there is nothing to send, and
     // each flush asks every contact that could not be reached again.
-    const position = `${report.generation}:${report.sequence}`;
     if (hasQueued || position !== this.flushedAt) {
       this.flushedAt = position;
       this.flushNow();
@@ -291,7 +298,10 @@ export class HostLoop {
 
     if (this.hasFlushed) await this.syncContacts();
 
-    if (this.refreshOwed) await this.refresh();
+    if (this.refreshOwed) {
+      await this.refresh();
+      this.backUpSoon();
+    }
     if (resumed) this.flushNow();
     else this.flushIfDue();
   }

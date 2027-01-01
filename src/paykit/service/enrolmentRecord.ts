@@ -18,12 +18,24 @@ export type AuthValues = {
   scopes: WalletScopes;
 };
 
+/**
+ * The one backup that a new app may replace: that of the app that the user removed,
+ * or the file that the user gave up, by the SHA-256 of its bytes. Both as hex.
+ */
+export type ReplaceableBackup = { appId: string; fileHash?: undefined } | { fileHash: string; appId?: undefined };
+
 /** `publicKey` is the identity that enrols. `reference` names the enrolment in Paykit. */
-export type EnrolmentRecord =
+export type EnrolmentRecord = (
   | { step: 'started'; publicKey: string; reference: string }
   | { step: 'prepared'; publicKey: string; reference: string; auth: AuthValues }
   | { step: 'accepted'; publicKey: string; reference: string }
-  | { step: 'joined'; publicKey: string; appId: string };
+  | { step: 'joined'; publicKey: string; appId: string }
+) & {
+  /** Missing when there is none, and once this app has made its first backup. */
+  mayReplace?: ReplaceableBackup;
+  /** When this phone last restored the app from its backup. Missing when it never did. The payment journal can lack payments of this app from then on. */
+  restoredAtMs?: number;
+};
 
 export type EnrolmentRecordAt<Step extends EnrolmentRecord['step']> = Extract<EnrolmentRecord, { step: Step }>;
 
@@ -48,10 +60,5 @@ export class EnrolmentRecords {
     outsideTransaction(this.database, () =>
       this.database.run('INSERT OR REPLACE INTO enrolment (id, record) VALUES (1, ?)', [JSON.stringify(record)]),
     );
-  }
-
-  /** Makes the next enrolment a new one. Call it only when the user retries after `start-over`. */
-  clear(): void {
-    outsideTransaction(this.database, () => this.database.run('DELETE FROM enrolment'));
   }
 }

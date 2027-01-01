@@ -1,5 +1,11 @@
 // Turns Paykit's errors into the few answers that the app treats differently.
-import { StorageError, WalletError, WalletError_Tags, type WalletFailureInterface } from '@synonymdev/react-native-paykit';
+import {
+  HomeserverError,
+  StorageError,
+  WalletError,
+  WalletError_Tags,
+  type WalletFailureInterface,
+} from '@synonymdev/react-native-paykit';
 
 import type { PaymentFailure } from './peopleTypes';
 
@@ -8,8 +14,10 @@ export type PaykitFailure =
   | 'try-again'
   /** Another app or device signs for the identity. Only the user may take that over. */
   | 'signer-elsewhere'
-  /** This enrolment cannot go on. A retry by the user starts a new one. */
+  /** This enrolment cannot go on. A retry by the user looks for a backup, and starts a new one if there is none. */
   | 'start-over'
+  /** There is a backup, but it cannot be restored. Only the user may give it up. */
+  | 'backup-unusable'
   /** The phone's clock is too far off to sign. */
   | 'clock-wrong'
   /** A newer version of the app wrote the signer's records. */
@@ -27,6 +35,13 @@ export class PaykitError extends Error {
   }
 }
 
+/** `backup-unusable` for the file on the homeserver, with the SHA-256 of its bytes as hex. */
+export class UnusableBackupError extends PaykitError {
+  constructor(readonly fileHash: string) {
+    super('backup-unusable');
+  }
+}
+
 /** Runs `action`, logs why it failed and throws that as a PaykitError. */
 export async function withPaykitErrors<Result>(action: () => Promise<Result>): Promise<Result> {
   try {
@@ -41,11 +56,13 @@ export async function withPaykitErrors<Result>(action: () => Promise<Result>): P
 export function failureFrom(error: unknown): PaykitFailure {
   if (error instanceof PaykitError) return error.failure;
   if (StorageError.instanceOf(error)) return 'storage';
+  if (HomeserverError.instanceOf(error)) return 'try-again';
   if (!WalletError.instanceOf(error)) return 'unknown';
 
   const code = codeOf(error);
   if (code === 'device_clock_off') return 'clock-wrong';
   if (code === 'app_removed') return 'removed';
+  if (code === 'backup_unusable' || code === 'backup_outdated') return 'backup-unusable';
 
   switch (error.tag) {
     case WalletError_Tags.RetryLater:
@@ -109,6 +126,22 @@ export function paymentFailureFrom(error: unknown): PaymentFailure {
 /** Whether Paykit saved the call and sends it later by itself. Do not make the call again. */
 export function isSavedForLater(error: unknown): boolean {
   return WalletError.instanceOf(error) && detailsOf(error)?.keptBatch() !== undefined;
+}
+
+/** Whether Paykit certainly did not do what the call asked for. After any other error it may have, or may do it later. */
+export function isRefusal(error: unknown): boolean {
+  if (!WalletError.instanceOf(error)) return false;
+  switch (error.tag) {
+    case WalletError_Tags.NeedsUser:
+    // With a batch that goes out later, Paykit answers OutcomeUnknown instead.
+    case WalletError_Tags.RetryLater:
+    case WalletError_Tags.NotSent:
+    case WalletError_Tags.Permanent:
+    case WalletError_Tags.InvalidInput:
+      return true;
+    default:
+      return false;
+  }
 }
 
 export function logPaykitError(error: unknown): void {

@@ -13,7 +13,7 @@ export type ContactRecord = {
   linked: boolean;
 };
 
-const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS contacts (
+export const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS contacts (
   pubky TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   list_message_id TEXT,

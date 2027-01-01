@@ -12,18 +12,18 @@ import type { PubkyIdentity } from '../../pubky/identity';
 import { toBuffer, toHex } from './bytes';
 import { grantApprover } from './grantApprover';
 import { PaykitError } from './paykitErrors';
-import type { loadSignerId, saveSignerId } from './signerIdStorage';
+import type { loadSigner, saveSignerId } from './signerIdStorage';
 
 export type SignerSetup = {
   host: Pick<WalletHostInterface, 'restoreOwnSigner' | 'takeOverSigning' | 'resumeAppApprovals'>;
-  loadSignerId: typeof loadSignerId;
+  loadSigner: typeof loadSigner;
   saveSignerId: typeof saveSignerId;
 };
 
 /**
- * Makes `call`. If Paykit answers SignerRestoreRequired, makes this phone the
- * signer again and repeats the call once, not in a loop. This never takes the
- * role from another device.
+ * Makes `call`. If this phone has to be restored as the signer first, does that
+ * and repeats the call once, not in a loop. This never takes the role from
+ * another device.
  */
 export async function withSignerRestore<Result>(
   setup: SignerSetup,
@@ -39,10 +39,10 @@ export async function withSignerRestore<Result>(
   }
 }
 
-async function restoreSigner({ host, loadSignerId, saveSignerId }: SignerSetup, identity: PubkyIdentity): Promise<void> {
-  const savedId = await loadSignerId(identity.publicKey);
-  if (!savedId) throw new PaykitError('signer-elsewhere');
-  const { signerId } = await host.restoreOwnSigner(secretOf(identity), toBuffer(savedId));
+async function restoreSigner({ host, loadSigner, saveSignerId }: SignerSetup, identity: PubkyIdentity): Promise<void> {
+  const saved = await loadSigner(identity.publicKey);
+  if (!saved) throw new PaykitError('signer-elsewhere');
+  const { signerId } = await host.restoreOwnSigner(secretOf(identity), toBuffer(saved.id));
   await saveSignerId(identity.publicKey, toHex(signerId));
 }
 
@@ -67,7 +67,8 @@ export async function resumeAppApprovals(setup: SignerSetup, identity: PubkyIden
   });
 
   const signerId = toHex(result.signerId);
-  if (signerId !== (await setup.loadSignerId(identity.publicKey))) await setup.saveSignerId(identity.publicKey, signerId);
+  const saved = await setup.loadSigner(identity.publicKey);
+  if (signerId !== saved?.id) await setup.saveSignerId(identity.publicKey, signerId);
   return !result.periodicWorkError && result.approvals.every(({ outcome }) => outcome !== AppApprovalOutcome.Pending);
 }
 
@@ -76,7 +77,12 @@ export function secretOf({ secret }: PubkyIdentity): ArrayBuffer {
   return secret.buffer as ArrayBuffer;
 }
 
+/**
+ * NotSigner too: a phone that was restored from a backup has the signer's ID,
+ * but not its records, and Paykit does not know that ID.
+ */
 function needsRestore(error: unknown): boolean {
   // instanceOf throws for undefined.
-  return !!error && WalletError.instanceOf(error) && error.tag === WalletError_Tags.SignerRestoreRequired;
+  if (!error || !WalletError.instanceOf(error)) return false;
+  return error.tag === WalletError_Tags.SignerRestoreRequired || error.tag === WalletError_Tags.NotSigner;
 }

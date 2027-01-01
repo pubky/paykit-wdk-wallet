@@ -19,12 +19,13 @@ let database: NodeDatabase;
 let journal: AttemptJournal;
 let rail: FakeRail;
 let payer: Payer;
+let wasRestored: boolean;
 
 function openApp() {
   database = openNodeDatabase(`${folder.path}/test.db`);
   journal = new AttemptJournal(database);
   rail = new FakeRail();
-  payer = new Payer(journal, [rail]);
+  payer = new Payer(journal, [rail], () => wasRestored);
 }
 
 /** Opens the app again. Calls of the old payer go on, but without a database. */
@@ -36,6 +37,7 @@ function restartApp() {
 beforeEach(() => {
   jest.useFakeTimers();
   folder = makeTemporaryFolder();
+  wasRestored = false;
   openApp();
 });
 
@@ -119,7 +121,7 @@ describe('pay', () => {
 
   it('does not wait for the result of an earlier payment', async () => {
     rail = new FakeRail('usdt-test');
-    payer = new Payer(journal, [rail]);
+    payer = new Payer(journal, [rail], () => wasRestored);
     rail.network = async ({ id }) => (id === 'tx-2' ? PAID : WAITING);
     const first = resultOf(pay('1', 'usdt-test'));
     const second = resultOf(pay('2', 'usdt-test'));
@@ -137,7 +139,7 @@ describe('pay', () => {
   it('does not hold up another rail', async () => {
     const other = new FakeRail('usdt-test');
     other.network = async () => PAID;
-    payer = new Payer(journal, [rail, other]);
+    payer = new Payer(journal, [rail, other], () => wasRestored);
     rail.signing = never;
     const stuck = resultOf(pay('1'));
     expect(await resultOf(pay('2', 'usdt-test'))).toBe('Paid');
@@ -177,9 +179,46 @@ describe('pay', () => {
     expect(journal.find('1')?.state).toBe('paid');
   });
 
+  it.each(['paid', 'not-paid'] as const)(
+    'goes on after the user called an earlier payment %s, once that is not sent again',
+    async (answer) => {
+      await leaveSigned('1');
+      payer = new Payer(new AttemptJournal(database, (attemptId) => (attemptId === '1' ? answer : undefined)), [rail], () => wasRestored);
+      rail.network = async ({ id }) => (id === 'tx-1' ? WAITING : PAID);
+      const startedAtMs = journal.find('1')!.startedAtMs;
+      jest.setSystemTime(startedAtMs + LONGEST_COMPLETION_MS - 1);
+      expect(await resultOf(pay('2'))).toBe('NotSubmitted');
+      jest.setSystemTime(startedAtMs + LONGEST_COMPLETION_MS);
+      expect(await resultOf(pay('3'))).toBe('Paid');
+    },
+  );
+
+  describe('after the user called an earlier payment not paid', () => {
+    beforeEach(async () => {
+      await leaveSigned('1');
+      payer = new Payer(new AttemptJournal(database, (attemptId) => (attemptId === '1' ? 'not-paid' : undefined)), [rail], () => wasRestored);
+      jest.setSystemTime(journal.find('1')!.startedAtMs + LONGEST_COMPLETION_MS);
+    });
+    /** To the address of the first one, as for the same request. */
+    const payAgain = () => resultOf(payer.pay('2', () => ({ ...paymentFor('2'), address: 'address-1' })));
+
+    it('pays again', async () => {
+      rail.network = async ({ id }) => (id === 'tx-2' ? PAID : WAITING);
+      expect(await payAgain()).toBe('Paid');
+      expect(journal.stateOf('1')).toBe('signed');
+    });
+
+    it('does not pay again when the network shows that it was paid', async () => {
+      rail.network = async () => PAID;
+      expect(await payAgain()).toBe('NotSubmitted');
+      expect(rail.countOf('sign 2')).toBe(0);
+      expect(journal.stateOf('1')).toBe('paid');
+    });
+  });
+
   it('pays while an earlier payment is open when the rail allows it', async () => {
     rail = new FakeRail('usdt-test');
-    payer = new Payer(journal, [rail]);
+    payer = new Payer(journal, [rail], () => wasRestored);
     const open = resultOf(pay('1', 'usdt-test'));
     await jest.advanceTimersByTimeAsync(20_000);
     expect(await open).toBe('Pending');
@@ -191,7 +230,7 @@ describe('pay', () => {
 
   it('tells the rail which transactions are paid or may be sent again, but not older open ones', async () => {
     rail = new FakeRail('usdt-test');
-    payer = new Payer(journal, [rail]);
+    payer = new Payer(journal, [rail], () => wasRestored);
     const payOpen = async (attemptId: string) => {
       const result = resultOf(pay(attemptId, 'usdt-test'));
       await jest.advanceTimersByTimeAsync(20_000);
@@ -229,6 +268,22 @@ describe('pay', () => {
   it('refuses an endpoint without a rail', async () => {
     expect(await resultOf(pay('1', 'other'))).toBe('NotSubmitted');
     expect(await payer.lookUp('1')).toBeUndefined();
+  });
+
+  it('never says so once the phone was restored: the attempt may have been made after the backup', async () => {
+    expect(await payer.lookUp('1')).toBeUndefined();
+    wasRestored = true;
+    expect(await resultOf(payer.lookUp('1'))).toBe('Pending');
+    restartApp();
+    expect(await resultOf(payer.lookUp('1'))).toBe('Pending');
+    expect(rail.calls).toEqual([]);
+  });
+
+  it('does not say so either when it cannot know whether the phone was restored', async () => {
+    payer = new Payer(journal, [rail], () => {
+      throw new Error('disk I/O error');
+    });
+    expect(await resultOf(payer.lookUp('1'))).toBe('Unknown');
   });
 
   it('does not take a broadcast error for a failure', async () => {
@@ -379,7 +434,7 @@ describe('lookUp', () => {
 
   it('keeps a payment open that belongs to another network', async () => {
     await leaveSigned('1');
-    payer = new Payer(journal, [new FakeRail('usdt-test')]);
+    payer = new Payer(journal, [new FakeRail('usdt-test')], () => wasRestored);
     expect(await resultOf(payer.lookUp('1'))).toBe('Pending');
   });
 });

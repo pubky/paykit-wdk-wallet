@@ -1,13 +1,11 @@
 // An open Paykit wallet whose feed the test controls. Like the real one, it
-// answers Closed after shutdown or leaveDispatch, and ends a feedWait only on
-// an abort or on leaveDispatch.
+// answers Closed after shutdown, and ends a feedWait only on an abort.
 //
 // Contacts, lists, requests and payments are kept in memory. The test fills in
 // what the other side did. To make one call fail, use the mock itself:
 // `wallet.keepPeer.mockRejectedValueOnce(new WalletError.RetryLater(failure('transport')))`.
 import {
   KeptPeer,
-  LeaveOutcome,
   ListCall_Tags,
   MessageDelivery,
   OneTimeRequestStatus,
@@ -18,6 +16,9 @@ import {
   StoppedBy,
   WalletError,
   type Amount,
+  type ConfirmedResolution,
+  type DoubtfulAttemptInterface,
+  type DoubtfulPayment,
   type FeedWake,
   type ListAnswer,
   type ListCall,
@@ -40,6 +41,7 @@ import {
   type WalletEvent,
   type WalletFailureInterface,
   type WalletNotice,
+  type WalletReconciliation,
   type WalletReceiveReport,
 } from '@synonymdev/react-native-paykit';
 
@@ -110,6 +112,9 @@ type PeopleCalls = Pick<
   | 'finishReconciliation'
   | 'unacknowledgedEvents'
   | 'acknowledgeEvents'
+  | 'backup'
+  | 'reconcile'
+  | 'resolveConfirmedAttempt'
 >;
 
 export class FakeWallet implements PeopleCalls {
@@ -137,6 +142,9 @@ export class FakeWallet implements PeopleCalls {
   destinations: ShownDestination[] = [];
   readonly outcomes: PaymentOutcome[] = [];
   readonly events: WalletEvent[] = [];
+  doubtful: DoubtfulPayment[] = [];
+  /** What the user said about doubtful attempts, by attempt ID. */
+  readonly resolutions = new Map<string, ConfirmedResolution>();
   readonly noticeList: WalletNotice[] = [];
   private lastNumber = 0;
   private lastRead = report();
@@ -348,11 +356,19 @@ export class FakeWallet implements PeopleCalls {
     this.events.splice(0, index + 1);
   });
 
-  leaveDispatch = jest.fn(async (_limitMs: bigint) => {
-    this.begin('leaveDispatch');
-    this.closed = true;
-    this.endWait?.reject(new WalletError.Closed());
-    return LeaveOutcome.Left;
+  backup = jest.fn(async (): Promise<ArrayBuffer> => {
+    this.begin('backup');
+    return new Uint8Array(new TextEncoder().encode('backup of Paykit')).buffer;
+  });
+
+  reconcile = jest.fn(async (): Promise<WalletReconciliation> => {
+    this.begin('reconcile');
+    return { resolved: [], doubtful: this.doubtful, payerSkipped: false };
+  });
+
+  resolveConfirmedAttempt = jest.fn(async (attempt: DoubtfulAttemptInterface, resolution: ConfirmedResolution) => {
+    this.begin('resolveConfirmedAttempt');
+    this.resolutions.set(attempt.attemptId(), resolution);
   });
 
   shutdown = jest.fn(async () => {

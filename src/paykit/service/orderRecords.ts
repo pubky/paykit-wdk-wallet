@@ -24,7 +24,7 @@ export type Order = NewOrder & {
   createdAtMs: number;
 };
 
-const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS orders (
+export const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS orders (
   reference TEXT PRIMARY KEY,
   payer TEXT NOT NULL,
   asset TEXT NOT NULL,

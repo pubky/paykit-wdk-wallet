@@ -104,8 +104,11 @@ Tabs
     without a pubky: one sentence and "Set up Pubky"
   You
     test funds        "Get test USD₮", faucets, your Ethereum address
-    pubky             "Set up Pubky"; then your pubky, its connection, and
-                      "Sign out of Pubky" after a confirmation
+    pubky             "Set up Pubky"; then your pubky, its connection, "Backed up
+                      2m ago", and "Sign out of Pubky" after a confirmation
+                      (a second one if there is no last backup)
+                      "Use this phone" when another copy of the wallet took over
+                      "Start over" when the backup cannot be restored
     recovery phrase   shown after a confirmation
     network details   servers, chain ids, token, WDK and Paykit versions
 
@@ -124,7 +127,8 @@ Pushed
                     them, name, remove
   Request           amount, how it stands, who, note; "Cancel request" on one you
                     sent, "Pay" and "Reject" on one you got, only "Pay"
-                    (a warning comes first) if it may be paid already
+                    (a warning comes first) if it may be paid already, with
+                    "I paid this" and "I did not pay this" below it
   Set up Pubky      invite code -> "Create my pubky", or "I already have an
                     account" -> progress -> your pubky, "Done"
 ```

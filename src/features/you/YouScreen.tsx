@@ -1,6 +1,6 @@
 // You tab. Sections, each in its own file next to this screen:
 //   test funds        "Get test USD₮" and where the other test money comes from
-//   pubky             the wallet's pubky: set up, connection, sign out
+//   pubky             the wallet's pubky: set up, connection, backup, sign out
 //   recovery phrase   show the words, behind a confirmation
 //   network details   the chains and WDK versions this build uses
 import { StyleSheet } from 'react-native';

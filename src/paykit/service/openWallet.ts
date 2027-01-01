@@ -11,34 +11,46 @@ import { pubkyClient } from '../homeserver/pubkyClient';
 import { sessionIsCurrent } from '../homeserver/sessionIsCurrent/sessionIsCurrent';
 import { pubkyToIdentity } from '../homeserver/z32';
 import { createPaymentMethod } from '../method';
+import { withTimeLimit } from '../method/timeLimit';
 import { openWalletDatabase, SqliteWalletStore, type SqlDatabase } from '../store';
-import { enrol, type EnrolmentSetup } from './enrol';
-import { EnrolmentRecords } from './enrolmentRecord';
+import { BackupKeeper, type BackupStatus } from './backupKeeper';
+import { enrol, startRecord, type EnrolmentSetup } from './enrol';
+import { EnrolmentRecords, type ReplaceableBackup } from './enrolmentRecord';
 import { HostLoop, type FeedState } from './hostLoop';
 import { failureFrom } from './paykitErrors';
+import { PaymentRecords } from './paymentRecords';
 import { People, type PeopleOptions } from './people';
+import { replaceApp, restoreApp, takeAppBack, type RestoreSetup } from './restore';
 import { resumeAppApprovals, takeOverSigning } from './signer';
-import { loadSignerId, saveSignerId } from './signerIdStorage';
+import { loadSigner, saveSignerId } from './signerIdStorage';
 
-/** The longest that Paykit takes to leave. */
-const LEAVE_LIMIT_MS = 5_000n;
+/** The user waits for the backup of a sign-out. */
+const LAST_BACKUP_LIMIT_MS = 15_000;
 
 /** How often the host guide ("Approve an app") wants resumeAppApprovals on a return to the front. */
 const APPROVALS_INTERVAL_MS = 60 * 60 * 1000;
 
 /** What the user asked for and has not happened yet. */
 export type PendingRequests = {
-  /** Forget the enrolment on record and make a new app. */
-  asNewApp: boolean;
+  /**
+   * Forget the enrolment on record and make a new app, unless there is a backup of
+   * another one to restore. After a start over, the backup that the user gave up.
+   */
+  newApp: false | 'if-no-backup' | ReplaceableBackup;
   /** Make this phone the signer first. */
   takeOver: boolean;
 };
 
 export type OpenWalletOptions = {
-  /** `open` sets each one to false as soon as it is done, also when a later step fails. */
+  /** `open` sets each one to false as soon as that is done, also when a later step fails. */
   pending: PendingRequests;
+  /** Restore the newest backup over the app of this phone, because another phone took over from it. */
+  takeBack: boolean;
   readPhrase: () => Promise<string>;
+  /** Runs while `open` restores a backup. */
+  onRestoring: () => void;
   onFeedState: (state: FeedState) => void;
+  onBackupStatus: (status: BackupStatus) => void;
   /** Paykit waits for the call that reports this, so only note it. */
   onSessionRejected: () => void;
 };
@@ -55,15 +67,20 @@ export class OpenWallet {
     private readonly setup: EnrolmentSetup,
     private readonly database: SqlDatabase,
     private readonly homeserver: WalletHomeserver,
+    private readonly backups: BackupKeeper,
     private readonly readPhrase: () => Promise<string>,
     onFeedState: (state: FeedState) => void,
-    peopleOptions: Omit<PeopleOptions, 'resumeSoon'>,
+    peopleOptions: Omit<PeopleOptions, 'resumeSoon' | 'backUpSoon'>,
   ) {
-    this.people = new People(wallet, { ...peopleOptions, resumeSoon: () => this.loop.resumeSoon() });
-    this.loop = new HostLoop(wallet, this.people.duties, onFeedState);
+    this.people = new People(wallet, {
+      ...peopleOptions,
+      resumeSoon: () => this.loop.resumeSoon(),
+      backUpSoon: () => this.backups.changed(),
+    });
+    this.loop = new HostLoop(wallet, this.people.duties, onFeedState, (feedPosition) => this.backups.soon(feedPosition));
   }
 
-  /** Enrols the wallet first if that is not finished. */
+  /** On a phone without the identity's app, restores that from its backup, or enrols a new one. */
   static async open(identity: PubkyIdentity, options: OpenWalletOptions): Promise<OpenWallet> {
     const database = openWalletDatabase(identity.publicKey);
     let wallet: NativeWallet | undefined;
@@ -78,34 +95,67 @@ export class OpenWallet {
         sessionIsCurrent,
         onSessionRejected: options.onSessionRejected,
       });
-      const { method, addresses, journal, ownUsdtAddress } = createPaymentMethod(database);
-      const setup: EnrolmentSetup = {
+      const { publicKey } = identity;
+      const records = new EnrolmentRecords(database);
+      const payments = new PaymentRecords(database);
+      // Paykit asks about payments during the restore already, before that is on record.
+      let isRestoring = false;
+      const { method, addresses, journal, ownUsdtAddress } = createPaymentMethod(
+        database,
+        () => isRestoring || records.load(publicKey)?.restoredAtMs !== undefined,
+        (attemptId) => payments.settledAs(attemptId),
+      );
+      const setup: EnrolmentSetup & RestoreSetup = {
         enrollment: new WalletEnrollment(store),
         host: new WalletHost(store, homeserver, method, method.declaration, method.endpoints),
-        records: new EnrolmentRecords(database),
-        loadSignerId,
+        records,
+        loadSigner,
         saveSignerId,
         randomBytes,
+        homeserver,
+        database,
+        addresses,
+        onRestoring: () => {
+          isRestoring = true;
+          options.onRestoring();
+        },
       };
 
-      const { pending } = options;
-      if (pending.asNewApp) {
-        setup.records.clear();
-        pending.asNewApp = false;
+      const { pending, takeBack, readPhrase } = options;
+      if (typeof pending.newApp === 'object') {
+        // On record at once, so that a retry after a later failure does not ask the user again.
+        startRecord(setup, publicKey, pending.newApp);
+        pending.newApp = false;
       }
       if (pending.takeOver) {
         await takeOverSigning(setup, identity);
         pending.takeOver = false;
       }
+      const bringBack = takeBack ? takeAppBack : pending.newApp ? replaceApp : restoreApp;
+      const restored = await bringBack(setup, identity);
+      pending.newApp = false;
+      const opened = restored ?? (await enrol(setup, identity));
       // The bindings return the class, which also has uniffiDestroy.
-      wallet = (await enrol(setup, identity)) as NativeWallet;
-      return new OpenWallet(wallet, setup, database, homeserver, options.readPhrase, options.onFeedState, {
+      wallet = opened as NativeWallet;
+      const backups = new BackupKeeper({
+        wallet,
         database,
-        ownPubky: identity.publicKey,
+        homeserver,
+        addresses,
+        records,
+        publicKey,
+        loadSigner,
+        readPhrase,
+        onStatus: options.onBackupStatus,
+      });
+      return new OpenWallet(wallet, setup, database, homeserver, backups, readPhrase, options.onFeedState, {
+        database,
+        ownPubky: publicKey,
         addresses,
         journal,
         ownUsdtAddress,
         randomBytes,
+        restoredAtMs: records.load(publicKey)?.restoredAtMs,
       });
     } catch (error) {
       // Paykit must let go of the database, or the next wallet could not open it.
@@ -119,6 +169,7 @@ export class OpenWallet {
   run(): void {
     // Not only after a read: without a connection there is none.
     this.people.refreshSoon();
+    // Its first whole read asks for a backup.
     this.loop.start();
     if (Date.now() >= this.approvalsDueAt) this.approvals = this.resumeApprovals();
   }
@@ -135,35 +186,38 @@ export class OpenWallet {
   /** The wallet stays open. */
   enterBackground(): void {
     void this.loop.enterBackground();
+    this.backups.enterBackground();
+  }
+
+  /** Throws when it fails or takes too long. `backupFailureFrom` says why. */
+  makeLastBackup(): Promise<void> {
+    return withTimeLimit(LAST_BACKUP_LIMIT_MS, () => this.backups.now());
   }
 
   /**
    * Paykit must be done with the database before that closes, so the order
-   * matters. Both are closed even when this throws.
+   * matters.
    */
-  async close({ leave = false } = {}): Promise<void> {
+  async close(): Promise<void> {
     this.loop.stop();
+    this.backups.stop();
     await this.approvals;
-    try {
-      if (leave) await this.leave();
-    } finally {
-      await this.wallet.shutdown().catch(() => console.warn('Paykit did not confirm that it released its store'));
-      await this.loop.ended;
-      this.wallet.uniffiDestroy();
-      this.database.close();
-    }
-  }
-
-  private async leave(): Promise<void> {
-    // An app that left never comes back: a later sign-in must enrol a new one.
-    this.setup.records.clear();
-    // Every answer, also an error, means that this phone is done.
-    await this.wallet.leaveDispatch(LEAVE_LIMIT_MS).catch(() => {});
+    await this.wallet.shutdown().catch(() => console.warn('Paykit did not confirm that it released its store'));
+    await this.loop.ended;
+    this.wallet.uniffiDestroy();
+    this.database.close();
   }
 
   private async resumeApprovals(): Promise<void> {
     this.approvalsDueAt = Infinity;
-    const done = await withIdentitySecret(this.readPhrase, (identity) => resumeAppApprovals(this.setup, identity)).catch(
+    const setup: EnrolmentSetup = {
+      ...this.setup,
+      saveSignerId: async (publicKey, signerId) => {
+        await this.setup.saveSignerId(publicKey, signerId);
+        this.backups.soon();
+      },
+    };
+    const done = await withIdentitySecret(this.readPhrase, (identity) => resumeAppApprovals(setup, identity)).catch(
       // Not a problem: the device that signs does this work.
       (error) => failureFrom(error) === 'signer-elsewhere',
     );

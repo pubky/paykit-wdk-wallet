@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 
+import type { BackupStatus } from './backupKeeper';
 import { paykitService, type PaykitStatus } from './paykitService';
 import type { PeopleSnapshot } from './peopleTypes';
 
@@ -27,6 +28,10 @@ export function usePaykitLifecycle(active: boolean, readPhrase: () => Promise<st
 
 export function usePaykitStatus(): PaykitStatus {
   return useSyncExternalStore(paykitService.subscribe, paykitService.getSnapshot);
+}
+
+export function useBackupStatus(): BackupStatus {
+  return useSyncExternalStore(paykitService.subscribe, paykitService.getBackupStatus);
 }
 
 /** Undefined while no wallet is open. Make changes with `paykitService.people`. */

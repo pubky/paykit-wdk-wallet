@@ -1,4 +1,5 @@
 import {
+  ConfirmedResolution,
   OneTimeRequestStatus,
   PaymentOutcome,
   PaymentStage,
@@ -75,7 +76,8 @@ const blocked = refusal(
   new RefusalKind.Blocked({ payee: bytes32(2), request: undefined, period: undefined, amount: USDT }),
 );
 const held = refusal(new RefusalKind.HeldAfterRestore({ record: bytes32(33) }));
-const mayBePaid = refusal(new RefusalKind.MayBePaid({ doubt: {} as PriorPaymentDoubt }));
+const priorDoubt = { restored: [], unknown: [], orphaned: [], pendingAtMethod: ['a1'] } as Partial<PriorPaymentDoubt>;
+const mayBePaid = refusal(new RefusalKind.MayBePaid({ doubt: priorDoubt as PriorPaymentDoubt }));
 const needsUser = (code: string, reason?: PaymentRefusalInterface) =>
   new WalletError.NeedsUser(failure(code, { refusal: reason }));
 
@@ -224,6 +226,17 @@ describe('a request that Paykit says may be paid', () => {
     expect(await paying.requests()).toMatchObject([{ state: 'may-be-paid' }]);
     expect(await paying.pay(await acceptWarning())).toBe('paid');
     expect(wallet.payRequest.mock.calls[0][1].confirmedRefusals).toEqual([mayBePaid]);
+  });
+
+  it('is not paid again soon after a restore when this phone has no record of the earlier payment', async () => {
+    paying = new Paying(wallet, records, journal, resumeSoon, now);
+    now += LONGEST_COMPLETION_MS - 1;
+    expect(await paying.pay(await acceptWarning())).toBe('in-progress');
+    expect(wallet.payRequest).not.toHaveBeenCalled();
+
+    now += 1;
+    wallet.requestDestinationPreview.mockRejectedValueOnce(needsUser('may_be_paid', mayBePaid));
+    expect(await paying.pay(await acceptWarning())).toBe('paid');
   });
 
   it('is not paid again while our own payment of it may still be sent', async () => {
@@ -711,5 +724,179 @@ describe('the outcomes', () => {
     wallet.outcomes.push(paid);
     await paying.takeOutcomes();
     expect(wallet.outcomes).toEqual([paid]);
+  });
+});
+
+describe('resolveDoubt', () => {
+  const attempt = (attemptId: string) => ({ attemptId: () => attemptId });
+  const doubt = (requestHash: ArrayBuffer | undefined, ...attemptIds: string[]) => ({
+    obligation: bytes32(40),
+    attempts: attemptIds.map(attempt),
+    payee: undefined,
+    requestHash,
+    beforeLoss: undefined,
+  });
+
+  beforeEach(() => {
+    wallet.doubtful = [doubt(REQUEST.requestHash, 'a', 'b'), doubt(bytes32(21), 'other'), doubt(undefined, 'unknown')];
+  });
+
+  it.each([
+    ['paid', ConfirmedResolution.Paid],
+    ['not-paid', ConfirmedResolution.Failed],
+  ] as const)('tells Paykit %s for each attempt of this request only', async (answer, resolution) => {
+    expect(await paying.resolveDoubt(REQUEST_ID, answer)).toBe('done');
+    expect([...wallet.resolutions]).toEqual([['a', resolution], ['b', resolution]]);
+    expect(resumeSoon).toHaveBeenCalled();
+  });
+
+  it('keeps a payment that the user called paid, although Paykit only lists it as finished', async () => {
+    wallet.entries.push(entry('a', { requestHash: REQUEST.requestHash }));
+    await paying.resolveDoubt(REQUEST_ID, 'paid');
+    wallet.entries[0]!.stage = PaymentStage.Finished;
+    await paying.refresh();
+    expect(paying.payments()).toMatchObject([{ id: 'a', state: 'paid' }]);
+  });
+
+  describe('with "not paid" for a payment that is too old to be sent again', () => {
+    beforeEach(async () => {
+      const now = Date.now();
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(now - LONGEST_COMPLETION_MS);
+      journal.start({ attemptId: 'a', endpoint: 'e', payer: 'me', payee: ANA, address: 'x', amount: 1n });
+      journal.saveSigned('a', { id: 'tx', raw: 'raw' });
+      clock.mockRestore();
+      wallet.entries.push(entry('a', { requestHash: REQUEST.requestHash }));
+      expect(warningIn(await paying.previewContact(ANA, 1n))).toEqual({ kind: 'earlier-may-be-paid' });
+      expect(await paying.resolveDoubt(REQUEST_ID, 'not-paid')).toBe('done');
+      wallet.entries[0]!.stage = PaymentStage.Finished;
+    });
+
+    it('calls it failed from then on, and warns no more', async () => {
+      const save = jest.spyOn(records, 'save');
+      await paying.refresh();
+      expect(save).not.toHaveBeenCalled();
+      expect(paying.payments()).toMatchObject([{ id: 'a', state: 'failed' }]);
+      await reviewContact();
+      expect(await paying.pay(await reviewRequest())).toBe('paid');
+      // Its transaction could still run.
+      expect(journal.stateOf('a')).toBe('signed');
+    });
+
+    it('is not unsure again because of an older outcome', async () => {
+      wallet.outcomes.push(new PaymentOutcome.Uncertain({ attemptId: 'a' }));
+      await paying.takeOutcomes();
+      expect(paying.payments()).toMatchObject([{ state: 'failed' }]);
+    });
+
+    it('shows it as paid when its transaction ran after all', async () => {
+      journal.markPaid('a', {}, undefined);
+      await paying.refresh();
+      expect(paying.payments()).toMatchObject([{ state: 'paid' }]);
+      expect(await paying.requests()).toMatchObject([{ state: 'paid' }]);
+    });
+  });
+
+  it('keeps the payment as it was when Paykit does not take "not paid"', async () => {
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(1);
+    records.save({ attemptId: 'a', payee: ANA, requestHash: REQUEST_ID, asset: 'usdt', amount: '1', state: 'unsure' });
+    clock.mockRestore();
+    wallet.resolveConfirmedAttempt.mockRejectedValueOnce(new WalletError.RetryLater(failure('transport')));
+    expect(await paying.resolveDoubt(REQUEST_ID, 'not-paid')).toBe('offline');
+    expect(records.all()).toMatchObject([{ state: 'unsure' }]);
+  });
+
+  describe('when the answer does not get through', () => {
+    beforeEach(() => {
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(1);
+      for (const attemptId of ['a', 'b']) {
+        records.save({ attemptId, payee: ANA, requestHash: REQUEST_ID, asset: 'usdt', amount: '1', state: 'unsure' });
+      }
+      clock.mockRestore();
+    });
+    const settled = () => ['a', 'b'].map((attemptId) => records.settledAs(attemptId));
+
+    it.each(['paid', 'not-paid'] as const)('has saved "%s" before Paykit hears of it', async (answer) => {
+      wallet.resolveConfirmedAttempt.mockImplementation(async () => {
+        expect(settled()).toEqual([answer, answer]);
+      });
+      expect(await paying.resolveDoubt(REQUEST_ID, answer)).toBe('done');
+    });
+
+    it.each(['paid', 'not-paid'] as const)('keeps "%s" when Paykit may have taken it', async (answer) => {
+      wallet.resolveConfirmedAttempt.mockRejectedValueOnce(new WalletError.Closed());
+      expect(await paying.resolveDoubt(REQUEST_ID, answer)).toBe('done');
+      expect(settled()).toEqual([answer, answer]);
+      expect(resumeSoon).toHaveBeenCalled();
+    });
+
+    it.each(['paid', 'not-paid'] as const)('takes "%s" back where Paykit refused it', async (answer) => {
+      wallet.resolveConfirmedAttempt
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new WalletError.RetryLater(failure('read_again')));
+      await paying.resolveDoubt(REQUEST_ID, answer);
+      expect(settled()).toEqual([answer, undefined]);
+    });
+  });
+
+  it('does not take "not paid" soon after a restore for a payment that this phone has no record of', async () => {
+    const restoredAtMs = Date.now();
+    paying = new Paying(wallet, records, journal, resumeSoon, restoredAtMs);
+    expect(await paying.resolveDoubt(REQUEST_ID, 'not-paid')).toBe('in-progress');
+    expect(wallet.resolveConfirmedAttempt).not.toHaveBeenCalled();
+
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(restoredAtMs + LONGEST_COMPLETION_MS);
+    expect(await paying.resolveDoubt(REQUEST_ID, 'not-paid')).toBe('done');
+    clock.mockRestore();
+  });
+
+  it('takes "paid" soon after a restore', async () => {
+    paying = new Paying(wallet, records, journal, resumeSoon, Date.now());
+    expect(await paying.resolveDoubt(REQUEST_ID, 'paid')).toBe('done');
+  });
+
+  it('does not take "not paid" while the transaction can still be sent again', async () => {
+    wallet.entries.push(entry('a', { requestHash: REQUEST.requestHash }));
+    expect(await paying.resolveDoubt(REQUEST_ID, 'not-paid')).toBe('in-progress');
+    expect(wallet.resolveConfirmedAttempt).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [new WalletError.RetryLater(failure('read_again')), 'other'],
+    [new WalletError.RetryLater(failure('transport')), 'offline'],
+    [new WalletError.Permanent(failure('already_paid')), 'already-paid'],
+    [new WalletError.InvalidInput({ field: 'attempt' }), 'other'],
+  ])('answers what Paykit says: %s is %s', async (error, answer) => {
+    wallet.resolveConfirmedAttempt.mockRejectedValueOnce(error);
+    expect(await paying.resolveDoubt(REQUEST_ID, 'paid')).toBe(answer);
+  });
+
+  it('does not call an answer saved that Paykit may not have, about a payment without a record here', async () => {
+    wallet.resolveConfirmedAttempt.mockRejectedValueOnce(new WalletError.Closed());
+    expect(await paying.resolveDoubt(REQUEST_ID, 'paid')).toBe('other');
+  });
+
+  describe('when Paykit lists no attempt of the request', () => {
+    const saveOld = (attemptId: string) => {
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(1);
+      records.save({ attemptId, payee: ANA, requestHash: REQUEST_ID, asset: 'usdt', amount: '1', state: 'unsure' });
+      clock.mockRestore();
+    };
+    beforeEach(() => {
+      wallet.doubtful = [];
+    });
+
+    it.each(['paid', 'not-paid'] as const)('says that it needs no answer, and leaves an open payment open: %s', async (answer) => {
+      saveOld('a');
+      expect(await paying.resolveDoubt(REQUEST_ID, answer)).toBe('not-needed');
+      expect(records.all()).toMatchObject([{ state: 'unsure' }]);
+    });
+
+    it('saves "paid" for a payment that the user called not paid before', async () => {
+      saveOld('a');
+      records.saveAnswer('a', 'not-paid');
+      expect(await paying.resolveDoubt(REQUEST_ID, 'paid')).toBe('done');
+      expect(records.settledAs('a')).toBe('paid');
+      expect(await paying.requests()).toMatchObject([{ state: 'paid' }]);
+    });
   });
 });

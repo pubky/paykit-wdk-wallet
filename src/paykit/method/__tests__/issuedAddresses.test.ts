@@ -138,13 +138,64 @@ it('records nothing inside a transaction that Paykit’s store could not end', a
   expect(addresses.wasGivenInList('ana', `script of ${address}`)).toBe(true);
 });
 
-it('starts after the highest used address when the phone has no record, past gaps of fewer than 20', async () => {
-  used = new Set(['address-3', 'address-23']);
-  expect(await addresses.issue('ana', 'request')).toBe('address-24');
+it('starts after the highest used address when the phone has no record, past gaps of fewer than 40', async () => {
+  used = new Set(['address-3', 'address-43']);
+  expect(await addresses.issue('ana', 'request')).toBe('address-44');
 });
 
 it('looks ahead only when the phone has no record', async () => {
   await addresses.issue('ana', 'request');
   used = new Set(['address-5']);
   expect(await addresses.issue('ana', 'request')).toBe('address-2');
+});
+
+describe('after a restore', () => {
+  it.each([
+    ['the backup', 7, 'address-18'],
+    ['this phone', 1, 'address-13'],
+  ])('skips 10 addresses after the highest one of %s', async (_name, inBackup, next) => {
+    await addresses.issue('ana', 'request');
+    await addresses.issue('ana', 'request');
+    await addresses.skipAfterRestore(inBackup);
+    expect(await addresses.issue('ben', 'request')).toBe(next);
+  });
+
+  it('skips them also when none was given out before the backup', async () => {
+    await addresses.skipAfterRestore(0);
+    expect(await addresses.issue('ben', 'request')).toBe('address-11');
+  });
+
+  it('looks for the used ones on the chain when nobody has a record', async () => {
+    used = new Set(['address-30']);
+    await addresses.skipAfterRestore(0);
+    expect(await addresses.issue('ben', 'request')).toBe('address-41');
+  });
+
+  it('leaves the search to the next address when nobody has a record, and repeats it after a failure', async () => {
+    used = new Set(['address-30']);
+    const hasTransactions = jest.spyOn(source, 'hasTransactions');
+    await addresses.skipAfterRestore(0);
+    expect(hasTransactions).not.toHaveBeenCalled();
+
+    hasTransactions.mockRejectedValueOnce(new Error('offline'));
+    await expect(addresses.issue('ben', 'request')).rejects.toThrow('offline');
+    expect(await addresses.issue('ben', 'request')).toBe('address-41');
+    expect(await addresses.issue('ben', 'request')).toBe('address-42');
+  });
+
+  it('still owes that search after another backup and restore', async () => {
+    used = new Set(['address-30']);
+    await addresses.skipAfterRestore(0);
+    const inBackup = await addresses.highest();
+    expect(inBackup).toBe(0);
+    deleteDatabase();
+    await addresses.skipAfterRestore(inBackup);
+    expect(await addresses.issue('ben', 'request')).toBe('address-41');
+  });
+});
+
+it('tells the highest index that was given out', async () => {
+  expect(await addresses.highest()).toBe(0);
+  await addresses.issue('ana', 'request');
+  expect(await addresses.highest()).toBe(1);
 });

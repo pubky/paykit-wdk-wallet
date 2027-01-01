@@ -91,9 +91,11 @@ export class Phone {
       journal: this.journal,
       ownUsdtAddress: async () => this.usdtAddress,
       randomBytes: (length) => new Uint8Array(length).fill(newNumber()),
+      restoredAtMs: undefined,
       resumeSoon: () => this.loop?.resumeSoon(),
+      backUpSoon: () => {},
     });
-    this.loop = new HostLoop(this.wallet, this.people.duties, () => {});
+    this.loop = new HostLoop(this.wallet, this.people.duties, () => {}, () => {});
     this.loop.start();
   }
 
