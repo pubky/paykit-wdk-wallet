@@ -60,6 +60,7 @@ function setUp({ signerId, joined, backup = {} }: { signerId?: string; joined?: 
     host: { restore },
     homeserver: { get: jest.fn(async (): Promise<ArrayBuffer | undefined> => (backup ? file : undefined)) },
     database,
+    onRestoring: () => step('say so'),
     addresses: { skipAfterRestore: jest.fn(async (highest: number) => step(`skip after ${highest}`)) },
     loadSignerId: async () => phone.signerId,
     saveSignerId: async (_publicKey: string, id: string) => {
@@ -70,7 +71,7 @@ function setUp({ signerId, joined, backup = {} }: { signerId?: string; joined?: 
   return { setup, phone, database, records, restore };
 }
 
-const STEPS = ['skip after 7', 'save signer ID', 'restore with 1 contacts', 'save joined'];
+const STEPS = ['say so', 'skip after 7', 'save signer ID', 'restore with 1 contacts', 'save joined'];
 
 beforeEach(() => jest.spyOn(console, 'warn').mockImplementation(() => {}));
 afterEach(() => jest.restoreAllMocks());

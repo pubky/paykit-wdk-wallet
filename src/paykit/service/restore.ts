@@ -21,6 +21,8 @@ export type RestoreSetup = Pick<EnrolmentSetup, 'records' | 'loadSignerId' | 'sa
   homeserver: Pick<WalletHomeserver, 'get'>;
   database: SqlDatabase;
   addresses: Pick<IssuedAddresses, 'skipAfterRestore'>;
+  /** Runs once a backup is found and opened. */
+  onRestoring: () => void;
 };
 
 /**
@@ -68,10 +70,11 @@ async function fetchBackup({ homeserver }: RestoreSetup, { publicKey, secret }: 
 }
 
 async function restore(
-  { host, records, saveSignerId, database, addresses }: RestoreSetup,
+  { host, records, saveSignerId, database, addresses, onRestoring }: RestoreSetup,
   backup: Backup,
   signerId: string | undefined,
 ): Promise<NativeWalletInterface> {
+  onRestoring();
   // Before Paykit, because it can ask the payment method about them at once.
   writeAppRows(database, backup.rows);
   await addresses.skipAfterRestore(backup.highestIssuedAddress);

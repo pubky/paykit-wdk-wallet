@@ -43,6 +43,8 @@ export type OpenWalletOptions = {
   /** `open` sets each one to false as soon as it is done, also when a later step fails. */
   pending: PendingRequests;
   readPhrase: () => Promise<string>;
+  /** Runs while `open` restores a backup. */
+  onRestoring: () => void;
   onFeedState: (state: FeedState) => void;
   onBackupStatus: (status: BackupStatus) => void;
   /** Paykit waits for the call that reports this, so only note it. */
@@ -97,6 +99,7 @@ export class OpenWallet {
         homeserver,
         database,
         addresses,
+        onRestoring: options.onRestoring,
       };
 
       const { pending, readPhrase } = options;

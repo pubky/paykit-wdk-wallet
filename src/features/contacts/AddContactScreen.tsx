@@ -1,5 +1,5 @@
 // Add a contact (modal): their pubky, typed, pasted or scanned, and a name for
-// them that stays on this phone.
+// them that only you see.
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 

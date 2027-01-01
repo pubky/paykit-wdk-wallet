@@ -21,7 +21,7 @@ import { deleteSignerId } from './signerIdStorage';
 
 export type PaykitState =
   | { state: 'not-set-up' }
-  | { state: 'working'; step: 'signing-in' | 'connecting' | 'signing-out' }
+  | { state: 'working'; step: 'signing-in' | 'connecting' | 'restoring' | 'signing-out' }
   | { state: 'ready'; connection: 'connecting' | 'online' | 'offline' }
   /** Another app or device signs for the identity. Only the user may change that. */
   | { state: 'signer-elsewhere' }
@@ -252,6 +252,7 @@ export class PaykitService {
         OpenWallet.open(identity, {
           pending: this.pending,
           readPhrase: () => this.readPhrase(),
+          onRestoring: () => this.setState({ state: 'working', step: 'restoring' }),
           onFeedState: (state) => this.setState(stateFromFeed(state)),
           onBackupStatus: (status) => this.setBackupStatus({ ...this.backupStatus, ...status }),
           onSessionRejected: () => {

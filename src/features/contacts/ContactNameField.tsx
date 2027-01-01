@@ -1,4 +1,4 @@
-// The name of a contact, which stays on this phone.
+// The name of a contact, which only you see.
 import { Input } from '../../ui';
 
 export function ContactNameField({ value, onChangeText }: { value: string; onChangeText: (name: string) => void }) {

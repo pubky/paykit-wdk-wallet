@@ -7,6 +7,7 @@ import {
   SENT_REQUEST_TEXT,
   canBePaid,
   confirmationText,
+  doubtProblem,
   historyWith,
   separateBitcoinText,
   tooSmallText,
@@ -41,6 +42,13 @@ it('offers to pay a request that is open or may be paid, and does not promise to
   expect(states.filter((state) => canBePaid({ state }))).toEqual(['open', 'may-be-paid']);
   expect(RECEIVED_REQUEST_TEXT['may-be-paid']).toMatch(/may have paid/);
   expect(RECEIVED_REQUEST_TEXT['may-be-paid']).not.toMatch(/keep checking/);
+});
+
+it('says why an answer about a payment was not taken, and never that a payment failed', () => {
+  expect(doubtProblem('done')).toBeUndefined();
+  expect(doubtProblem('in-progress')).toBe('An earlier payment is still on its way. Wait until it has ended.');
+  expect(doubtProblem('offline')).toMatch(/^Couldn't reach the network/);
+  for (const answer of ['not-now', 'other', 'unsure'] as const) expect(doubtProblem(answer)).toMatch(/^Couldn't save your answer/);
 });
 
 it('refuses to ask for an amount that nobody could send', () => {

@@ -982,7 +982,10 @@ describe('the backup', () => {
 
   it('brings the app, the rows and the signer to a new phone', async () => {
     const { service, paykit, wallet, signerId, resumeAppApprovals } = await setUpNewPhone();
+    const steps: unknown[] = [];
+    service.subscribe(() => steps.push(service.getSnapshot()));
     await service.setUp({ signIn: true });
+    expect(steps).toContainEqual({ state: 'working', step: 'restoring', publicKey: ANA });
     expect(await loadSignerId(ANA)).toBe(signerId);
     await settle();
     expect(service.getSnapshot()).toEqual({ state: 'ready', connection: 'online', publicKey: ANA });
