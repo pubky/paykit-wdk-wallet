@@ -15,7 +15,7 @@ import { withTimeLimit } from '../method/timeLimit';
 import { openWalletDatabase, SqliteWalletStore, type SqlDatabase } from '../store';
 import { BackupKeeper, type BackupStatus } from './backupKeeper';
 import { enrol, startRecord, type EnrolmentSetup } from './enrol';
-import { EnrolmentRecords } from './enrolmentRecord';
+import { EnrolmentRecords, type ReplaceableBackup } from './enrolmentRecord';
 import { HostLoop, type FeedState } from './hostLoop';
 import { failureFrom } from './paykitErrors';
 import { PaymentRecords } from './paymentRecords';
@@ -32,8 +32,11 @@ const APPROVALS_INTERVAL_MS = 60 * 60 * 1000;
 
 /** What the user asked for and has not happened yet. */
 export type PendingRequests = {
-  /** Forget the enrolment on record and make a new app. `if-no-backup` restores the backup of another app instead. */
-  newApp: false | 'if-no-backup' | 'without-backup';
+  /**
+   * Forget the enrolment on record and make a new app, unless there is a backup of
+   * another one to restore. After a start over, the backup that the user gave up.
+   */
+  newApp: false | 'if-no-backup' | ReplaceableBackup;
   /** Make this phone the signer first. */
   takeOver: boolean;
 };
@@ -119,9 +122,9 @@ export class OpenWallet {
       };
 
       const { pending, takeBack, readPhrase } = options;
-      if (pending.newApp === 'without-backup') {
-        // On record at once, so that a retry after a later failure does not restore the old app.
-        startRecord(setup, publicKey, true);
+      if (typeof pending.newApp === 'object') {
+        // On record at once, so that a retry after a later failure does not ask the user again.
+        startRecord(setup, publicKey, pending.newApp);
         pending.newApp = false;
       }
       if (pending.takeOver) {

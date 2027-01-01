@@ -1132,7 +1132,7 @@ describe('the backup', () => {
     expect(paykit.joinedApps).toHaveLength(1);
   });
 
-  it('gives way to a new app only after the user retries, when it cannot be used', async () => {
+  it('gives way to a new app only after the user starts over, when it cannot be used', async () => {
     const { service, paykit } = await setUpNewPhone();
     mockFiles.set(PATH, 'AQID');
     await service.setUp({ signIn: true });
@@ -1140,6 +1140,10 @@ describe('the backup', () => {
     expect(paykit.joinedApps).toHaveLength(1);
 
     await service.retry();
+    expect(service.getSnapshot()).toMatchObject({ state: 'failed', failure: 'backup-unusable' });
+    expect(paykit.joinedApps).toHaveLength(1);
+
+    await service.startOver();
     expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
     expect(paykit.joinedApps).toHaveLength(2);
     expect(mockFiles.get(PATH)).toBe('AQID');
@@ -1150,6 +1154,43 @@ describe('the backup', () => {
     await next.start(async () => 'ana');
     expect(await next.signOut()).toBeUndefined();
     expect(mockFiles.get(PATH)).not.toBe('AQID');
+  });
+
+  it('does not give way to a start over that was asked for before anybody knew that it cannot be used', async () => {
+    const { service, paykit } = await setUpNewPhone();
+    mockFiles.set(PATH, 'AQID');
+    mockPubkyAnswers.sessionGetBytes = [err(pubkyError({ kind: 'transport' }))];
+    await service.setUp({ signIn: true });
+    expect(service.getSnapshot()).toMatchObject({ state: 'failed', failure: 'try-again' });
+
+    // Two taps on "Try again".
+    await Promise.all([service.retry(), service.retry()]);
+    expect(service.getSnapshot()).toMatchObject({ state: 'failed', failure: 'backup-unusable' });
+    expect(paykit.joinedApps).toHaveLength(1);
+  });
+
+  it('is not given up by a start over whose turn comes in another state', async () => {
+    const { service, paykit } = await setUpNewPhone();
+    const backup = mockFiles.get(PATH)!;
+    mockFiles.set(PATH, 'AQID');
+    await service.setUp({ signIn: true });
+    mockFiles.set(PATH, backup);
+    await Promise.all([service.retry(), service.startOver()]);
+    expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
+    expect(paykit.calls.filter((call) => call === 'restore')).toHaveLength(1);
+    expect(paykit.joinedApps).toHaveLength(1);
+  });
+
+  it('is restored after a start over when a good one took the place of the one that the user gave up', async () => {
+    const { service, paykit } = await setUpNewPhone();
+    const backup = mockFiles.get(PATH)!;
+    mockFiles.set(PATH, 'AQID');
+    await service.setUp({ signIn: true });
+    mockFiles.set(PATH, backup);
+    await service.startOver();
+    expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
+    expect(paykit.calls.at(-1)).toBe('restore');
+    expect(paykit.joinedApps).toHaveLength(1);
   });
 
   it('is made after a request was rejected, which only Paykit knows', async () => {
@@ -1200,7 +1241,7 @@ describe('the backup', () => {
     await service.retry();
     expect(service.getSnapshot()).toMatchObject({ state: 'failed', failure: 'backup-unusable' });
     expect(paykit.joinedApps).toHaveLength(1);
-    await service.retry();
+    await service.startOver();
     expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
     expect(paykit.joinedApps).toHaveLength(2);
     expect(await service.signOut()).toBeUndefined();

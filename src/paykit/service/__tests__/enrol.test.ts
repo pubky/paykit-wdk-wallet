@@ -19,6 +19,8 @@ jest.mock('expo-secure-store', () => ({
 
 const loadSignerId = async (publicKey: string) => (await loadSigner(publicKey))?.id;
 
+/** The backup that a new app may replace. */
+const OLD_BACKUP = { fileHash: '0f'.repeat(32) };
 const ANA = { publicKey: 'ana', secret: new Uint8Array(32).fill(7) };
 
 /** Everything that a first enrolment saves or asks Paykit, in order. */
@@ -190,7 +192,7 @@ describe('when the identity has a signer already', () => {
     const restoreOwnSigner = jest.spyOn(paykit.host, 'restoreOwnSigner');
     jest.spyOn(paykit.host, 'approveOwnEnrollment').mockRejectedValue(new WalletError.SignerRestoreRequired());
     paykit.reinstall();
-    startRecord(setup, 'ana', true);
+    startRecord(setup, 'ana', OLD_BACKUP);
 
     await expect(enrol(setup, ANA)).rejects.toMatchObject({ failure: 'unknown' });
     expect(restoreOwnSigner).toHaveBeenCalledTimes(1);
@@ -231,27 +233,27 @@ it('keeps a refused enrolment until the user starts a new one', async () => {
   expect(setup.records.load('ana')).toMatchObject({ step: 'prepared' });
   expect(paykit.enrolments.size).toBe(1);
 
-  startRecord(setup, 'ana', true);
+  startRecord(setup, 'ana', OLD_BACKUP);
   await enrol(setup, ANA);
   expect(paykit.enrolments.size).toBe(2);
   expect(paykit.joinedApps).toHaveLength(1);
 });
 
-it('remembers at every step that the user started over, and only then', async () => {
+it('remembers at every step which backup it may replace, if there is one', async () => {
   const { setup } = setUp();
   const save = jest.spyOn(setup.records, 'save');
-  startRecord(setup, 'ana', true);
+  startRecord(setup, 'ana', OLD_BACKUP);
   await (await enrol(setup, ANA)).shutdown();
-  expect(save.mock.calls.map(([{ step, startedOver }]) => [step, startedOver])).toEqual([
-    ['started', true],
-    ['prepared', true],
-    ['accepted', true],
-    ['joined', true],
+  expect(save.mock.calls.map(([{ step, mayReplace }]) => [step, mayReplace])).toEqual([
+    ['started', OLD_BACKUP],
+    ['prepared', OLD_BACKUP],
+    ['accepted', OLD_BACKUP],
+    ['joined', OLD_BACKUP],
   ]);
 
   const other = setUp();
   await enrol(other.setup, ANA);
-  expect(other.setup.records.load('ana')?.startedOver).toBeUndefined();
+  expect(other.setup.records.load('ana')?.mayReplace).toBeUndefined();
 });
 
 it("keeps the signer ID on this device and never answers another identity's", async () => {

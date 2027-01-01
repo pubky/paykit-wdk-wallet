@@ -15,7 +15,7 @@ import { deleteWalletDatabase } from '../store';
 import { backupFailureFrom, type BackupFailure, type BackupStatus } from './backupKeeper';
 import type { FeedState, StopReason } from './hostLoop';
 import { OpenWallet, type PendingRequests } from './openWallet';
-import { failureFrom, logPaykitError, withPaykitErrors, type PaykitFailure } from './paykitErrors';
+import { failureFrom, logPaykitError, UnusableBackupError, withPaykitErrors, type PaykitFailure } from './paykitErrors';
 import type { People } from './people';
 import { deleteSignerId } from './signerIdStorage';
 
@@ -29,7 +29,12 @@ export type PaykitState =
   | { state: 'removed' }
   /** The wallet is open but does nothing until the reason is gone. It goes on by itself then. */
   | { state: 'stopped'; reason: StopReason }
-  | { state: 'failed'; failure: Exclude<ConnectFailure, 'signer-elsewhere' | 'removed'> };
+  | {
+      state: 'failed';
+      failure: Exclude<ConnectFailure, 'signer-elsewhere' | 'removed'>;
+      /** With `backup-unusable`: the SHA-256 of the file that `startOver` gives up. */
+      unusableFile?: string;
+    };
 
 export type ConnectFailure = AccountFailure | PaykitFailure;
 
@@ -117,14 +122,27 @@ export class PaykitService {
     });
   }
 
-  /** Call this only when the user asks for it. After `backup-unusable` it gives the backup up, so ask the user first. */
+  /** Call this only when the user asks for it. After `backup-unusable` it only looks at the backup again. */
   retry(): Promise<void> {
     return this.inTurn(async () => {
       const { status } = this;
       if (status.state === 'ready') return;
       const failure = status.state === 'failed' ? status.failure : undefined;
       if (status.state === 'removed' || failure === 'start-over') this.pending.newApp = 'if-no-backup';
-      if (failure === 'backup-unusable') this.pending.newApp = 'without-backup';
+      await this.lastAttempt();
+    });
+  }
+
+  /**
+   * After `backup-unusable`: sets up a new app, which replaces that backup. Call
+   * this only when the user has confirmed it. A backup that took its place
+   * meanwhile is restored instead.
+   */
+  startOver(): Promise<void> {
+    return this.inTurn(async () => {
+      const { status } = this;
+      if (status.state !== 'failed' || !status.unusableFile) return;
+      this.pending.newApp = { fileHash: status.unusableFile };
       await this.lastAttempt();
     });
   }
@@ -350,7 +368,7 @@ function connectFailureFrom(error: unknown): ConnectFailure {
 function stateAfter(error: unknown): PaykitState {
   const failure = connectFailureFrom(error);
   if (failure === 'signer-elsewhere' || failure === 'removed') return { state: failure };
-  return { state: 'failed', failure };
+  return { state: 'failed', failure, unusableFile: error instanceof UnusableBackupError ? error.fileHash : undefined };
 }
 
 function stateFromFeed(state: FeedState): PaykitState {

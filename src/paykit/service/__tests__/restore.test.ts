@@ -1,3 +1,5 @@
+import { sha256 } from '@noble/hashes/sha2';
+import { bytesToHex } from '@noble/hashes/utils';
 import { WalletError, type NativeWalletInterface } from '@synonymdev/react-native-paykit';
 
 import { readAppRows, writeAppRows, type AppRows } from '../../backup/appRows';
@@ -7,10 +9,10 @@ import { identityToPubky } from '../../homeserver/z32';
 import { openNodeDatabase } from '../../store/__tests__/nodeDatabase';
 import { copyToBuffer } from '../../store/copyToBuffer';
 import { toHex } from '../bytes';
-import { EnrolmentRecords, type AuthValues, type EnrolmentRecord } from '../enrolmentRecord';
+import { EnrolmentRecords, type AuthValues, type EnrolmentRecord, type ReplaceableBackup } from '../enrolmentRecord';
 import { replaceApp, restoreApp, takeAppBack } from '../restore';
 import type { SavedSigner } from '../signerIdStorage';
-import { bytes32 } from './fakeWallet';
+import { bytes32, failure } from './fakeWallet';
 
 jest.mock('expo-crypto', () => ({
   getRandomValues: (bytes: Uint8Array<ArrayBuffer>) => globalThis.crypto.getRandomValues(bytes),
@@ -72,7 +74,7 @@ function setUp({ signer, joined, record, backup = {} }: Options = {}) {
       phone.signer = { id, sinceMs };
     },
   };
-  return { setup, phone, database, records, restore };
+  return { setup, phone, database, records, restore, fileHash: bytesToHex(sha256(new Uint8Array(file))) };
 }
 
 const STEPS = ['say so', 'skip after 7', 'save signer ID', 'restore with 1 contacts', 'save joined'];
@@ -137,8 +139,6 @@ describe('restoreApp', () => {
   it.each<EnrolmentRecord>([
     { step: 'accepted', publicKey, reference: '01' },
     { step: 'joined', publicKey, appId: APP_ID },
-    { step: 'started', publicKey, reference: '01', startedOver: true },
-    { ...PREPARED, startedOver: true },
   ])('does not look for a backup with this on record: %j', async (record) => {
     const { setup, phone } = setUp({ record });
     expect(await restoreApp(setup, ANA)).toBeUndefined();
@@ -155,6 +155,27 @@ describe('restoreApp', () => {
     },
   );
 
+  it('goes on with a new app while the backup is still the one that it may replace', async () => {
+    const { setup, phone, records, fileHash } = setUp();
+    for (const mayReplace of [{ appId: APP_ID }, { fileHash }]) {
+      records.save({ ...PREPARED, mayReplace });
+      phone.steps.length = 0;
+      expect(await restoreApp(setup, ANA)).toBeUndefined();
+      expect(phone.steps).toEqual([]);
+      expect(records.load(publicKey)).toEqual({ ...PREPARED, mayReplace });
+    }
+  });
+
+  it.each<ReplaceableBackup>([{ appId: '0d'.repeat(16) }, { fileHash: '0d'.repeat(32) }])(
+    'restores a backup that took the place of the one that the new app may replace: %j',
+    async (mayReplace) => {
+      const { setup, records } = setUp({ record: { ...PREPARED, mayReplace } });
+      expect(await restoreApp(setup, ANA)).toBeDefined();
+      expect(records.load(publicKey)).toMatchObject({ step: 'joined', appId: APP_ID });
+      expect(records.load(publicKey)?.mayReplace).toBeUndefined();
+    },
+  );
+
   it('goes on with an unfinished enrolment when there is no backup', async () => {
     const { setup, records } = setUp({ record: PREPARED, backup: null });
     expect(await restoreApp(setup, ANA)).toBeUndefined();
@@ -162,15 +183,20 @@ describe('restoreApp', () => {
   });
 
   it('refuses a file that does not open, and changes nothing', async () => {
-    const { setup, phone } = setUp();
-    await expect(restoreApp(setup, { ...ANA, secret: new Uint8Array(32) })).rejects.toMatchObject({ failure: 'backup-unusable' });
+    const { setup, phone, fileHash } = setUp();
+    const identity = { ...ANA, secret: new Uint8Array(32) };
+    await expect(restoreApp(setup, identity)).rejects.toMatchObject({ failure: 'backup-unusable', fileHash });
     expect(phone.steps).toEqual([]);
   });
 
-  it('says that Paykit cannot read the backup', async () => {
-    const { setup, restore, records } = setUp();
-    restore.mockRejectedValueOnce(new WalletError.InvalidInput({ field: 'backup' }));
-    await expect(restoreApp(setup, ANA)).rejects.toMatchObject({ failure: 'backup-unusable' });
+  it.each([
+    new WalletError.InvalidInput({ field: 'backup' }),
+    new WalletError.Recovery(failure('backup_unusable')),
+    new WalletError.Recovery(failure('backup_outdated')),
+  ])('says which file Paykit refused for good: %s', async (error) => {
+    const { setup, restore, records, fileHash } = setUp();
+    restore.mockRejectedValueOnce(error);
+    await expect(restoreApp(setup, ANA)).rejects.toMatchObject({ failure: 'backup-unusable', fileHash });
     expect(records.load(ANA.publicKey)).toBeUndefined();
   });
 });
@@ -183,7 +209,7 @@ describe('replaceApp', () => {
   it.each<EnrolmentRecord>([
     { step: 'joined', publicKey, appId: OTHER_APP_ID },
     { step: 'accepted', publicKey, reference: '01' },
-    { step: 'started', publicKey, reference: '01', startedOver: true },
+    { step: 'started', publicKey, reference: '01', mayReplace: { appId: OTHER_APP_ID } },
   ])('restores the backup of another app over this on record: %j', async (record) => {
     const { setup, records } = setUp({ record });
     expect(await replaceApp(setup, ANA)).toBeDefined();
@@ -194,13 +220,20 @@ describe('replaceApp', () => {
     const { setup, records, restore } = setUp({ joined: APP_ID });
     expect(await replaceApp(setup, ANA)).toBeUndefined();
     expect(restore).not.toHaveBeenCalled();
-    expect(records.load(publicKey)).toEqual({ ...NEW_ENROLMENT, startedOver: true });
+    expect(records.load(publicKey)).toEqual({ ...NEW_ENROLMENT, mayReplace: { appId: APP_ID } });
   });
 
-  it('starts a new app without a backup, which may not replace one that another phone makes meanwhile', async () => {
+  it('starts a new app without a backup, which may not replace one that another app makes meanwhile', async () => {
     const { setup, records } = setUp({ joined: APP_ID, backup: null });
     expect(await replaceApp(setup, ANA)).toBeUndefined();
-    expect(records.load(publicKey)).toEqual(NEW_ENROLMENT);
+    expect(records.load(publicKey)).toEqual({ ...NEW_ENROLMENT, mayReplace: { appId: APP_ID } });
+  });
+
+  it('keeps what the new app may replace when its enrolment was refused', async () => {
+    const { setup, records, fileHash } = setUp();
+    records.save({ step: 'started', publicKey, reference: '01', mayReplace: { fileHash } });
+    expect(await replaceApp(setup, ANA)).toBeUndefined();
+    expect(records.load(publicKey)).toEqual({ ...NEW_ENROLMENT, mayReplace: { fileHash } });
   });
 
   it('keeps what is on record when the file does not open', async () => {

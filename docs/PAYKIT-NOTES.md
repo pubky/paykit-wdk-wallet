@@ -245,7 +245,9 @@ is easy to get wrong:
   and passes the answer on with `reconcile` and `resolveConfirmedAttempt`. It also
   saves the answer in its own table, so that nothing waits for the old payment any
   more. It saves it before it tells Paykit: once Paykit has the answer, it never
-  says what the user answered. A wrong answer can lead to a second payment.
+  says what the user answered. Paykit can go on saying that the request may be paid,
+  so the page says that the answer is saved. A wrong answer can lead to a second
+  payment.
 - **Removing a contact hides what is still open.** They can still pay an open
   request, but the app does not see or credit it. A payment to them may still go
   out, and the contacts do not show it. The dialog warns about both. Adding the
@@ -289,7 +291,8 @@ secret, so the recovery phrase is all that the user needs.
   store does not disturb `host.restore`: it is in a namespace of its own. If it was
   approved already, the identity's list can show an app that never joined.
 - **Skip some addresses.** You do not know which ones were given out after the
-  backup. This app skips 10.
+  backup. This app skips 10. Do not let the restore wait for the Bitcoin server: if
+  only the chain knows where to start, look there before the next address.
 - **Share the Private Payment Lists again** after a restore.
 - **Enrol a new app only when there is no backup for sure.** A lost connection is
   not an answer, and [a 404 can be about the session](#homeserver). The first
@@ -297,7 +300,8 @@ secret, so the recovery phrase is all that the user needs.
 - **Never replace another app's backup.** Two phones that set up at the same time
   are two apps. Open the file before each write, and check its app ID. This app
   replaces another one's backup only once, after the user chose to start over, or
-  when it is of the app that the user removed. It saves that with the enrolment.
+  when it is of the app that the user removed. With the enrolment it saves which
+  backup that is, because another phone can put a good one there meanwhile.
   Two writes at the same moment can still cross, because the homeserver has no
   conditional write.
 

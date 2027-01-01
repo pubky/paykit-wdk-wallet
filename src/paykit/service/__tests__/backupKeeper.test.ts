@@ -1,3 +1,5 @@
+import { sha256 } from '@noble/hashes/sha2';
+import { bytesToHex } from '@noble/hashes/utils';
 import { HomeserverError, WalletError } from '@synonymdev/react-native-paykit';
 
 import { withIdentitySecret } from '../../../pubky/identity';
@@ -10,7 +12,7 @@ import { openNodeDatabase } from '../../store/__tests__/nodeDatabase';
 import { backupFailureFrom, BackupKeeper, type BackupStatus } from '../backupKeeper';
 import { ContactRecords } from '../contactRecords';
 import { CreditRecords } from '../creditRecords';
-import { EnrolmentRecords } from '../enrolmentRecord';
+import { EnrolmentRecords, type ReplaceableBackup } from '../enrolmentRecord';
 import { OrderRecords } from '../orderRecords';
 import { PaymentRecords } from '../paymentRecords';
 import { bytes32, failure, FakeWallet } from './fakeWallet';
@@ -250,13 +252,19 @@ describe('the backup of another app', () => {
     expect(put).not.toHaveBeenCalled();
   });
 
-  it('gives way once after the user started over, also when the first try fails', async () => {
+  const ofRemovedApp = sealed({ appId: OTHER_APP });
+  const unusable = new Uint8Array([1, 2, 3]);
+
+  it.each<[string, Uint8Array, ReplaceableBackup]>([
+    ['the user removed its app', ofRemovedApp, { appId: OTHER_APP }],
+    ['the user gave it up', unusable, { fileHash: bytesToHex(sha256(unusable)) }],
+  ])('gives way once after %s, also when the first try fails', async (_name, file, mayReplace) => {
     const { keeper, files, put, records, read } = setUp();
-    records.save({ step: 'joined', publicKey: ANA, appId: APP_ID, startedOver: true });
-    files.push(sealed({ appId: OTHER_APP }));
+    records.save({ step: 'joined', publicKey: ANA, appId: APP_ID, mayReplace });
+    files.push(file);
     put.mockRejectedValueOnce(new HomeserverError.Unavailable());
     await expect(keeper.now()).rejects.toBeDefined();
-    expect(records.load(ANA)?.startedOver).toBe(true);
+    expect(records.load(ANA)?.mayReplace).toEqual(mayReplace);
 
     await keeper.now();
     expect(read().appId).toBe(APP_ID);
@@ -265,6 +273,18 @@ describe('the backup of another app', () => {
     files.push(sealed({ appId: OTHER_APP }));
     expect(await keeper.now().catch(backupFailureFrom)).toBe('other-app');
   });
+
+  it.each<ReplaceableBackup>([{ appId: '0e'.repeat(16) }, { fileHash: bytesToHex(sha256(unusable)) }])(
+    'stays when it is not the one that may be replaced: %j',
+    async (mayReplace) => {
+      const { keeper, files, put, records } = setUp();
+      records.save({ step: 'joined', publicKey: ANA, appId: APP_ID, mayReplace });
+      files.push(ofRemovedApp);
+      expect(await keeper.now().catch(backupFailureFrom)).toBe('other-app');
+      expect(put).not.toHaveBeenCalled();
+      expect(records.load(ANA)?.mayReplace).toEqual(mayReplace);
+    },
+  );
 });
 
 describe('now', () => {

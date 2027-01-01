@@ -16,7 +16,7 @@ export type PaykitFailure =
   | 'signer-elsewhere'
   /** This enrolment cannot go on. A retry by the user looks for a backup, and starts a new one if there is none. */
   | 'start-over'
-  /** There is a backup, but it cannot be restored. A retry by the user starts a new app. */
+  /** There is a backup, but it cannot be restored. Only the user may give it up. */
   | 'backup-unusable'
   /** The phone's clock is too far off to sign. */
   | 'clock-wrong'
@@ -32,6 +32,13 @@ export class PaykitError extends Error {
   constructor(readonly failure: PaykitFailure) {
     super(`Paykit: ${failure}`);
     this.name = 'PaykitError';
+  }
+}
+
+/** `backup-unusable` for the file on the homeserver, with the SHA-256 of its bytes as hex. */
+export class UnusableBackupError extends PaykitError {
+  constructor(readonly fileHash: string) {
+    super('backup-unusable');
   }
 }
 

@@ -38,7 +38,7 @@ async function startOver() {
     'You may lose your contacts, your requests and the record of who you paid, and a new backup replaces the old one. Your money stays.',
     'Start over',
   );
-  if (confirmed) void paykitService.retry();
+  if (confirmed) void paykitService.startOver();
 }
 
 async function signHere() {

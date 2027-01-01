@@ -7,7 +7,7 @@ import type { RootScreenProps } from '../../navigation/types';
 import { paykitService, usePeople } from '../../paykit/service';
 import { AssetAmount, Button, DetailRow, Divider, EmptyState, KeyText, ProblemText, PushedScreen, Text, confirm, formatDateTime, space, useExclusive } from '../../ui';
 import { nameOf } from './contactText';
-import { RECEIVED_REQUEST_TEXT, SENT_REQUEST_TEXT, canBePaid, doubtProblem, separateBitcoinText } from './paymentText';
+import { DOUBT_SAVED_TEXT, RECEIVED_REQUEST_TEXT, SENT_REQUEST_TEXT, canBePaid, doubtProblem, separateBitcoinText } from './paymentText';
 
 export function RequestScreen({ navigation, route }: RootScreenProps<'Request'>) {
   const { id, direction } = route.params;
@@ -16,6 +16,7 @@ export function RequestScreen({ navigation, route }: RootScreenProps<'Request'>)
   const received = direction === 'received' ? people?.receivedRequests.find((request) => request.id === id) : undefined;
   const { running, exclusive } = useExclusive<'stop' | 'paid' | 'not-paid'>();
   const [problem, setProblem] = useState<string>();
+  const [answerSaved, setAnswerSaved] = useState(false);
 
   const title = direction === 'sent' ? 'Your request' : 'Their request';
   const back = () => navigation.goBack();
@@ -45,8 +46,10 @@ export function RequestScreen({ navigation, route }: RootScreenProps<'Request'>)
   const resolveDoubt = (answer: 'paid' | 'not-paid') =>
     exclusive(answer, async () => {
       setProblem(undefined);
+      setAnswerSaved(false);
       const result = await paykitService.people?.resolveDoubt(id, answer);
       if (result) setProblem(doubtProblem(result));
+      setAnswerSaved(result === 'done');
     });
 
   const markPaid = async () => {
@@ -119,6 +122,11 @@ export function RequestScreen({ navigation, route }: RootScreenProps<'Request'>)
             ) : null}
             {received.state === 'may-be-paid' ? (
               <>
+                {answerSaved ? (
+                  <Text color="graphite" accessibilityLiveRegion="polite" testID="request-answer-saved">
+                    {DOUBT_SAVED_TEXT}
+                  </Text>
+                ) : null}
                 <Button
                   label="I paid this"
                   variant="secondary"

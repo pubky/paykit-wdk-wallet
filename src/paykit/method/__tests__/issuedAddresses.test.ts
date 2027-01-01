@@ -171,11 +171,25 @@ describe('after a restore', () => {
     expect(await addresses.issue('ben', 'request')).toBe('address-41');
   });
 
-  it('fails when the chain cannot be asked then, and can be tried again', async () => {
+  it('leaves the search to the next address when nobody has a record, and repeats it after a failure', async () => {
     used = new Set(['address-30']);
-    jest.spyOn(source, 'hasTransactions').mockRejectedValueOnce(new Error('offline'));
-    await expect(addresses.skipAfterRestore(0)).rejects.toThrow('offline');
+    const hasTransactions = jest.spyOn(source, 'hasTransactions');
     await addresses.skipAfterRestore(0);
+    expect(hasTransactions).not.toHaveBeenCalled();
+
+    hasTransactions.mockRejectedValueOnce(new Error('offline'));
+    await expect(addresses.issue('ben', 'request')).rejects.toThrow('offline');
+    expect(await addresses.issue('ben', 'request')).toBe('address-41');
+    expect(await addresses.issue('ben', 'request')).toBe('address-42');
+  });
+
+  it('still owes that search after another backup and restore', async () => {
+    used = new Set(['address-30']);
+    await addresses.skipAfterRestore(0);
+    const inBackup = await addresses.highest();
+    expect(inBackup).toBe(0);
+    deleteDatabase();
+    await addresses.skipAfterRestore(inBackup);
     expect(await addresses.issue('ben', 'request')).toBe('address-41');
   });
 });

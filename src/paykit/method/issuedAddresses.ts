@@ -36,6 +36,9 @@ export const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS issued_addresses (
 /** Somebody may have got these after the last backup, and a restored phone does not know it. */
 const RESTORE_SKIP = 10;
 
+/** Saved instead of an index after a restore that found no address on record. The next `issue` skips the addresses then. */
+const SKIP_OWED = -1;
+
 /** How many unused addresses in a row end the search for the used ones. More than the usual 20, because each restore skips some. */
 const GAP = 40;
 
@@ -60,7 +63,11 @@ export class IssuedAddresses {
     return this.inTurn(async () => {
       const spendingAddress = await this.addressAt(0);
       // After a reinstall the phone has no record of the addresses it gave out. The chain shows the paid ones.
-      let accountIndex = this.highestIndex(spendingAddress) || (await this.highestUsedIndex());
+      let accountIndex = this.highestIndex(spendingAddress);
+      if (accountIndex === 0) {
+        const skip = getHighestIssuedAddress(spendingAddress) === SKIP_OWED ? RESTORE_SKIP : 0;
+        accountIndex = (await this.highestUsedIndex()) + skip;
+      }
       for (;;) {
         accountIndex += 1;
         const address = await this.addressAt(accountIndex);
@@ -74,18 +81,21 @@ export class IssuedAddresses {
     });
   }
 
-  /** The highest account index whose address was given out, for the backup. 0 when there is none. */
+  /**
+   * The highest account index whose address was given out, for the backup. 0 when
+   * there is none on record, also while a skip is owed: a restore of 0 owes it again.
+   */
   async highest(): Promise<number> {
     return this.highestIndex(await this.addressAt(0));
   }
 
-  /** Call it on every restore, with the highest index in the backup. If it throws, the restore can be tried again. */
+  /** Call it on every restore, with the highest index in the backup. It does not need the Bitcoin server. */
   skipAfterRestore(highestInBackup: number): Promise<void> {
     return this.inTurn(async () => {
       const spendingAddress = await this.addressAt(0);
-      // Without any record, ask the chain now: after this, `issue` has a number and does not ask it any more.
-      const highest = Math.max(this.highestIndex(spendingAddress), highestInBackup) || (await this.highestUsedIndex());
-      saveHighestIssuedAddress(spendingAddress, highest + RESTORE_SKIP);
+      const highest = Math.max(this.highestIndex(spendingAddress), highestInBackup);
+      // Without any record, a number here would keep `issue` from looking at the chain.
+      saveHighestIssuedAddress(spendingAddress, highest === 0 ? SKIP_OWED : highest + RESTORE_SKIP);
     });
   }
 
@@ -101,7 +111,7 @@ export class IssuedAddresses {
     return withTimeLimit(ADDRESS_LIMIT_MS, () => this.source.addressAt(accountIndex));
   }
 
-  /** Account 0 is the spending account, so the first address is that of account 1. */
+  /** 0 when there is none on record: account 0 is the spending account, so the first address is that of account 1. */
   private highestIndex(spendingAddress: string): number {
     const row = outsideTransaction(this.database, () =>
       this.database.get<{ highest: number | null }>('SELECT MAX(account_index) AS highest FROM issued_addresses'),

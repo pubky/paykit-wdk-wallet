@@ -13,7 +13,7 @@ import { sealBackup } from '../backup/sealedFile';
 import type { IssuedAddresses } from '../method/issuedAddresses';
 import type { SqlDatabase } from '../store';
 import { toHex } from './bytes';
-import type { EnrolmentRecords } from './enrolmentRecord';
+import type { EnrolmentRecords, ReplaceableBackup } from './enrolmentRecord';
 import { codeOf, logPaykitError, PaykitError } from './paykitErrors';
 import { fetchBackup } from './restore';
 import type { loadSigner } from './signerIdStorage';
@@ -139,12 +139,12 @@ export class BackupKeeper {
     const text = writeBackup({ appId, paykitBackup, ...app });
     const record = records.load(publicKey);
     const file = await this.withIdentity(async (identity) => {
-      if (!record?.startedOver) await this.requireNoOtherApp(identity, appId);
+      await this.requireNoOtherApp(identity, appId, record?.mayReplace);
       return sealBackup(identity.secret, publicKey, text);
     });
     if (this.stopped) return;
     await replaceBackupFile(homeserver, publicKey, file);
-    if (record?.startedOver && !this.stopped) records.save({ ...record, startedOver: undefined });
+    if (record?.mayReplace && !this.stopped) records.save({ ...record, mayReplace: undefined });
     this.backedUp = state;
     this.report({ failing: false, lastBackupAtMs: Date.now() });
   }
@@ -158,8 +158,8 @@ export class BackupKeeper {
   }
 
   /** One app never replaces the backup of another one: what only that one knows would be lost. */
-  private async requireNoOtherApp(identity: PubkyIdentity, appId: string): Promise<void> {
-    const existing = await fetchBackup(this.options.homeserver, identity);
+  private async requireNoOtherApp(identity: PubkyIdentity, appId: string, mayReplace?: ReplaceableBackup): Promise<void> {
+    const existing = await fetchBackup(this.options.homeserver, identity, mayReplace);
     if (existing && existing.appId !== appId) throw new PaykitError('backup-unusable');
   }
 

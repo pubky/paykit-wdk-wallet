@@ -63,7 +63,8 @@ The folder is not self-contained. Copy it, and replace these imports:
 - `src/wallet`: assets and amounts, the fee rate, HTTP, the encoding of contract
   calls, the queue for spending, and the list of sent transactions.
 - `src/settings`: one number for each wallet, the highest address that was given
-  out. Never delete it, or a restored wallet gives out an address twice.
+  out, or -1 while a skip is owed. Never delete it, or a restored wallet gives out
+  an address twice.
 - `src/serialQueue.ts`: runs tasks one at a time. You can copy it as it is.
 - `../store` and `../homeserver`: the database type, its errors, copying bytes,
   and the text form of a pubky. You can copy those two folders as they are.
@@ -208,10 +209,13 @@ a Bitcoin address that this wallet has already paid. It never answers
   given out. It also does not help when the same backup is restored twice, and the
   first restored phone never made a backup of its own: both phones then give out the
   same addresses. With no address on record, neither here nor in the backup, a
-  restore counts from the highest used one on the chain.
-- **Restores in a row make a gap.** Each one without a new address in between
-  skips 10 more. A later search of the chain, after a loss of every record, looks
-  past gaps of fewer than 40, so it can miss what comes after four such restores.
+  restore only notes that it owes the skip, so it does not need the Bitcoin server.
+  The next `issue` then looks for the highest used one on the chain, and skips 10
+  after that. `highest` answers 0 until then, so a later restore owes it again.
+- **Restores in a row make a gap.** Once there is an address on record, each one
+  without a new address in between skips 10 more. A later search of the chain, after
+  a loss of every record, looks past gaps of fewer than 40, so it can miss what comes
+  after four such restores.
 - **After a reinstall without a backup, an unpaid address can be given out
   again.** The phone then has no record, so it looks at the chain: it starts
   after the highest used address, and stops looking after 40 unused ones in a

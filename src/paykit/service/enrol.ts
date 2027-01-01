@@ -15,7 +15,7 @@ import {
 import { DISPATCH_ORIGIN, PUBKY_CLIENT_ID } from '../../config/paykit';
 import type { PubkyIdentity } from '../../pubky/identity';
 import { toBuffer, toHex } from './bytes';
-import type { EnrolmentRecord, EnrolmentRecordAt, EnrolmentRecords } from './enrolmentRecord';
+import type { EnrolmentRecord, EnrolmentRecordAt, EnrolmentRecords, ReplaceableBackup } from './enrolmentRecord';
 import { withPaykitErrors } from './paykitErrors';
 import { secretOf, withSignerRestore, type SignerSetup } from './signer';
 
@@ -44,23 +44,20 @@ export function enrol(setup: EnrolmentSetup, identity: PubkyIdentity): Promise<N
   });
 }
 
-/**
- * Puts a new enrolment on record, in place of any other. With `startedOver`, the
- * new app replaces the backup, whatever that is.
- */
+/** Puts a new enrolment on record, in place of any other. */
 export function startRecord(
   { records, randomBytes }: Pick<EnrolmentSetup, 'records' | 'randomBytes'>,
   publicKey: string,
-  startedOver?: true,
+  mayReplace?: ReplaceableBackup,
 ): EnrolmentRecordAt<'started'> {
-  const record = { step: 'started', publicKey, reference: bytesToHex(randomBytes(16)), startedOver } as const;
+  const record = { step: 'started', publicKey, reference: bytesToHex(randomBytes(16)), mayReplace } as const;
   records.save(record);
   return record;
 }
 
 async function prepare(
   { enrollment, records, randomBytes }: EnrolmentSetup,
-  { publicKey, reference, startedOver }: EnrolmentRecordAt<'started'>,
+  { publicKey, reference, mayReplace }: EnrolmentRecordAt<'started'>,
 ): Promise<EnrolmentRecordAt<'prepared'>> {
   const { capabilities } = await enrollment.beginEnrollment(toBuffer(reference), SCOPES);
   const auth = {
@@ -72,7 +69,7 @@ async function prepare(
     authSecret: bytesToHex(randomBytes(32)),
     scopes: SCOPES,
   };
-  const record = { step: 'prepared', publicKey, reference, auth, startedOver } as const;
+  const record = { step: 'prepared', publicKey, reference, auth, mayReplace } as const;
   records.save(record);
   return record;
 }
@@ -80,7 +77,7 @@ async function prepare(
 /** Every call in here can be repeated with the same values. */
 async function approve(
   setup: EnrolmentSetup,
-  { publicKey, reference, auth, startedOver }: EnrolmentRecordAt<'prepared'>,
+  { publicKey, reference, auth, mayReplace }: EnrolmentRecordAt<'prepared'>,
   identity: PubkyIdentity,
 ): Promise<EnrolmentRecordAt<'accepted'>> {
   const { enrollment, host, records, saveSignerId } = setup;
@@ -110,16 +107,16 @@ async function approve(
   await enrollment.acceptApproval(toBuffer(reference), approval.identity, approval.claim);
 
   // Saved before the app joins, because prepareEnrollment refuses a joined one.
-  const record = { step: 'accepted', publicKey, reference, startedOver } as const;
+  const record = { step: 'accepted', publicKey, reference, mayReplace } as const;
   records.save(record);
   return record;
 }
 
 async function complete(
   { host, records }: EnrolmentSetup,
-  { publicKey, reference, startedOver }: EnrolmentRecordAt<'accepted'>,
+  { publicKey, reference, mayReplace }: EnrolmentRecordAt<'accepted'>,
 ): Promise<NativeWalletInterface> {
-  return saveJoined(records, publicKey, await host.completeEnrollment(toBuffer(reference)), { startedOver });
+  return saveJoined(records, publicKey, await host.completeEnrollment(toBuffer(reference)), { mayReplace });
 }
 
 /** Puts the app of the open wallet on record, so that the next launch loads it. */
@@ -127,7 +124,7 @@ export async function saveJoined(
   records: EnrolmentRecords,
   publicKey: string,
   wallet: NativeWalletInterface,
-  more: Pick<EnrolmentRecord, 'startedOver' | 'restoredAtMs'>,
+  more: Pick<EnrolmentRecord, 'mayReplace' | 'restoredAtMs'>,
 ): Promise<NativeWalletInterface> {
   try {
     records.save({ step: 'joined', publicKey, appId: toHex(await wallet.appId()), ...more });

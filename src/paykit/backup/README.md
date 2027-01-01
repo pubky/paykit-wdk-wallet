@@ -24,8 +24,10 @@ in the Paykit notes explains the order of the steps, and why.
 - **Never replace the backup of another app.** `BackupKeeper` opens the file
   before each write. If it holds another app ID or does not open, the keeper
   writes nothing and reports `other-app`. There are two exceptions, each for the
-  first backup of a new app only: the user started over without the backup, or the
-  backup is of an app that the user removed from the identity.
+  first backup of a new app only: the file that the user gave up with "Start over",
+  and the backup of the app that the user removed from the identity. The enrolment
+  record names that one backup (`mayReplace`), by the SHA-256 of the file or by the
+  app ID. Any other file that took its place is safe.
 - **Only a sure "nothing there" may enrol a new app**
   ([why](../../../docs/PAYKIT-NOTES.md#the-order)). `readBackupFile` answers
   undefined then. Any other failure throws a `HomeserverError`.

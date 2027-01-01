@@ -824,8 +824,9 @@ describe('resolveDoubt', () => {
 
     it.each(['paid', 'not-paid'] as const)('keeps "%s" when Paykit may have taken it', async (answer) => {
       wallet.resolveConfirmedAttempt.mockRejectedValueOnce(new WalletError.Closed());
-      await paying.resolveDoubt(REQUEST_ID, answer);
+      expect(await paying.resolveDoubt(REQUEST_ID, answer)).toBe('done');
       expect(settled()).toEqual([answer, answer]);
+      expect(resumeSoon).toHaveBeenCalled();
     });
 
     it.each(['paid', 'not-paid'] as const)('takes "%s" back where Paykit refused it', async (answer) => {
@@ -869,8 +870,33 @@ describe('resolveDoubt', () => {
     expect(await paying.resolveDoubt(REQUEST_ID, 'paid')).toBe(answer);
   });
 
-  it('takes no answer when Paykit lists no attempt of the request', async () => {
-    wallet.doubtful = [];
+  it('does not call an answer saved that Paykit may not have, about a payment without a record here', async () => {
+    wallet.resolveConfirmedAttempt.mockRejectedValueOnce(new WalletError.Closed());
     expect(await paying.resolveDoubt(REQUEST_ID, 'paid')).toBe('other');
+  });
+
+  describe('when Paykit lists no attempt of the request', () => {
+    const saveOld = (attemptId: string) => {
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(1);
+      records.save({ attemptId, payee: ANA, requestHash: REQUEST_ID, asset: 'usdt', amount: '1', state: 'unsure' });
+      clock.mockRestore();
+    };
+    beforeEach(() => {
+      wallet.doubtful = [];
+    });
+
+    it.each(['paid', 'not-paid'] as const)('says that it needs no answer, and leaves an open payment open: %s', async (answer) => {
+      saveOld('a');
+      expect(await paying.resolveDoubt(REQUEST_ID, answer)).toBe('not-needed');
+      expect(records.all()).toMatchObject([{ state: 'unsure' }]);
+    });
+
+    it('saves "paid" for a payment that the user called not paid before', async () => {
+      saveOld('a');
+      records.saveAnswer('a', 'not-paid');
+      expect(await paying.resolveDoubt(REQUEST_ID, 'paid')).toBe('done');
+      expect(records.settledAs('a')).toBe('paid');
+      expect(await paying.requests()).toMatchObject([{ state: 'paid' }]);
+    });
   });
 });

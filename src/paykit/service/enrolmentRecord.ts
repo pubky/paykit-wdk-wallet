@@ -18,6 +18,12 @@ export type AuthValues = {
   scopes: WalletScopes;
 };
 
+/**
+ * The one backup that a new app may replace: that of the app that the user removed,
+ * or the file that the user gave up, by the SHA-256 of its bytes. Both as hex.
+ */
+export type ReplaceableBackup = { appId: string; fileHash?: undefined } | { fileHash: string; appId?: undefined };
+
 /** `publicKey` is the identity that enrols. `reference` names the enrolment in Paykit. */
 export type EnrolmentRecord = (
   | { step: 'started'; publicKey: string; reference: string }
@@ -25,8 +31,8 @@ export type EnrolmentRecord = (
   | { step: 'accepted'; publicKey: string; reference: string }
   | { step: 'joined'; publicKey: string; appId: string }
 ) & {
-  /** This app may replace the backup of another one: the user started over, or removed that one. Gone once this app has made its first backup, which replaces that. */
-  startedOver?: true;
+  /** Missing when there is none, and once this app has made its first backup. */
+  mayReplace?: ReplaceableBackup;
   /** When this phone last restored the app from its backup. Missing when it never did. The payment journal can lack payments of this app from then on. */
   restoredAtMs?: number;
 };

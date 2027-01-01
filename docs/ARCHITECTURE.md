@@ -323,7 +323,8 @@ most 5 payments, because each check can take 10 seconds.
   all. The app does not take that answer in the 24 hours after the payment started.
   It may have no record of a payment made after the backup, so for those it counts
   from the restore. The answer is saved before Paykit gets it, and taken back only
-  if Paykit refuses it.
+  if Paykit refuses it. "I paid this" can still follow "I did not pay this": Paykit
+  asks nothing then, so only the app's own record changes.
 
 The screen shows "Paid" as soon as the payment journal says so. Paykit's own
 answer also waits until its record is written. Only requests and Private Payment
@@ -367,9 +368,11 @@ another app is restored. The removed app's own backup is of no use, so the new a
 replaces it.
 
 A backup that does not open, or that Paykit refuses for good, stops the set-up
-too. **Start over** then sets up a new app, after a confirmation. The enrolment
-record keeps that choice until the first backup of the new app has replaced the
-old one.
+too. **Start over** then sets up a new app, after a confirmation. A retry never does
+that. Until its first backup, the enrolment record says which backup the new app may
+replace: the file that the user gave up, or the one of the removed app. If another
+phone has put a different backup there meanwhile, that one is not replaced. An
+enrolment that is not approved yet stops, and the app of that backup is restored.
 
 ### While it runs
 

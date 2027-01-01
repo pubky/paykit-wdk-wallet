@@ -1,5 +1,6 @@
 import type { PaymentAsset, PeopleSnapshot, ReceivedRequest, SentRequest } from '../../../paykit/service';
 import {
+  DOUBT_SAVED_TEXT,
   INCOMING_PAYMENT_TEXT,
   OUTGOING_PAYMENT_TEXT,
   PAY_ANSWER_TEXT,
@@ -48,7 +49,12 @@ it('says why an answer about a payment was not taken, and never that a payment f
   expect(doubtProblem('done')).toBeUndefined();
   expect(doubtProblem('in-progress')).toBe('An earlier payment is still on its way. Wait until it has ended.');
   expect(doubtProblem('offline')).toMatch(/^Couldn't reach the network/);
+  expect(doubtProblem('not-needed')).toMatch(/needs no answer/);
   for (const answer of ['other', 'unsure'] as const) expect(doubtProblem(answer)).toMatch(/^Couldn't save your answer/);
+});
+
+it('says that an answer is saved, and that the warning before a payment stays', () => {
+  expect(DOUBT_SAVED_TEXT).toBe('Saved. You are still warned before you pay.');
 });
 
 it('refuses to ask for an amount that nobody could send', () => {

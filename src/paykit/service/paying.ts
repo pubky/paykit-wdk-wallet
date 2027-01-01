@@ -73,8 +73,11 @@ export type PaymentPreview =
 /** After `on-its-way` and `unsure`, the payment may still be made. Do not pay again. */
 export type PayAnswer = 'paid' | 'on-its-way' | PaymentFailure;
 
-/** After a failure, the user can give the answer again later. */
-export type DoubtAnswer = 'done' | PaymentFailure;
+/**
+ * `done` means that the answer is saved. `not-needed` means that there was nothing
+ * to save it for. After a failure, the user can give the answer again later.
+ */
+export type DoubtAnswer = 'done' | 'not-needed' | PaymentFailure;
 
 /** One thing to pay. */
 type Target = {
@@ -299,7 +302,13 @@ export class Paying {
       const attempts = doubtful
         .filter(({ requestHash }) => requestHash && toHex(requestHash) === id)
         .flatMap((payment) => payment.attempts);
-      if (attempts.length === 0) return 'other';
+      if (attempts.length === 0) {
+        // After "not paid" Paykit has no doubt any more, but the user can find out later that it was paid.
+        const calledNotPaid = mine.filter(({ attemptId }) => this.records.settledAs(attemptId) === 'not-paid');
+        if (answer === 'not-paid' || calledNotPaid.length === 0) return 'not-needed';
+        calledNotPaid.forEach(({ attemptId }) => this.records.saveAnswer(attemptId, 'paid'));
+        return 'done';
+      }
       const attemptIds = attempts.map((attempt) => attempt.attemptId());
       if (answer === 'not-paid' && this.mayBeMissing(attemptIds)) return 'in-progress';
 
@@ -315,7 +324,9 @@ export class Paying {
         }
       } catch (error) {
         if (isRefusal(error)) takeBack.forEach((undo) => undo());
-        throw error;
+        // Without a refusal Paykit may have the answer, so ours stays. It is saved only if we have those payments.
+        if (!attemptIds.every((attemptId) => this.records.settledAs(attemptId) === answer)) throw error;
+        logPaykitError(error);
       }
       this.resumeSoon();
       return 'done';

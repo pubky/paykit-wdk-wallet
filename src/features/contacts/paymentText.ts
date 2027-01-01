@@ -78,11 +78,16 @@ export const PAY_ANSWER_TEXT: Record<PayAnswer, string> = {
   other: "Couldn't make this payment. Try again later.",
 };
 
-/** Why Paykit did not take the user's answer about a payment that may be made. Undefined when it did. */
+/** For a request that still may be paid after the user's answer. */
+export const DOUBT_SAVED_TEXT = 'Saved. You are still warned before you pay.';
+
+/** Why the user's answer about a payment that may be made was not saved. Undefined when it was. */
 export function doubtProblem(answer: DoubtAnswer): string | undefined {
   switch (answer) {
     case 'done':
       return undefined;
+    case 'not-needed':
+      return 'This wallet needs no answer about this request right now. Nothing was changed.';
     case 'in-progress':
     case 'offline':
       return PAY_ANSWER_TEXT[answer];
