@@ -20,7 +20,7 @@ export type PaymentRecord = {
   createdAtMs: number;
 };
 
-const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS payments (
+export const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS payments (
   attempt_id TEXT PRIMARY KEY,
   payee TEXT NOT NULL,
   request_hash TEXT,

@@ -24,7 +24,7 @@ export type AddressSource = {
   scriptOf(address: string): string;
 };
 
-const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS issued_addresses (
+export const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS issued_addresses (
   account_index INTEGER PRIMARY KEY,
   script TEXT NOT NULL UNIQUE,
   address TEXT NOT NULL,

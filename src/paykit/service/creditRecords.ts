@@ -18,7 +18,7 @@ export type Credit = {
   creditedAtMs: number;
 };
 
-const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS credits (
+export const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS credits (
   record TEXT PRIMARY KEY,
   payer TEXT NOT NULL,
   reference TEXT,

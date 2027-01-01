@@ -38,7 +38,7 @@ type Row = {
 };
 
 // `amount` is text: a bigint can be larger than SQLite's integers.
-const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS payment_attempts (
+export const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS payment_attempts (
   attempt_id TEXT PRIMARY KEY,
   endpoint TEXT NOT NULL,
   payer TEXT NOT NULL,

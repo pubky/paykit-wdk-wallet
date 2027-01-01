@@ -32,7 +32,8 @@ Set `useSQLCipher` for the `expo-sqlite` plugin in `app.json`, and keep the
 - **Nothing runs inside a transaction that could not end.** If a COMMIT and its
   ROLLBACK both fail, the next call ends the transaction first, or throws
   `Unavailable`. If your app has tables of its own in this database, wrap each
-  read and write in `outsideTransaction` (`transaction.ts`).
+  read and write in `outsideTransaction` (`transaction.ts`), and writes that
+  belong together in `inTransaction`.
 - **Reads cost what they return.** `scan` uses a range of the primary key.
 
 ## Opening

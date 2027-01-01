@@ -29,6 +29,28 @@ export function outsideTransaction<Result>(database: SqlDatabase, action: () => 
   });
 }
 
+/**
+ * Runs `action` in a transaction of its own: all of its writes are kept, or none.
+ * Throws any failure as a StorageError. After a failed COMMIT it cannot tell
+ * which of the two happened, so use it for writes that can be repeated.
+ */
+export function inTransaction(database: SqlDatabase, action: () => void): void {
+  outsideTransaction(database, () => {
+    database.exec('BEGIN IMMEDIATE');
+    try {
+      action();
+      database.exec('COMMIT');
+    } catch (failure) {
+      try {
+        database.exec('ROLLBACK');
+      } catch (rollbackFailure) {
+        if (!isNoTransactionError(rollbackFailure)) oweRollback(database);
+      }
+      throw failure;
+    }
+  });
+}
+
 function finishOwedRollback(database: SqlDatabase): void {
   if (!rollbackOwed.has(database)) return;
   try {
