@@ -4,25 +4,18 @@
 // with a message that says what to do instead.
 //
 // The error shows once the person is done with the field (blur or paste),
-// not on every keystroke of a half-typed address. A pasted pubky is handed
-// to `onPubky`, so the Send screen can switch to paying that person.
+// not on every keystroke of a half-typed address.
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable } from 'react-native';
 
 import { BTC_CHAIN } from '../../../config/btcChain';
 import { EVM_CHAIN } from '../../../config/evmChain';
-import { pubkyFromText } from '../../../paykit';
 import { Input, Text } from '../../../ui';
 import { ASSETS, checkRecipientAddress } from '../../../wallet';
 import { addressRecipient, type RecipientFieldProps } from './recipient';
 
-export function AddressRecipientField({
-  asset,
-  initialText,
-  onChange,
-  onPubky,
-}: RecipientFieldProps & { onPubky?: (text: string) => void }) {
+export function AddressRecipientField({ asset, initialText, onChange }: RecipientFieldProps) {
   const [text, setText] = useState(initialText ?? '');
   const [touched, setTouched] = useState(!!initialText);
   const chain = ASSETS[asset].chain;
@@ -31,13 +24,6 @@ export function AddressRecipientField({
   useEffect(() => {
     onChange(check.ok ? addressRecipient(check.address, asset) : undefined);
   }, [check, asset, onChange]);
-
-  useEffect(() => {
-    // Only once the person is done with the field (paste or blur), not
-    // halfway through typing.
-    // A bare pubky, a contact link or a shared pay-me message: pay the person.
-    if (touched && !check.ok && (check.reason === 'pubky' || pubkyFromText(text)) && onPubky) onPubky(text);
-  }, [touched, check, text, onPubky]);
 
   const onPaste = async () => {
     const pasted = await Clipboard.getStringAsync();

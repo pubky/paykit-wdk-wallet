@@ -1,5 +1,5 @@
-// You > Recovery phrase: show the 12 or 24 words that restore this wallet
-// and its Pubky identity, behind a confirmation.
+// You > Recovery phrase: show the 12 or 24 words that restore this wallet,
+// behind a confirmation.
 //
 // Handling the phrase:
 // - read from WDK's encrypted seed only after the person confirms;
@@ -18,7 +18,7 @@ function confirmReveal(): Promise<boolean> {
   return new Promise((resolve) =>
     Alert.alert(
       'Show your recovery phrase?',
-      'Anyone who sees these words can take this wallet and its identity. Check that nobody is watching and nothing is recording the screen.',
+      'Anyone who sees these words can take this wallet. Check that nobody is watching and nothing is recording the screen.',
       [
         { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
         { text: 'Show', style: 'destructive', onPress: () => resolve(true) },
@@ -47,7 +47,7 @@ export function RecoveryPhraseSection() {
   return (
     <View style={styles.root}>
       <Text color="graphite" variant="secondary">
-        These words restore your Bitcoin and Ethereum keys and your Pubky identity. Write them down and keep them offline.
+        These words restore your Bitcoin and Ethereum keys. Write them down and keep them offline.
       </Text>
       {words ? (
         <>

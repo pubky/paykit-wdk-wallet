@@ -3,15 +3,14 @@
 //
 // WDK keeps one encrypted seed per wallet id in the Keychain/Keystore and
 // runs the wallet in a Bare worklet. This app manages exactly one wallet
-// (WALLET_ID). The same BIP-39 mnemonic also derives the Pubky identity for
-// Paykit (PaykitService.connect in src/paykit/PaykitService.ts), so "one recovery phrase restores
-// both" — testnet only, because the two key uses are not domain-separated.
+// (WALLET_ID).
 //
 // Never log or render the mnemonic outside the explicit "reveal" screen.
 import { useCallback, useMemo } from 'react';
-import { createSecureStorage, useWalletManager, useWdkApp, validateMnemonic } from '@tetherto/wdk-react-native-core';
+import { createSecureStorage, useWalletManager, useWdkApp, type UseWalletManagerResult } from '@tetherto/wdk-react-native-core';
 
 import { WALLET_ID } from '../config/wdk';
+import { normalizeMnemonic, recoveryPhraseProblem } from './recoveryPhrase';
 
 export type WalletStatus =
   /** The WDK worklet is starting (or restarting). */
@@ -31,14 +30,13 @@ export type WalletLifecycle = {
   createWallet: () => Promise<void>;
   /**
    * Restore from a phrase. Deletes any wallet already on the device first,
-   * without asking: the caller must confirm (onboarding does).
+   * without asking: the caller must confirm (onboarding does). Throws on an
+   * invalid phrase before it deletes anything.
    */
   restoreWallet: (mnemonic: string) => Promise<void>;
   unlock: () => Promise<void>;
-  /** The phrase, for deriving the Pubky identity or the reveal screen. Keep it out of state and logs. */
+  /** The phrase, for the reveal screen. Keep it out of state and logs. */
   getMnemonic: () => Promise<string>;
-  /** True if `text` looks like a BIP-39 phrase (12 or 24 words; WDK and Paykit verify the checksum). */
-  isValidMnemonic: (text: string) => boolean;
   /**
    * True if the Keychain/Keystore holds an encrypted seed for WALLET_ID.
    * WDK's wallet list lives in a separate MMKV file and can be empty while
@@ -52,9 +50,22 @@ function hasStoredWallet(): Promise<boolean> {
   return createSecureStorage().hasWallet(WALLET_ID);
 }
 
-/** Normalize how people paste phrases: lowercase, single spaces. */
-export function normalizeMnemonic(text: string): string {
-  return text.trim().toLowerCase().split(/\s+/).join(' ');
+/** restoreWallet's steps, outside the hook so that a test can check their order. */
+export async function replaceWallet(
+  manager: Pick<UseWalletManagerResult, 'status' | 'lock' | 'deleteWallet' | 'restoreWallet'>,
+  mnemonic: string,
+): Promise<void> {
+  // The last guard: past this point the stored wallet is gone, and WDK's
+  // worklet would refuse a bad phrase only after that.
+  const problem = recoveryPhraseProblem(mnemonic);
+  if (problem) throw new Error(problem);
+  // Onboarding only, after the person confirmed: the wallet already on
+  // the device (an unfinished onboarding, or one an earlier install left
+  // in the Keychain) is deleted. WDK refuses to restore over an existing
+  // id otherwise.
+  if (manager.status === 'UNLOCKED') await manager.lock();
+  if (await hasStoredWallet()) await manager.deleteWallet(WALLET_ID);
+  await manager.restoreWallet(normalizeMnemonic(mnemonic), WALLET_ID);
 }
 
 export function useWalletLifecycle(): WalletLifecycle {
@@ -80,20 +91,7 @@ export function useWalletLifecycle(): WalletLifecycle {
     await manager.createWallet(WALLET_ID);
   }, [manager]);
 
-  const restoreWallet = useCallback(
-    async (mnemonic: string) => {
-      const phrase = normalizeMnemonic(mnemonic);
-      if (!validateMnemonic(phrase)) throw new Error('A recovery phrase has 12 or 24 words.');
-      // Onboarding only, after the person confirmed: the wallet already on
-      // the device (an unfinished onboarding, or one an earlier install left
-      // in the Keychain) is deleted. WDK refuses to restore over an existing
-      // id otherwise.
-      if (manager.status === 'UNLOCKED') await manager.lock();
-      if (await hasStoredWallet()) await manager.deleteWallet(WALLET_ID);
-      await manager.restoreWallet(phrase, WALLET_ID);
-    },
-    [manager],
-  );
+  const restoreWallet = useCallback((mnemonic: string) => replaceWallet(manager, mnemonic), [manager]);
 
   const unlock = useCallback(async () => {
     await manager.unlock(WALLET_ID);
@@ -105,8 +103,6 @@ export function useWalletLifecycle(): WalletLifecycle {
     return phrase;
   }, [manager]);
 
-  const isValidMnemonic = useCallback((text: string) => validateMnemonic(normalizeMnemonic(text)), []);
-
   return useMemo(
     () => ({
       status,
@@ -115,9 +111,8 @@ export function useWalletLifecycle(): WalletLifecycle {
       restoreWallet,
       unlock,
       getMnemonic,
-      isValidMnemonic,
       hasStoredWallet,
     }),
-    [status, state, createWallet, restoreWallet, unlock, getMnemonic, isValidMnemonic],
+    [status, state, createWallet, restoreWallet, unlock, getMnemonic],
   );
 }

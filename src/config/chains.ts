@@ -3,7 +3,7 @@
 //
 // This file has no imports on purpose: pure logic (amount formatting,
 // endpoint payload checks, faucet call data) imports it and is unit tested
-// in Node, where the WDK and Paykit native modules do not exist.
+// in Node, where the WDK native modules do not exist.
 // src/config/wdk.ts builds the WDK runtime configuration from these values,
 // and src/config/btcChain.ts and src/config/evmChain.ts pick which Bitcoin
 // and EVM networks are active.

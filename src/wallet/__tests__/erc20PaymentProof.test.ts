@@ -1,12 +1,11 @@
 // The EIP-712 proof encoding, against the vectors published with the spec
 // (paykit-rs specs/fixtures/erc20-payment-proofs.json, public test data
 // signed with the secp256k1 scalar 1) and against ethers.
-import { TypedDataEncoder, Wallet, verifyTypedData } from 'ethers';
+import { TypedDataEncoder, Wallet, id, verifyTypedData } from 'ethers';
 
 import fixtures from './fixtures/erc20-payment-proofs.json';
 import {
   ERC20_PAYMENT_TYPES,
-  ERC20_TRANSFER_TOPIC,
   erc20PaymentDigest,
   erc20PaymentSigner,
   erc20PaymentTypedData,
@@ -14,6 +13,7 @@ import {
   isErc20PaymentTypedData,
   type Erc20PaymentMessage,
 } from '../erc20PaymentProof';
+import { ERC20_TRANSFER_TOPIC } from '../paymentEvidence';
 
 type Vector = (typeof fixtures.vectors)[number];
 
@@ -118,5 +118,5 @@ describe('isCanonicalLogIndex', () => {
 });
 
 it('knows the ERC-20 Transfer topic', () => {
-  expect(ERC20_TRANSFER_TOPIC).toBe('0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef');
+  expect(ERC20_TRANSFER_TOPIC).toBe(id('Transfer(address,address,uint256)'));
 });

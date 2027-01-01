@@ -64,7 +64,18 @@ describe('what a local send record adds to the indexed item', () => {
     expect(merged).toMatchObject({ timestamp: 2_500, fee: 150n });
   });
 
-  it('puts no fee on the receiving side of the same transaction (a Collect)', () => {
+  it('marks the fee of a USD₮ send as a maximum until the indexer reports the fee paid', () => {
+    const indexed: ActivityItem = { ...usdtIn, direction: 'out' };
+    const sent: ActivityItem = { ...indexed, id: 'ethereum:local:usdt', status: 'pending', fee: 200n, feeIsMaximum: true };
+    expect(mergeActivity([[]], [sent])[0]).toMatchObject({ fee: 200n, feeIsMaximum: true });
+    expect(mergeActivity([[indexed]], [sent])[0]).toMatchObject({ id: indexed.id, fee: 200n, feeIsMaximum: true });
+
+    const [paid] = mergeActivity([[{ ...indexed, fee: 120n }]], [sent]);
+    expect(paid.fee).toBe(120n);
+    expect(paid.feeIsMaximum).toBeUndefined();
+  });
+
+  it('puts no fee on the receiving side of the same transaction', () => {
     const received = { ...btc, id: 'bitcoin:aa:in:0:0', direction: 'in' as const };
     const merged = mergeActivity([[received]], [localBtc]);
     expect(merged[0].fee).toBeUndefined();

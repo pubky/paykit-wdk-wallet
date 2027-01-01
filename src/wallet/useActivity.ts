@@ -13,10 +13,6 @@
 // A chain with no known indexer (EVM_CHAIN.activityApi undefined, such as
 // the local Arbitrum fork) shows only those.
 //
-// Per-contact BTC accounts have their own history: contacts' private
-// payments land there. ./useContactAccountActivity.ts collects it and it is
-// merged in here, with each Collect shown once (collapseInternalMoves).
-//
 // Two gaps in those sources are filled here:
 // - Bitcoin times. WDK's transfers carry a block height, not a time, so
 //   each confirmed transaction's block time is read once from the
@@ -39,7 +35,6 @@ import { BTC_NETWORK, EVM_NETWORK } from '../config/wdk';
 import {
   BTC_HISTORY_FETCH_LIMIT,
   blockscoutSentFees,
-  collapseInternalMoves,
   mergeActivity,
   missingBlockTimes,
   newestItems,
@@ -56,7 +51,6 @@ import { fetchJsonWithTimeout } from './http';
 import { evmTransactionFrom, sendOutcomeOf } from './paymentEvidence';
 import { markSentTransaction, sentTransactions, subscribeSentTransactions } from './sentTransactions';
 import { useAppActive } from './useAppActive';
-import { contactAccountActivity, useContactAccountActivity } from './useContactAccountActivity';
 
 /** The subset of WDK's BTC account methods this file calls through `extension()`. */
 type BtcAccountExtension = {
@@ -114,9 +108,9 @@ function cachedFor(owner: string | null) {
 /**
  * ETH and USD₮ activity for an EVM address, from Blockscout. None, and no
  * error, where the chain has no indexer: right for the list, but not proof
- * that nothing was sent (see findSentPayment in ./usePaymentChecks.ts).
+ * that nothing was sent.
  */
-export async function fetchEvmActivity(address: string): Promise<ActivityItem[]> {
+async function fetchEvmActivity(address: string): Promise<ActivityItem[]> {
   const api = EVM_CHAIN.activityApi;
   if (api === undefined) return [];
   const [transactions, tokenTransfers] = await Promise.all([
@@ -143,7 +137,6 @@ export function useActivity(options: { pollMs?: number } = {}): WalletActivity {
   const btcAccount = useAccount<BtcAccountExtension>({ network: BTC_NETWORK, accountIndex: 0 });
   const evmAccount = useAccount<EvmAccountExtension>({ network: EVM_NETWORK, accountIndex: 0 });
   const localSends = useSyncExternalStore(subscribeSentTransactions, sentTransactions);
-  const contactItems = useContactAccountActivity();
 
   const [btcItems, setBtcItems] = useState<ActivityItem[]>(() => cachedFor(evmAccount.address).btc);
   const [evmItems, setEvmItems] = useState<ActivityItem[]>(() => cachedFor(evmAccount.address).evm);
@@ -182,7 +175,7 @@ export function useActivity(options: { pollMs?: number } = {}): WalletActivity {
             track('btc', true);
           })
           .catch(() => track('btc', false))
-          .then(() => fetchMissingBlockTimes([...lastFetched.btc, ...contactAccountActivity()]))
+          .then(() => fetchMissingBlockTimes(lastFetched.btc))
           .then((added) => added && setBlockTimesVersion((v) => v + 1)),
         // With no indexer there is no list to fetch: setting a fresh empty
         // one every poll would only re-render for nothing.
@@ -219,9 +212,9 @@ export function useActivity(options: { pollMs?: number } = {}): WalletActivity {
   }, [refresh, pollMs, active]);
 
   const items = useMemo(
-    () => collapseInternalMoves(mergeActivity([withBlockTimes(btcItems, blockTimes), evmItems, withBlockTimes(contactItems, blockTimes)], localSends)),
+    () => mergeActivity([withBlockTimes(btcItems, blockTimes), evmItems], localSends),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- blockTimes is a mutable module map; blockTimesVersion says when it changed
-    [btcItems, evmItems, contactItems, localSends, blockTimesVersion],
+    [btcItems, evmItems, localSends, blockTimesVersion],
   );
   return {
     items,
@@ -233,9 +226,10 @@ export function useActivity(options: { pollMs?: number } = {}): WalletActivity {
 
 /**
  * Our Ethereum sends that Blockscout has not listed yet: ask WDK for each
- * one's receipt and mark the local record confirmed or failed (a send
- * replaced by another with its nonce counts as failed; see sendOutcomeOf).
- * A read that fails leaves it pending; the next poll asks again.
+ * one's receipt, and mark the local record confirmed or failed with the fee
+ * it paid (a send replaced by another with its nonce counts as failed; see
+ * sendOutcomeOf). A read that fails leaves it pending; the next poll asks
+ * again.
  */
 async function confirmPendingEvmSends(indexed: ActivityItem[], extension: () => EvmAccountExtension): Promise<void> {
   const listed = new Set(indexed.map((item) => item.hash.toLowerCase()));
@@ -243,8 +237,9 @@ async function confirmPendingEvmSends(indexed: ActivityItem[], extension: () => 
   await Promise.all(
     pending.map(async (record) => {
       try {
-        const outcome = sendOutcomeOf(evmTransactionFrom(await extension().getTransaction(record.hash)));
-        if (outcome) markSentTransaction(record.id, outcome);
+        const tx = evmTransactionFrom(await extension().getTransaction(record.hash));
+        const outcome = sendOutcomeOf(tx);
+        if (outcome) markSentTransaction(record.id, outcome, 'fee' in tx ? tx.fee : undefined);
       } catch {
         // Not found yet, or the RPC is down: stays pending.
       }

@@ -1,4 +1,4 @@
-// A list row: leading visual (a seal or an asset dot), title and subtitle,
+// A list row: leading visual (an asset dot), title and subtitle,
 // trailing content. Rows are flat: no cards and no shadows, separated by
 // <Divider />.
 import type { ReactNode } from 'react';

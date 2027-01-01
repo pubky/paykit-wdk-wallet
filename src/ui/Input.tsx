@@ -1,7 +1,7 @@
 // A labeled text field on Sheet, with a Seal focus ring and an error line.
 //
 // `mono` switches to the mono face for keys and addresses. For secrets
-// (recovery phrase, invite code) pass `secret`: no autocorrect, no
+// (the recovery phrase) pass `secret`: no autocorrect, no
 // suggestions, and the keyboard is told not to learn the text.
 import { forwardRef, useState, type ReactNode } from 'react';
 import { StyleSheet, TextInput, View, type TextInputProps } from 'react-native';
@@ -14,7 +14,7 @@ export type InputProps = Omit<TextInputProps, 'style'> & {
   error?: string;
   hint?: string;
   mono?: boolean;
-  /** Treat the value as a secret (phrases, codes). Visible, but never learned by the keyboard. */
+  /** Treat the value as a secret (a recovery phrase). Visible, but never learned by the keyboard. */
   secret?: boolean;
   /** Element shown inside the field on the right, e.g. a "Paste" button. */
   accessory?: ReactNode;

@@ -11,7 +11,7 @@
 //
 // Who does what:
 //   payer  builds the typed data here, WDK signs it in its worklet
-//          (`signTypedData`, allowed in wdk.config.js for this one domain;
+//          (`signTypedData`, for this one domain;
 //          `isErc20PaymentTypedData` is the guard every signing call goes
 //          through, because an EIP-712 signature over another domain could
 //          authorize spending, e.g. an ERC-20 permit)
@@ -26,6 +26,9 @@
 // on audited primitives (@noble/hashes keccak, @noble/secp256k1 recovery).
 // It is checked against the spec's own test vectors and against ethers in
 // src/wallet/__tests__/erc20PaymentProof.test.ts. Pure: no native imports.
+//
+// Unused for now; the Paykit payment method will reuse it, and must put `signTypedData` back in
+// wdk.config.js together with the guard.
 import { keccak_256 } from '@noble/hashes/sha3';
 import { Signature } from '@noble/secp256k1';
 
@@ -198,6 +201,3 @@ export function erc20PaymentSigner(typedData: Erc20PaymentTypedData, signature: 
     return undefined;
   }
 }
-
-/** keccak256("Transfer(address,address,uint256)"): topic 0 of every ERC-20 Transfer log. */
-export const ERC20_TRANSFER_TOPIC = bytesToHex(keccak(utf8('Transfer(address,address,uint256)')));

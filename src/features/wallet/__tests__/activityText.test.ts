@@ -1,6 +1,6 @@
-import { withEvmChain } from '../../../config/__tests__/withEnv';
+import { withBtcChain, withEvmChain } from '../../../config/__tests__/withEnv';
 import type { ActivityItem } from '../../../wallet';
-import { activityPersonHint, activityStatusWords, activityTitle, faucetMintSource, isFaucetMint } from '../activity/activityText';
+import { activityStatusWords, activityTitle, faucetMintSource, isFaucetMint, networkName } from '../activity/activityText';
 
 const base: ActivityItem = {
   id: 'ethereum:0x1:usdt:0',
@@ -12,6 +12,8 @@ const base: ActivityItem = {
   status: 'confirmed',
   accountIndex: 0,
 };
+
+const btcItem: ActivityItem = { ...base, chain: 'bitcoin', asset: 'btc' };
 
 describe('activity words', () => {
   it('recognises faucet mints, local or indexed', () => {
@@ -26,29 +28,15 @@ describe('activity words', () => {
     expect(faucetMintSource({ ...base, counterpartyAddress: '0x83A881Ddad0F675A3d57d306F3F4E6b352b95CD0' })).toBeUndefined();
   });
 
-  it('names sends, receipts and collects', () => {
+  it('names sends and receipts', () => {
     expect(activityTitle({ ...base, counterpartyAddress: '0xabc' })).toBe('Received');
     expect(activityTitle({ ...base, direction: 'out' })).toBe('Sent');
-    expect(activityTitle({ ...base, chain: 'bitcoin', asset: 'btc', direction: 'out', accountIndex: 2 })).toBe('Moved to main account');
   });
 
   it('describes status', () => {
     expect(activityStatusWords({ ...base, status: 'pending' })).toBe('Pending');
     expect(activityStatusWords(base)).toBe('Confirmed');
     expect(activityStatusWords({ ...base, status: 'failed' })).toBe('Failed');
-  });
-
-  it('says which of their addresses a payment went to, truthfully per asset', () => {
-    const btcOut: ActivityItem = { ...base, chain: 'bitcoin', asset: 'btc', direction: 'out' };
-    expect(activityPersonHint(btcOut, 'you-paid', false)).toBe('Paid to a Bitcoin address they shared only with you');
-    // USD₮ goes to the one Ethereum address everyone pays: never "only with you".
-    expect(activityPersonHint({ ...base, direction: 'out' }, 'you-paid', false)).toBe('Paid to their Ethereum address, the same one everyone pays');
-    expect(activityPersonHint({ ...btcOut, direction: 'in', accountIndex: 1 }, 'paid-you', false)).toBe('Paid to the private address you gave them');
-    // A request payment we made: the request section says what it paid.
-    expect(activityPersonHint(btcOut, 'you-paid', true)).toBeUndefined();
-    // A request payment into our contact account still says it reached the private address.
-    expect(activityPersonHint({ ...btcOut, direction: 'in', accountIndex: 1 }, 'paid-you', true)).toBe('Paid to the private address you gave them');
-    expect(activityPersonHint({ ...btcOut, movedFromAccount: 1, direction: 'in' }, 'moved', false)).toBeUndefined();
   });
 });
 
@@ -64,7 +52,22 @@ describe('activity words on the local Arbitrum fork', () => {
     expect(text.faucetMintSource({ ...base, counterpartyAddress: ZERO })).toBeUndefined();
   });
 
-  it('names the fork as the network', () => {
-    expect(fork().networkName(base)).toBe('Arbitrum (local fork)');
+  it('names the fork as the network, and Bitcoin is unchanged', () => {
+    const text = fork();
+    expect(text.networkName(base)).toBe('Arbitrum (local fork)');
+    expect(text.networkName(btcItem)).toBe('Bitcoin (Mutinynet)');
+  });
+});
+
+describe('the network an item names', () => {
+  it('says Mutinynet and Sepolia in a default build', () => {
+    expect(networkName(btcItem)).toBe('Bitcoin (Mutinynet)');
+    expect(networkName(base)).toBe('Ethereum (Sepolia)');
+  });
+
+  it("says Bitkit's regtest in a regtest build, and Sepolia is unchanged", () => {
+    const regtest = withBtcChain('bitkit-regtest', () => jest.requireActual<typeof import('../activity/activityText')>('../activity/activityText'));
+    expect(regtest.networkName(btcItem)).toBe('Bitcoin (Bitkit regtest)');
+    expect(regtest.networkName(base)).toBe('Ethereum (Sepolia)');
   });
 });

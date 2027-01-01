@@ -1,8 +1,8 @@
 // Small text helpers for the UI. Pure functions, unit tested.
 
 /**
- * Shorten long strings people compare by their ends (pubkys, addresses,
- * hashes): "pubky8pin…435ewo". Keeps the whole string if it is short enough.
+ * Shorten long strings people compare by their ends (addresses,
+ * hashes): "tb1qw508d6…xpjzsx". Keeps the whole string if it is short enough.
  */
 export function middleEllipsis(text: string, head = 10, tail = 6): string {
   if (text.length <= head + tail + 1) return text;

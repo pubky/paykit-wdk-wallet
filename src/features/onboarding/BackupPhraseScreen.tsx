@@ -1,6 +1,5 @@
 // Onboarding, after "Create a new wallet": write the new recovery phrase
-// down before going on. It is the only backup of the wallet and of the
-// Pubky identity it creates.
+// down before going on. It is the only backup of the wallet.
 //
 // The words appear only after a tap (someone may be looking), and are
 // dropped when the app leaves the foreground (useForegroundSecret). They are
@@ -38,7 +37,7 @@ export function BackupPhraseScreen({ navigation }: OnboardingScreenProps<'Backup
           label="I wrote it down"
           onPress={() => {
             setWords(undefined);
-            navigation.navigate('InviteCode');
+            navigation.navigate('Ready');
           }}
           disabled={!seen}
           testID="backup-done"
@@ -47,8 +46,8 @@ export function BackupPhraseScreen({ navigation }: OnboardingScreenProps<'Backup
     >
       <View style={styles.body}>
         <Text color="graphite">
-          These words are the only way to get this wallet and your Pubky identity back. Write them down on paper, in order, and
-          keep them somewhere safe. Anyone who has them can take both.
+          These words are the only way to get this wallet back. Write them down on paper, in order, and keep them somewhere safe.
+          Anyone who has them can take it.
         </Text>
         {words ? (
           <RecoveryWords words={words} testID="backup-words" />

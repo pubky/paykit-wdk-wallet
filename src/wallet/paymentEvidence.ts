@@ -3,7 +3,7 @@
 // A payee that receives a Paykit payment proof does not trust it: it looks
 // the transaction up itself. These pure parsers turn what WDK returns over
 // its RPC bridge (JSON, bigints as strings) into small facts the
-// verification rules in src/paykit/paymentProofs.ts can check:
+// verification rules can check:
 //
 //   Bitcoin   WDK's `getTransfers` on the account that received the money
 //             (each contact pays us at their own Bitcoin account). Rows for
@@ -17,9 +17,18 @@
 // The payer uses the same parsers to know when its own payment settled
 // and, for USD₮, which receipt log is its Transfer (the proof names it).
 // No native imports; unit tested.
+//
+// For now only useActivity reads it (evmTransactionFrom, sendOutcomeOf);
+// the Paykit payment method will reuse the rest.
 import type { ActivityItem } from './activity';
-import { ERC20_TRANSFER_TOPIC } from './erc20PaymentProof';
+import { parseBaseUnits } from './amounts';
 import { isEvmHash32 } from './txid';
+
+/**
+ * keccak256("Transfer(address,address,uint256)"): topic 0 of every ERC-20
+ * Transfer log. Written out so that Activity does not load the hashing code.
+ */
+export const ERC20_TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 
 /** What one Bitcoin account received in one transaction. */
 export type BtcReceipt = {
@@ -74,10 +83,12 @@ export type EvmTransaction =
   | { state: 'unknown' }
   | { state: 'pending' }
   | { state: 'dropped' }
-  | { state: 'failed'; confirmations: number }
+  | { state: 'failed'; confirmations: number; /** As for 'succeeded': a reverted transaction pays too. */ fee?: bigint }
   | {
       state: 'succeeded';
       confirmations: number;
+      /** The exact network fee paid, in wei, if WDK reported it. */
+      fee?: bigint;
       logs: EvmLog[];
       /** The receipt's `blockHash` (lowercase), to read the block's time by. */
       blockHash?: string;
@@ -95,19 +106,22 @@ export function evmTransactionFrom(result: unknown): EvmTransaction {
     finality?: unknown;
     success?: unknown;
     confirmations?: unknown;
+    fee?: unknown;
     receipt?: { logs?: unknown; status?: unknown; blockHash?: unknown } | null;
   } | null;
   if (!tx || typeof tx !== 'object') return { state: 'unknown' };
   if (tx.finality === 'dropped') return { state: 'dropped' };
   if (tx.finality === 'pending' || !tx.receipt) return { state: 'pending' };
   const confirmations = typeof tx.confirmations === 'number' ? tx.confirmations : 1;
+  const fee = parseBaseUnits(String(tx.fee));
   const success = tx.success === true || tx.receipt.status === 1 || tx.receipt.status === '1';
-  if (!success) return { state: 'failed', confirmations };
+  if (!success) return { state: 'failed', confirmations, fee };
   const logs = Array.isArray(tx.receipt.logs) ? tx.receipt.logs : [];
   const blockHash = tx.receipt.blockHash;
   return {
     state: 'succeeded',
     confirmations,
+    fee,
     blockHash: isEvmHash32(blockHash) ? blockHash.toLowerCase() : undefined,
     logs: logs.map((log: { address?: unknown; topics?: unknown; data?: unknown }) => ({
       address: typeof log?.address === 'string' ? log.address : '',

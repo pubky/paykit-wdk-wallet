@@ -11,7 +11,7 @@
 // Payment URIs (BIP-21 "bitcoin:", EIP-681 "ethereum:") are read here, once,
 // for every way an address gets in: typed or pasted into Send, a
 // paykitwdk://send?to=… link, or a scanned QR code
-// (src/features/people/scan/parseScannedCode.ts). An EIP-681 token transfer
+// (src/features/wallet/scan/parseScannedCode.ts). An EIP-681 token transfer
 // names the token contract first and the payee in `address=`; paying the
 // first address would send the tokens to the contract, where they are lost.
 import { BTC_CHAIN } from '../config/btcChain';
@@ -153,8 +153,12 @@ const BTC_MAINNET = /^(bc1[02-9ac-hj-np-z]{8,87}|[13][1-9A-HJ-NP-Za-km-z]{25,34}
  * with isPayableBtcAddress) is what this wallet pays.
  */
 const BTC_OTHER_TESTNET = /^([mn2][1-9A-HJ-NP-Za-km-z]{25,34}|(tb1|bcrt1)[02-9ac-hj-np-z]{8,87})$/i;
-/** A Pubky key: "pubky" + 52 z-base32 characters, or the bare 52 characters. */
-const PUBKY_KEY = /^(pubky)?[ybndrfg8ejkmcpqxot1uwisza345h769]{52}$/;
+/** A Pubky key: 52 z-base32 characters, bare or after "pubky" or "pk:". */
+const PUBKY_KEY = /^(pubky|pk:)?[ybndrfg8ejkmcpqxot1uwisza345h769]{52}$/;
+
+export function isPubkyKey(text: string): boolean {
+  return PUBKY_KEY.test(text.trim().toLowerCase());
+}
 
 /**
  * Is `text` an address this wallet can pay on `chain`? The message follows
@@ -174,7 +178,7 @@ export function checkRecipientAddress(text: string, chain: Chain): RecipientChec
   const address = payee.address;
   if (address === '') return { ok: false, reason: 'invalid', message: 'That payment code has no address in it.' };
 
-  if (PUBKY_KEY.test(address.toLowerCase())) {
+  if (isPubkyKey(address)) {
     return { ok: false, reason: 'pubky', message: 'That is a Pubky key, not an address. Paste a wallet address.' };
   }
 

@@ -1,6 +1,6 @@
 // Keep a secret out of screenshots, screen recordings and the app switcher
-// while it is on screen (the recovery phrase, a phrase being typed in, a
-// backup about to be copied).
+// while it is on screen (the recovery phrase, a phrase being
+// typed in).
 //
 // expo-screen-capture does the native part:
 // - Android: FLAG_SECURE on the window. Screenshots and recordings come out

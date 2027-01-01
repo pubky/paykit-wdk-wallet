@@ -1,14 +1,10 @@
-// Onboarding 2/5: create a new wallet, restore one from a phrase, or keep the
+// Onboarding, second step: create a new wallet, restore one from a phrase, or keep the
 // wallet already on this device.
 //
 // A wallet can already be here for two reasons: an onboarding that was not
 // finished, or an earlier install of this app (iOS keeps Keychain items, so
 // WDK's seed survives an uninstall). It may hold funds either way, so
 // replacing it asks first.
-//
-// Replacing also deletes the saved Pubky session secret: it is a live
-// credential for the old identity. The old identity's encrypted Paykit files
-// stay (keyed by its pubky), so restoring that phrase later keeps its links.
 //
 // Dev builds can restore the git-ignored demo phrase (src/config/demo.ts)
 // without it ever being put on screen.
@@ -28,18 +24,15 @@ import { Alert, Pressable, StyleSheet, View } from 'react-native';
 
 import { demoPrefill } from '../../config/demo';
 import type { OnboardingScreenProps } from '../../navigation/types';
-import { clearSessionSecret } from '../../paykit';
-import { setWalletOrigin } from '../../settings/appSettings';
 import { Button, Divider, Input, Screen, Text, space, useScreenCaptureBlock } from '../../ui';
-import { normalizeMnemonic, useWalletLifecycle } from '../../wallet';
+import { normalizeMnemonic, recoveryPhraseProblem, useWalletLifecycle } from '../../wallet';
 import { RecoveryPhraseSection } from '../you/RecoveryPhraseSection';
 
 /** "7 of 12 words", or a hint when the words do not form a phrase. */
-function phraseHint(text: string, valid: boolean): string | undefined {
+function phraseHint(text: string): string | undefined {
   const count = normalizeMnemonic(text).split(' ').filter(Boolean).length;
   if (count === 0) return undefined;
-  if (valid) return `${count} words. Looks right.`;
-  if (count === 12 || count === 24) return 'These words do not form a valid phrase. Check the spelling and the order.';
+  if (count === 12 || count === 24) return recoveryPhraseProblem(text) ?? `${count} words. Looks right.`;
   return `${count} of ${count > 12 ? 24 : 12} words`;
 }
 
@@ -88,7 +81,6 @@ export function CreateOrRestoreScreen({ navigation }: OnboardingScreenProps<'Cre
     setError(undefined);
     try {
       await wallet.createWallet();
-      setWalletOrigin('created');
       navigation.navigate('BackupPhrase');
     } catch {
       setError("Couldn't create the wallet. Try again.");
@@ -103,9 +95,7 @@ export function CreateOrRestoreScreen({ navigation }: OnboardingScreenProps<'Cre
     setError(undefined);
     try {
       await wallet.restoreWallet(phrase);
-      setWalletOrigin('restored');
-      if (hasWallet) await clearSessionSecret();
-      navigation.navigate('InviteCode');
+      navigation.navigate('Ready');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Something went wrong.');
     } finally {
@@ -121,12 +111,12 @@ export function CreateOrRestoreScreen({ navigation }: OnboardingScreenProps<'Cre
             <Text color="graphite">
               This device already has a wallet, from an unfinished setup or an earlier install of this app.
             </Text>
-            <Button label="Continue with this wallet" onPress={() => navigation.navigate('InviteCode')} testID="continue-wallet" />
+            <Button label="Continue with this wallet" onPress={() => navigation.navigate('Ready')} testID="continue-wallet" />
             <RecoveryPhraseSection />
           </>
         ) : (
           <>
-            <Text color="graphite">One recovery phrase holds your Bitcoin and Ethereum keys and your Pubky identity.</Text>
+            <Text color="graphite">One recovery phrase holds your Bitcoin and Ethereum keys.</Text>
             <Button
               label="Create a new wallet"
               onPress={onCreate}
@@ -158,7 +148,7 @@ export function CreateOrRestoreScreen({ navigation }: OnboardingScreenProps<'Cre
             secret
             error={error}
             hint={
-              [phraseHint(typedPhrase, wallet.isValidMnemonic(typedPhrase)), clipboardCleared ? 'Removed from the clipboard.' : undefined]
+              [phraseHint(typedPhrase), clipboardCleared ? 'Removed from the clipboard.' : undefined]
                 .filter(Boolean)
                 .join(' ') || undefined
             }
@@ -183,7 +173,7 @@ export function CreateOrRestoreScreen({ navigation }: OnboardingScreenProps<'Cre
           variant="secondary"
           onPress={onRestore}
           loading={busy === 'restore'}
-          disabled={busy !== null || !wallet.isValidMnemonic(phrase)}
+          disabled={busy !== null || recoveryPhraseProblem(phrase) !== undefined}
           testID="restore-wallet"
         />
       </View>

@@ -1,12 +1,13 @@
 // Expo config plugin: keep MMKV's files out of iCloud and Finder backups on iOS.
 //
 // react-native-mmkv stores its files in Documents/mmkv, and iOS backs up
-// Documents by default. This app's MMKV files hold the Paykit state (link
-// keys, requests, receipts) and the app's own records, encrypted with a key
-// in the Keychain that never leaves the device (WHEN_UNLOCKED_THIS_DEVICE_ONLY).
-// A backup copy could never be opened elsewhere, so it is only a stale
-// encrypted copy of private data sitting in the cloud. Restoring it onto a
-// new phone without its key would also leave files the app cannot read.
+// Documents by default. This app's MMKV files hold WDK's wallet list, with
+// its cached addresses and balances, and the app's own settings
+// (src/settings/appSettings.ts). Neither is a secret (the seed is in the
+// Keychain), but they are private: the settings are not encrypted, and WDK
+// derives its file's key from a fixed identifier, so a backup copy would be
+// readable. They also describe this device's wallet: restored onto a new
+// phone without its seed, they would list a wallet that is not there.
 //
 // So at every launch, before React Native starts, the app creates
 // Documents/mmkv if needed and sets NSURLIsExcludedFromBackupKey on it.

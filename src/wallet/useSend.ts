@@ -44,12 +44,25 @@ export type FeeQuote = {
   /** Base units of `feeAsset`. */
   fee: bigint;
   feeAsset: AssetId;
+  /** True for USD₮ and ETH: estimated gas × fee cap, so the network usually charges less. */
+  feeIsMaximum: boolean;
   /** BTC only: the sats/vB rate the fee was quoted at. Pass it on to send(). */
   feeRate?: bigint;
 };
 
-/** `explorerUrl` is undefined where the network has no explorer (the local Arbitrum fork). */
-export type SendResult = { hash: string; fee?: bigint; explorerUrl?: string };
+export type SendResult = {
+  hash: string;
+  fee?: bigint;
+  /**
+   * True for USD₮ and ETH: WDK returns the most the signed transaction can
+   * cost (gas limit × fee cap). The network usually charges less. The
+   * exact fee is known once the transaction is mined: useActivity reads it
+   * from the receipt, or an indexer reports it.
+   */
+  feeIsMaximum: boolean;
+  /** Undefined where the network has no explorer (the local Arbitrum fork). */
+  explorerUrl?: string;
+};
 
 const WDK_ASSETS: Record<AssetId, IAsset> = { btc: BTC, usdt: USDT, eth: ETH };
 
@@ -95,7 +108,7 @@ export function useSend() {
           });
           const fee = parseBaseUnits(String(result?.fee));
           if (fee === undefined) throw new Error('Could not estimate the network fee.');
-          return { fee, feeAsset: 'btc', feeRate };
+          return { fee, feeAsset: 'btc', feeIsMaximum: false, feeRate };
         }
       }
       const result = await accountFor(request.asset).estimateFee({
@@ -105,7 +118,7 @@ export function useSend() {
       });
       const fee = parseBaseUnits(String(result.fee));
       if (!result.success || fee === undefined) throw new Error(result.error ?? 'Could not estimate the network fee.');
-      return { fee, feeAsset: feeAssetFor(request.asset) };
+      return { fee, feeAsset: feeAssetFor(request.asset), feeIsMaximum: ASSETS[request.asset].chain === 'ethereum' };
     },
     [accountFor, btcAccount],
   );
@@ -139,6 +152,7 @@ export function useSend() {
       }
       if (!result.success || !result.hash) throw new Error(result.error ?? 'The transaction was not sent.');
       const fee = parseBaseUnits(String(result.fee));
+      const feeIsMaximum = chain === 'ethereum';
       recordSentTransaction({
         id: `${chain}:${result.hash}:local:${request.asset}`,
         chain,
@@ -146,13 +160,14 @@ export function useSend() {
         direction: 'out',
         amount: request.amount,
         fee,
+        feeIsMaximum,
         hash: result.hash,
         counterpartyAddress: to,
         timestamp: Date.now(),
         status: 'pending',
         accountIndex: 0,
       });
-      return { hash: result.hash, fee, explorerUrl: transactionUrl(chain, result.hash) };
+      return { hash: result.hash, fee, feeIsMaximum, explorerUrl: transactionUrl(chain, result.hash) };
     },
     [accountFor, btcAccount],
   );

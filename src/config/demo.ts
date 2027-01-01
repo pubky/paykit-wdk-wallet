@@ -1,10 +1,10 @@
 // Dev-only prefill for the simulator identities.
 //
 // `npm run demo-env` writes the git-ignored demo.local.ts from .env.demo.
-// It holds a mnemonic and a single-use signup code per platform, plus one
-// identity for Bitkit's regtest (docs/BITKIT-DEMO.md), so it must
-// never be committed, logged, shown on screen or shipped in a release bundle. When the file is missing
-// (a fresh clone), the app simply has no prefill.
+// It holds a mnemonic per platform, plus one for Bitkit's regtest
+// (docs/BITKIT-DEMO.md), so it must never be committed, logged, shown on
+// screen or shipped in a release bundle. When the file is missing (a fresh
+// clone), the app simply has no prefill.
 import { Platform } from 'react-native';
 
 import { BTC_CHAIN, type BtcChainId } from './btcChain';
@@ -12,9 +12,6 @@ import { EVM_CHAIN, type EvmChainId } from './evmChain';
 
 export type DemoPrefill = {
   mnemonic?: string;
-  signupCode?: string;
-  /** The other simulator's pubky (public), to prefill the peer field. */
-  peerPubky?: string;
 };
 
 export type DemoLocal = { ios?: DemoPrefill; android?: DemoPrefill; bitkitRegtest?: DemoPrefill };
@@ -40,15 +37,12 @@ function loadDemoLocal(): DemoLocal {
 
 const local = loadDemoLocal();
 
-// The demo identities run on Sepolia, so any other EVM mode gets no
-// prefill: restoring one there would publish its usdt-arbitrum-address
-// and remove usdt-sepolia-address from that shared identity
+// The demo identities run on Sepolia, so any other EVM mode gets no prefill
 // (docs/BITKIT-USDT-FORK.md).
 // A regtest build on iOS uses the regtest identity: its wallet holds
-// regtest coins and pairs with Bitkit, which the demo runs on iOS
-// (docs/BITKIT-DEMO.md), not with the other simulator. A regtest build on
-// Android gets no prefill: the same identity on two devices at once would
-// diverge its contact links, ledger and Allowances.
+// regtest coins, and the Bitkit demo runs on iOS (docs/BITKIT-DEMO.md). A
+// regtest build on Android gets no prefill, so one identity never runs on
+// two devices at once.
 export function choosePrefill(demoLocal: DemoLocal, os: string, btcChain: BtcChainId, evmChain: EvmChainId): DemoPrefill | undefined {
   if (evmChain !== 'sepolia') return undefined;
   if (btcChain === 'bitkit-regtest') return os === 'ios' ? demoLocal.bitkitRegtest : undefined;

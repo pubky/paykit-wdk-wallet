@@ -40,19 +40,15 @@
             "buildArchs": [
               "arm64-v8a"
             ]
-          },
-          "ios": {
-            "deploymentTarget": "15.1"
           }
         }
       ],
-      "./plugins/withPaykitSimulatorArchs",
       "./plugins/withMmkvBackupExclusion",
       "expo-font",
       [
         "expo-camera",
         {
-          "cameraPermission": "Scan a pay-me code, a contact link or a payment address. The camera only reads QR codes; nothing is recorded.",
+          "cameraPermission": "Scan a payment address. The camera only reads QR codes; nothing is recorded.",
           "microphonePermission": false,
           "recordAudioAndroid": false
         }
@@ -60,8 +56,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Choose a profile photo, or a photo of a pay-me code to scan.",
-          "cameraPermission": "Scan a pay-me code, a contact link or a payment address. The camera only reads QR codes; nothing is recorded.",
+          "photosPermission": "Choose a photo of a payment address QR code to scan.",
+          "cameraPermission": "Scan a payment address. The camera only reads QR codes; nothing is recorded.",
           "microphonePermission": false
         }
       ]

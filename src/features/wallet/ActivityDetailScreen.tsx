@@ -7,24 +7,13 @@
 // records). BTC transfers from WDK carry only a block height, so for a
 // confirmed BTC item the block time is read from the network's esplora API
 // (Mutinynet's or Bitkit regtest's, src/config/btcChain.ts).
-//
-// When the transaction involves a contact (activity/activityPeople.ts), the
-// title and the From / To row name them, and a receive on their own
-// Bitcoin account says it came to the private address you gave them.
-//
-// A transaction that paid a payment request links to that request and says
-// where its receipt is (activity/ActivityPaykitLinks.tsx, below the details).
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import type { RootScreenProps } from '../../navigation/types';
 import { AssetAmount, Chip, DetailRow, ExplorerButton, Divider, EmptyState, KeyText, PushedScreen, Text, formatDateTime, relativeTime, space } from '../../ui';
-import { fetchBtcTransactionStatus, formatFee, transactionUrl, useActivity, type ActivityItem } from '../../wallet';
-import { ActivityPaykitLinks, useRequestLinkFor } from './activity/ActivityPaykitLinks';
-import { activityPersonHint, activityStatusWords, activityTitleWithPerson, faucetMintSource, networkName } from './activity/activityText';
-import { useActivityPeople } from './activity/useActivityPeople';
-import { PersonSeal } from '../people/PersonSeal';
-import { usePersonName } from '../people/usePersonName';
+import { feeAssetFor, fetchBtcTransactionStatus, formatFee, sentFeeLabel, transactionUrl, useActivity, type ActivityItem } from '../../wallet';
+import { activityStatusWords, activityTitle, faucetMintSource, networkName } from './activity/activityText';
 
 /** Block time for a confirmed BTC item (WDK only reports the height). */
 function useBtcBlockTime(item: ActivityItem | undefined): number | undefined {
@@ -47,9 +36,6 @@ export function ActivityDetailScreen({ navigation, route }: RootScreenProps<'Act
   const activity = useActivity();
   const item = activity.items.find((candidate) => candidate.id === route.params.activityId);
   const blockTime = useBtcBlockTime(item);
-  const person = useActivityPeople()(item ?? EMPTY_ITEM);
-  const requestLink = useRequestLinkFor(item ?? EMPTY_ITEM);
-  const { name } = usePersonName(person?.publicKey);
   const back = () => navigation.goBack();
 
   if (!item) {
@@ -65,37 +51,20 @@ export function ActivityDetailScreen({ navigation, route }: RootScreenProps<'Act
   }
 
   const time = item.timestamp ?? blockTime;
-  // Under a person row that already says To or From, the address row is just their address.
-  const counterpartyLabel = person ? 'Address' : item.direction === 'in' ? 'From' : 'To';
-  const feeAsset = item.chain === 'bitcoin' ? 'btc' : 'eth';
+  const counterpartyLabel = item.direction === 'in' ? 'From' : 'To';
+  const feeAsset = feeAssetFor(item.asset);
   // None on the local Arbitrum fork: it has no explorer.
   const explorerUrl = transactionUrl(item.chain, item.hash);
   const faucetSource = faucetMintSource(item);
 
   return (
-    <PushedScreen title={activityTitleWithPerson(item, person ? { role: person.role, name } : undefined)} onBack={back} testID="activity-detail">
+    <PushedScreen title={activityTitle(item)} onBack={back} testID="activity-detail">
       <View style={styles.headline}>
         <AssetAmount value={item.direction === 'in' ? item.amount : -item.amount} asset={item.asset} size="hero" signed />
         <Chip label={activityStatusWords(item)} tone={item.status === 'failed' ? 'alert' : 'neutral'} />
       </View>
 
       <View style={styles.details}>
-        {person ? (
-          <>
-            <DetailRow
-              label={person.role === 'you-paid' ? 'To' : person.role === 'moved' ? 'From the account of' : 'From'}
-              value={
-                <View style={styles.person}>
-                  <PersonSeal pubky={person.publicKey} size={28} />
-                  <Text variant="bodyStrong">{name}</Text>
-                </View>
-              }
-              hint={activityPersonHint(item, person.role, requestLink !== undefined)}
-              testID="activity-person"
-            />
-            <Divider />
-          </>
-        ) : null}
         {faucetSource ? (
           <>
             <DetailRow label="From" value={faucetSource} />
@@ -106,10 +75,8 @@ export function ActivityDetailScreen({ navigation, route }: RootScreenProps<'Act
             <DetailRow label={counterpartyLabel} value={<KeyText value={item.counterpartyAddress} full small testID="activity-counterparty" />} />
             <Divider />
           </>
-        ) : person ? null : (
-          // A Bitcoin receive has no "from" address (its inputs aren't one
-          // address). Under a person row that already says who, it would
-          // only read as something missing.
+        ) : (
+          // A Bitcoin receive has no "from" address (its inputs aren't one address).
           <>
             <DetailRow label={counterpartyLabel} value="Not reported by the network" />
             <Divider />
@@ -117,7 +84,7 @@ export function ActivityDetailScreen({ navigation, route }: RootScreenProps<'Act
         )}
         {item.fee !== undefined ? (
           <>
-            <DetailRow label="Network fee" value={formatFee(item.fee, feeAsset)} />
+            <DetailRow label={sentFeeLabel(item.feeIsMaximum)} value={formatFee(item.fee, feeAsset)} />
             <Divider />
           </>
         ) : null}
@@ -127,26 +94,17 @@ export function ActivityDetailScreen({ navigation, route }: RootScreenProps<'Act
           hint={time !== undefined ? relativeTime(time) : item.blockHeight ? `Block ${item.blockHeight.toLocaleString('en-US')}` : undefined}
         />
         <Divider />
-        <DetailRow label="Network" value={networkName(item)} hint={item.accountIndex > 0 ? `Contact account ${item.accountIndex}` : undefined} />
+        <DetailRow label="Network" value={networkName(item)} />
         <Divider />
         <DetailRow label="Transaction" value={<KeyText value={item.hash} small />} />
       </View>
-
-      <ActivityPaykitLinks
-        item={item}
-        onOpenRequest={(link) => navigation.navigate('RequestDetail', { counterparty: link.counterparty, requestId: link.requestId })}
-      />
 
       <ExplorerButton url={explorerUrl} style={styles.explorer} />
     </PushedScreen>
   );
 }
 
-/** Hooks run before the "not found" early return; this stands in for a missing item. */
-const EMPTY_ITEM: ActivityItem = { id: '', chain: 'bitcoin', asset: 'btc', direction: 'in', amount: 0n, hash: '', status: 'pending', accountIndex: 0 };
-
 const styles = StyleSheet.create({
-  person: { flexDirection: 'row', alignItems: 'center', gap: space.s },
   headline: { gap: space.m, alignItems: 'flex-start', marginBottom: space.xl },
   details: { marginBottom: space.xl },
   explorer: { marginBottom: space.xl },

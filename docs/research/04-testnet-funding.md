@@ -1,5 +1,7 @@
 # 04 — Getting testnet funds into the demo wallets
 
+> **Historical record (October 2026).** Limits, file paths and plans below are from that time and are not kept up to date; for the current steps see "Funding" in the [README](../../README.md).
+
 Research date: 2026-10-26. Scope: how the two demo wallets (iOS simulator and Android emulator) get
 testnet funds with as little human effort as possible, for each chain that WDK supports. Statements
 marked **verified** were checked live from this Mac on the research date. Statements marked

@@ -5,14 +5,12 @@ const expoConfig = require('eslint-config-expo/flat');
 module.exports = defineConfig([
   expoConfig,
   {
-    ignores: ['ios/*', 'android/*', 'dist/*', '.expo/*', '.wdk/*', '.wdk-bundle/*', '.paykit-build/*', 'vendor/*'],
+    ignores: ['ios/*', 'android/*', 'dist/*', '.expo/*', '.wdk/*', '.wdk-bundle/*'],
   },
   {
     rules: {
-      // Logs end up in device logs and screenshots. Paykit records are not
-      // redacted in JS, and secrets (mnemonic, session secret, signup code)
-      // must never be printed. Use the Paykit event log (src/paykit/eventLog.ts)
-      // for developer diagnostics instead of console.log.
+      // Logs end up in device logs and screenshots, and secrets (the
+      // mnemonic above all) must never be printed.
       'no-console': ['error', { allow: ['warn', 'error'] }],
     },
   },

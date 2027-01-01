@@ -64,12 +64,13 @@ export type BtcChainProfile = {
   /** Block explorer base: `/tx/<txid>` and `/address/<address>`. */
   readonly explorer: string;
   readonly funding: BtcFunding;
-  /** The Paykit endpoint id for our P2WPKH address (src/config/paykit.ts ENDPOINT_BTC). */
+  /** The Paykit endpoint id for our P2WPKH address; unused until Paykit is back. */
   readonly endpointId: BtcEndpointId;
   /** Bech32 human-readable part plus separator: the only addresses this wallet pays. */
   readonly bech32Prefix: string;
   /**
-   * The Bitcoin payment proof this wallet sends (src/paykit/paymentProofs.ts).
+   * The Bitcoin payment proof this wallet sends; unused
+   * until Paykit is back.
    * Our own format names Mutinynet, so only a 'paykit-wdk' build also reads
    * it; every build reads Bitkit's.
    */

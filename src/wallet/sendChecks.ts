@@ -74,6 +74,11 @@ export function formatFee(fee: bigint, asset: AssetId): string {
   return text;
 }
 
+/** The label for a quoted or sent transaction's fee: a maximum is never shown as the fee paid. */
+export function sentFeeLabel(feeIsMaximum: boolean | undefined): string {
+  return feeIsMaximum ? 'Maximum network fee' : 'Network fee';
+}
+
 /**
  * Turn an error from WDK (thrown in its worklet, carried over RPC as a
  * message) into words for the Send screen. The raw message is matched,
@@ -85,7 +90,7 @@ export function sendErrorMessage(error: unknown, asset: AssetId): string {
 }
 
 /**
- * Why a send (or a faucet mint, or a collect) failed, and whether it may
+ * Why a send (or a faucet mint) failed, and whether it may
  * have gone out anyway.
  *
  *   'not-sent'  WDK refused before broadcasting (dust, balance, checksum,

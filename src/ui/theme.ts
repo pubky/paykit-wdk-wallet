@@ -16,7 +16,7 @@ export const colors = {
   graphite: '#5D6778',
   /** Dividers and input outlines. */
   rule: '#D5DBE3',
-  /** Identity and Paykit: seals, link states, "private" markers, focus rings. */
+  /** The accent: actions written as text, focus rings, and seals. */
   seal: '#3D3BBF',
   /** A light tint of Seal for the seal's second tile tone. */
   sealTint: '#C9C8F0',
@@ -91,7 +91,7 @@ export const fonts = {
 export const typography = {
   /** The amount on a money screen. */
   amount: { fontFamily: fonts.display, fontSize: 44, lineHeight: 50, letterSpacing: -1.2 },
-  /** Screen titles and a contact's name on their page. */
+  /** Screen titles. */
   title: { fontFamily: fonts.display, fontSize: 30, lineHeight: 36, letterSpacing: -0.6 },
   /** Section headings and row amounts. */
   heading: { fontFamily: fonts.display, fontSize: 22, lineHeight: 28, letterSpacing: -0.3 },

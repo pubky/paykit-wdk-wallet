@@ -2,8 +2,8 @@
 // fill it.
 //
 // Where history comes from:
-// - BTC: WDK's BTC account has `getTransfers`, which reads Electrum. One call
-//   per account index (account 0 plus each contact's account).
+// - BTC: WDK's BTC account has `getTransfers`, which reads Electrum
+//   for the account it is asked about (this wallet uses account 0).
 // - EVM: WDK's EVM account has no history call. We read the keyless
 //   Blockscout API for the build's EVM chain, where there is one
 //   (src/config/evmChain.ts; ETH transactions and USD₮ token transfers),
@@ -29,6 +29,8 @@ export type ActivityItem = {
   amount: bigint;
   /** Network fee in the chain's native asset, when known (outgoing only). */
   fee?: bigint;
+  /** True when `fee` is the most the transaction can cost, not what it paid (see SendResult). */
+  feeIsMaximum?: boolean;
   hash: string;
   /** The other side's address, when known. */
   counterpartyAddress?: string;
@@ -37,13 +39,8 @@ export type ActivityItem = {
   /** BTC block height (0 while unconfirmed). Used to order BTC items. */
   blockHeight?: number;
   status: ActivityStatus;
-  /** WDK account index that sent or received it. */
+  /** WDK account index that sent or received it. Always 0 for now; payment requests will reuse it. */
   accountIndex: number;
-  /**
-   * Set on an account-0 receive that is really a move from one of our own
-   * contact accounts ("Collect"); see collapseInternalMoves.
-   */
-  movedFromAccount?: number;
 };
 
 /** The shape WDK's BTC `getTransfers` returns, after HRPC turned bigints into strings. */
@@ -210,10 +207,11 @@ export function mergeActivity(sources: ActivityItem[][], localSends: ActivityIte
     indexed.add(key);
     const sent = local.get(key);
     if (!sent) continue;
+    const useSentFee = item.fee === undefined && item.direction === 'out';
     byId.set(id, {
       ...item,
       timestamp: item.timestamp ?? sent.timestamp,
-      fee: item.fee ?? (item.direction === 'out' ? sent.fee : undefined),
+      ...(useSentFee ? { fee: sent.fee, feeIsMaximum: sent.feeIsMaximum } : {}),
     });
   }
   for (const item of localSends) {
@@ -240,28 +238,6 @@ export function withBlockTimes(items: ActivityItem[], blockTimes: ReadonlyMap<st
 export function missingBlockTimes(items: ActivityItem[], blockTimes: ReadonlyMap<string, number>): string[] {
   const hashes = items.filter((item) => item.chain === 'bitcoin' && item.status === 'confirmed' && !blockTimes.has(item.hash)).map((item) => item.hash);
   return [...new Set(hashes)];
-}
-
-/**
- * A Collect is one transaction seen twice: an 'out' from a contact account
- * and an 'in' to account 0. Show it once, as the account-0 receive marked
- * with the account it came from. A contact-account 'out' whose receive is
- * not listed yet stays as it is ("Moved to main account").
- */
-export function collapseInternalMoves(items: ActivityItem[]): ActivityItem[] {
-  const movesOut = new Map<string, number>();
-  for (const item of items) {
-    if (item.chain === 'bitcoin' && item.direction === 'out' && item.accountIndex > 0) movesOut.set(item.hash, item.accountIndex);
-  }
-  const received = new Set(
-    items.filter((item) => item.chain === 'bitcoin' && item.direction === 'in' && item.accountIndex === 0 && movesOut.has(item.hash)).map((i) => i.hash),
-  );
-  if (received.size === 0) return items;
-  return items
-    .filter((item) => !(item.direction === 'out' && item.accountIndex > 0 && received.has(item.hash)))
-    .map((item) =>
-      item.direction === 'in' && item.accountIndex === 0 && received.has(item.hash) ? { ...item, movedFromAccount: movesOut.get(item.hash) } : item,
-    );
 }
 
 /**

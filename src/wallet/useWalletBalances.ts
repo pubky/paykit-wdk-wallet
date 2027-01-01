@@ -14,18 +14,16 @@
 // and the EVM RPC drop a request now and then, and the next poll usually
 // works.
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useBalancesForWallets, useBalancesForWallet } from '@tetherto/wdk-react-native-core';
+import { useBalancesForWallet } from '@tetherto/wdk-react-native-core';
 
 import { BALANCE_POLL_MS } from '../config/sync';
 import { BTC, ETH, USDT } from '../config/wdk';
 import { parseBaseUnits } from './amounts';
-import { isCollectable } from './collect';
 import { nextFailureStreak, NO_FAILURES, shouldReportFailure } from './failureStreak';
 import { useAppActive } from './useAppActive';
 import { ASSETS, type AssetId } from './assets';
 
 const SPENDING_ASSETS = [BTC, USDT, ETH];
-const BTC_ONLY = [BTC];
 
 const WDK_ASSET_IDS: Record<AssetId, string> = {
   btc: BTC.getId(),
@@ -76,6 +74,7 @@ export function useWalletBalances(options: { pollMs?: number } = {}): WalletBala
   const fetchedAt = Math.max(query.dataUpdatedAt, query.errorUpdatedAt);
   useEffect(() => {
     if (!fetchedAt) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- counts finished polls, so it must run once per fetch, not per render
     setStreak((current) => nextFailureStreak(current, !failed));
     setKept((current) => ({ ...current, ...fresh }));
   }, [fetchedAt, failed, fresh]);
@@ -96,30 +95,4 @@ export function useWalletBalances(options: { pollMs?: number } = {}): WalletBala
     updatedAt: query.dataUpdatedAt || undefined,
     refresh,
   };
-}
-
-export type ContactBtcBalance = { accountIndex: number; sats?: bigint };
-
-/**
- * BTC sitting in contacts' accounts: money received privately, not yet
- * collected to account 0. The Wallet tab shows it as "from contacts".
- */
-export function useContactBtcBalances(accountIndices: number[], options: { pollMs?: number } = {}) {
-  const active = useAppActive();
-  const query = useBalancesForWallets(accountIndices, BTC_ONLY, {
-    refetchInterval: active ? (options.pollMs ?? BALANCE_POLL_MS) : false,
-    enabled: accountIndices.length > 0,
-  });
-  const balances: ContactBtcBalance[] = useMemo(
-    () =>
-      accountIndices.map((accountIndex) => {
-        const entry = query.data?.find((item) => item.accountIndex === accountIndex);
-        return { accountIndex, sats: entry?.success ? parseBaseUnits(entry.balance) : undefined };
-      }),
-    [accountIndices, query.data],
-  );
-  // Only what Collect can actually move: a few hundred sats can be too
-  // little (./collect.ts), so dust is left out of the Wallet tab's total.
-  const collectable = balances.reduce((sum, b) => sum + (isCollectable(b.sats) ? (b.sats ?? 0n) : 0n), 0n);
-  return { balances, collectable, isRefreshing: query.isFetching, refresh: query.refetch };
 }

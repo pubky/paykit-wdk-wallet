@@ -1,5 +1,7 @@
 # 03 — Tether WDK: architecture, React Native path, and testnet chain choice
 
+> **Historical record (October 2026).** Versions, file paths and plans below are from that time and are not kept up to date; for the current state see [ARCHITECTURE.md](../ARCHITECTURE.md).
+
 Research date: 2026-10-26. Sources: npm registry, shallow clones of `tetherto/*` repos (read-only, under the session scratchpad `wdk/repos/`), unpacked npm tarballs (`wdk/tar/`), the docs source repo `tetherto/wdk-docs` (rendered at <https://docs.wdk.tether.io>), and live read-only probes of public testnet endpoints. Anything not checked against code or a live endpoint is marked **(unverified)**.
 
 ## TL;DR

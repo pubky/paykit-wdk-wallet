@@ -1,4 +1,4 @@
-// A QR code in Ink on Sheet, for addresses and the "pay-me code" (a pubky).
+// A QR code in Ink on Sheet, for receive addresses.
 // Simulators cannot scan each other's screens; copy/paste and deep links
 // are the working paths there, the QR is for real devices.
 import QRCode from 'react-native-qrcode-svg';

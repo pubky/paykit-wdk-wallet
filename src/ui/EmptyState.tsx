@@ -1,5 +1,5 @@
 // What a screen shows when it has nothing to show: say so, and offer the
-// next action ("No requests yet. Ask a contact for money").
+// next action ("No activity yet. Receive some test funds").
 import { StyleSheet, View } from 'react-native';
 
 import { Button } from './Button';

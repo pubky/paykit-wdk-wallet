@@ -20,21 +20,15 @@
 // timeout after the broadcast, see sendFailureFor) is not offered again:
 // the screen says to check Activity first, so nobody pays twice.
 //
-// Recipients plug in through ./send/recipient.ts: each way of choosing who
-// to pay is a field component that reports a SendRecipient.
-//   Person   send/PubkyRecipientField: a pubky, resolved to the private
-//            addresses a linked contact shared only with you, else to the
-//            addresses they publish for everyone (public endpoints)
-//   Address  send/AddressRecipientField: a tb1… or 0x… address
-// A `to` param that is a pubky (paykitwdk://send?to=<pubky>) opens on
-// Person, and pasting a pubky into Address switches to Person.
+// The recipient is an address (send/AddressRecipientField). A pubky, from a
+// link or pasted, is refused there with a message that says why.
 import * as Haptics from 'expo-haptics';
-import { useCallback, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Keyboard, StyleSheet, View } from 'react-native';
 
 import { EVM_CHAIN } from '../../config/evmChain';
 import type { RootScreenProps } from '../../navigation/types';
-import { Button, SegmentedControl, SheetScreen, Text, space } from '../../ui';
+import { Button, SheetScreen, Text, space } from '../../ui';
 import {
   checkAffordable,
   fetchBtcFeeRate,
@@ -51,13 +45,12 @@ import {
 import { AssetPicker, isPayableAsset, type PayableAsset } from './AssetPicker';
 import { AddressRecipientField } from './send/AddressRecipientField';
 import { AmountField } from './send/AmountField';
-import { PubkyRecipientField, isPubkyText } from './send/PubkyRecipientField';
 import type { SendRecipient } from './send/recipient';
 import { SendReview } from './send/SendReview';
 import { SendSuccess } from './send/SendSuccess';
 
 /** What is being sent, frozen when Review is tapped. */
-type SendDraft = { asset: PayableAsset; recipient: SendRecipient; address: string; amount: bigint };
+type SendDraft = { asset: PayableAsset; address: string; amount: bigint };
 
 type Step =
   | { name: 'compose' }
@@ -78,9 +71,6 @@ export function SendScreen({ navigation, route }: RootScreenProps<'Send'>) {
   const initialAsset = route.params?.asset;
   const [asset, setAsset] = useState<PayableAsset>(isPayableAsset(initialAsset) ? initialAsset : 'btc');
   const [recipient, setRecipient] = useState<SendRecipient>();
-  const [toKind, setToKind] = useState<'person' | 'address'>(isPubkyText(route.params?.to) ? 'person' : 'address');
-  /** Text to start the "To" field with: the link's `to`, or a pubky pasted into the address field. */
-  const [toPrefill, setToPrefill] = useState(route.params?.to);
   const [amountText, setAmountText] = useState('');
   /** The BTC amount Max filled in and the fee rate it was sized at; the quote reuses that rate. */
   const [maxSizing, setMaxSizing] = useState<{ amount: bigint; feeRate?: bigint }>();
@@ -94,18 +84,6 @@ export function SendScreen({ navigation, route }: RootScreenProps<'Send'>) {
   const amount = parsed.ok ? parsed.value : undefined;
   const address = recipient?.addresses[asset];
   const preQuoteProblem = amount !== undefined ? checkAffordable({ asset, amount, balances }) : undefined;
-
-  // Stable, so recipient fields can report from an effect without looping.
-  const onRecipientChange = useCallback((next: SendRecipient | undefined) => setRecipient(next), []);
-  const onPubkyInAddressField = useCallback((text: string) => {
-    setToPrefill(text);
-    setToKind('person');
-  }, []);
-  const changeToKind = (next: 'person' | 'address') => {
-    setToPrefill(undefined);
-    setRecipient(undefined);
-    setToKind(next);
-  };
 
   const changeAsset = (next: PayableAsset) => {
     setAsset(next);
@@ -143,8 +121,8 @@ export function SendScreen({ navigation, route }: RootScreenProps<'Send'>) {
     });
 
   const onReview = () => {
-    if (!recipient || !address || amount === undefined) return;
-    const draft: SendDraft = { asset, recipient, address, amount };
+    if (!address || amount === undefined) return;
+    const draft: SendDraft = { asset, address, amount };
     Keyboard.dismiss();
     return exclusive('quote', async () => {
       setError(undefined);
@@ -201,8 +179,7 @@ export function SendScreen({ navigation, route }: RootScreenProps<'Send'>) {
         <SendSuccess
           asset={draft.asset}
           amount={draft.amount}
-          toLabel={draft.recipient.label}
-          toIsName={draft.recipient.kind === 'pubky'}
+          address={draft.address}
           result={step.result}
           onDone={close}
         />
@@ -217,7 +194,6 @@ export function SendScreen({ navigation, route }: RootScreenProps<'Send'>) {
         <SendReview
           asset={draft.asset}
           amount={draft.amount}
-          recipient={draft.recipient}
           address={draft.address}
           quote={quote}
           problem={checkAffordable({ asset: draft.asset, amount: draft.amount, balances, fee: quote.fee })}
@@ -253,30 +229,8 @@ export function SendScreen({ navigation, route }: RootScreenProps<'Send'>) {
     >
       {/* Locked while a fee quote or Max runs: the review pairs the quote with these inputs. */}
       <View style={[styles.body, busy !== null && styles.locked]} pointerEvents={busy !== null ? 'none' : 'auto'}>
-        <SegmentedControl
-          accessibilityLabel="Pay"
-          value={toKind}
-          onChange={changeToKind}
-          options={[
-            { value: 'person', label: 'A person (pubky)', testID: 'send-to-person' },
-            { value: 'address', label: 'An address', testID: 'send-to-address' },
-          ]}
-        />
         {/* Coming back from review remounts the field: start from the recipient already chosen. */}
-        {toKind === 'person' ? (
-          <PubkyRecipientField
-            asset={asset}
-            initialText={recipient?.kind === 'pubky' ? recipient.publicKey : toPrefill}
-            onChange={onRecipientChange}
-          />
-        ) : (
-          <AddressRecipientField
-            asset={asset}
-            initialText={address ?? toPrefill}
-            onChange={onRecipientChange}
-            onPubky={onPubkyInAddressField}
-          />
-        )}
+        <AddressRecipientField asset={asset} initialText={address ?? route.params?.to} onChange={setRecipient} />
         <AssetPicker value={asset} onChange={changeAsset} />
         <AmountField
           asset={asset}

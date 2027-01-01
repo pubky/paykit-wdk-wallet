@@ -3,8 +3,7 @@
 //
 // - <Card>: a Sheet-colored block with the sheet radius and the one soft
 //   shadow. Used for the receive card with the QR code.
-// - <SheetScreen>: the frame for modal routes (Send, Receive, Request, Add
-//   person): a title, a close button and scrollable content. Native-stack
+// - <SheetScreen>: the frame for modal routes (Send, Receive, Scan): a title, a close button and scrollable content. Native-stack
 //   presents it as a sheet on iOS and a full screen on Android.
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';

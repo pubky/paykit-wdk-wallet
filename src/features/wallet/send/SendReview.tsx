@@ -9,26 +9,17 @@
 // If a send failed in a way that may still have reached the network
 // (`outcomeUnknown`), Send stays disabled for good and the only way on is
 // to close and check Activity: a second tap could pay twice.
-//
-// Paying a payment request (src/features/requests/PayRequestScreen.tsx)
-// uses this same review with the amount and recipient locked: no "Change"
-// button (`onEdit` left out), its own button label and a line saying which
-// request it pays.
-import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { BTC_CHAIN } from '../../../config/btcChain';
 import { EVM_CHAIN } from '../../../config/evmChain';
 import { AssetAmount, Button, DetailRow, Divider, KeyText, Text, space } from '../../../ui';
-import { CONFIRMATION_TIME, formatAssetAmount, formatFee, type FeeQuote, type SendProblem } from '../../../wallet';
+import { CONFIRMATION_TIME, formatAssetAmount, formatFee, sentFeeLabel, type FeeQuote, type SendProblem } from '../../../wallet';
 import type { PayableAsset } from '../AssetPicker';
-import { PersonRecipient } from './PersonRecipient';
-import type { SendRecipient } from './recipient';
 
 export type SendReviewProps = {
   asset: PayableAsset;
   amount: bigint;
-  recipient: SendRecipient;
   address: string;
   quote: FeeQuote;
   problem?: SendProblem;
@@ -37,13 +28,8 @@ export type SendReviewProps = {
   outcomeUnknown?: boolean;
   error?: string;
   onSend: () => void;
-  /** Left out when the amount and recipient are fixed (paying a request). */
-  onEdit?: () => void;
+  onEdit: () => void;
   onClose: () => void;
-  /** Replaces "Send 12 USD₮" ("Pay 12 USD₮"). */
-  sendLabel?: string;
-  /** Shown under the amount: what this payment is for. */
-  context?: ReactNode;
 };
 
 const NETWORK: Record<PayableAsset, string> = {
@@ -51,7 +37,7 @@ const NETWORK: Record<PayableAsset, string> = {
   usdt: `${EVM_CHAIN.networkName}. Confirms in ${CONFIRMATION_TIME.ethereum}.`,
 };
 
-export function SendReview({ asset, amount, recipient, address, quote, problem, sending, outcomeUnknown, error, onSend, onEdit, onClose, sendLabel, context }: SendReviewProps) {
+export function SendReview({ asset, amount, address, quote, problem, sending, outcomeUnknown, error, onSend, onEdit, onClose }: SendReviewProps) {
   const amountText = formatAssetAmount(amount, asset, { withSymbol: true });
   return (
     <View style={styles.root} testID="send-review">
@@ -60,19 +46,16 @@ export function SendReview({ asset, amount, recipient, address, quote, problem, 
           You send
         </Text>
         <AssetAmount value={amount} asset={asset} size="hero" />
-        {context}
       </View>
 
       <View>
         <DetailRow
           label="To"
-          value={
-            recipient.kind === 'address' ? <KeyText value={address} full small copyable={false} /> : <PersonRecipient recipient={recipient} address={address} asset={asset} />
-          }
+          value={<KeyText value={address} full small copyable={false} />}
         />
         <Divider />
         <DetailRow
-          label="Network fee"
+          label={sentFeeLabel(quote.feeIsMaximum)}
           value={formatFee(quote.fee, quote.feeAsset)}
           hint={
             quote.feeRate !== undefined
@@ -110,13 +93,13 @@ export function SendReview({ asset, amount, recipient, address, quote, problem, 
         ) : (
           <>
             <Button
-              label={sending ? 'Sending…' : (sendLabel ?? `Send ${amountText}`)}
+              label={sending ? 'Sending…' : `Send ${amountText}`}
               onPress={onSend}
               loading={sending}
               disabled={!!problem}
               testID="send-confirm"
             />
-            {onEdit ? <Button label="Change amount or recipient" variant="secondary" onPress={onEdit} disabled={sending} testID="send-edit" /> : null}
+            <Button label="Change amount or recipient" variant="secondary" onPress={onEdit} disabled={sending} testID="send-edit" />
           </>
         )}
       </View>

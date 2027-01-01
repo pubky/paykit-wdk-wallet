@@ -112,13 +112,7 @@ describe('AAVE_FAUCET_FUNDING', () => {
   });
 });
 
-describe('Paykit USD₮ endpoint id', () => {
-  it('follows the build', () => {
-    const load = () => jest.requireActual<typeof import('../paykit')>('../paykit').ENDPOINT_USDT;
-    expect(load()).toBe('usdt-sepolia-address');
-    expect(withEvmChain('arbitrum-fork', load)).toBe('usdt-arbitrum-address');
-  });
-
+describe('withEvmChain', () => {
   it('puts the variable back after loading another build', () => {
     withEvmChain('arbitrum-fork', () => undefined);
     expect(process.env.EXPO_PUBLIC_EVM_CHAIN).toBeUndefined();
