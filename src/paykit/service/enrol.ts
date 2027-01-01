@@ -19,7 +19,7 @@ import type { EnrolmentRecordAt, EnrolmentRecords } from './enrolmentRecord';
 import { withPaykitErrors } from './paykitErrors';
 import { secretOf, withSignerRestore, type SignerSetup } from './signer';
 
-const SCOPES = WalletScopes.create({ pay: true, request: true });
+const SCOPES = WalletScopes.create({ pay: true, request: true, manageContacts: true });
 
 export type EnrolmentSetup = SignerSetup & {
   enrollment: WalletEnrollmentInterface;

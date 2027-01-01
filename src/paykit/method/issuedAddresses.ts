@@ -9,6 +9,7 @@ import { getHighestIssuedAddress, saveHighestIssuedAddress } from '../../setting
 import type { SqlDatabase } from '../store';
 // Not from ../store: that loads expo-sqlite, which unit tests do not have.
 import { outsideTransaction } from '../store/transaction';
+import { withTimeLimit } from './timeLimit';
 
 /** What an address is given out in: one Payment Request, or one version of a Private Payment List. */
 export type AddressPurpose = 'request' | 'list';
@@ -35,6 +36,9 @@ const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS issued_addresses (
 /** How many unused addresses in a row end the search for the used ones. */
 const GAP = 20;
 
+/** WDK has no limit of its own, and one call without an answer would block every later address. */
+const ADDRESS_LIMIT_MS = 5_000;
+
 export class IssuedAddresses {
   private readonly inTurn = createSerialQueue();
 
@@ -51,12 +55,12 @@ export class IssuedAddresses {
    */
   issue(payer: string, purpose: AddressPurpose): Promise<string> {
     return this.inTurn(async () => {
-      const spendingAddress = await this.source.addressAt(0);
+      const spendingAddress = await this.addressAt(0);
       // After a reinstall the phone has no record of the addresses it gave out. The chain shows the paid ones.
       let accountIndex = this.highestIndex(spendingAddress) || (await this.highestUsedIndex());
       for (;;) {
         accountIndex += 1;
-        const address = await this.source.addressAt(accountIndex);
+        const address = await this.addressAt(accountIndex);
         const used = await this.source.hasTransactions(address);
         // Before the record: a crash in between only skips an address.
         saveHighestIssuedAddress(spendingAddress, accountIndex);
@@ -75,6 +79,10 @@ export class IssuedAddresses {
     return row !== undefined;
   }
 
+  private addressAt(accountIndex: number): Promise<string> {
+    return withTimeLimit(ADDRESS_LIMIT_MS, () => this.source.addressAt(accountIndex));
+  }
+
   /** Account 0 is the spending account, so the first address is that of account 1. */
   private highestIndex(spendingAddress: string): number {
     const row = outsideTransaction(this.database, () =>
@@ -87,7 +95,7 @@ export class IssuedAddresses {
   private async highestUsedIndex(): Promise<number> {
     let highest = 0;
     for (let index = 1; index <= highest + GAP; index += 1) {
-      if (await this.source.hasTransactions(await this.source.addressAt(index))) highest = index;
+      if (await this.source.hasTransactions(await this.addressAt(index))) highest = index;
     }
     return highest;
   }

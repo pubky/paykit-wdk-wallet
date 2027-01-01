@@ -99,12 +99,12 @@ describe('a first enrolment', () => {
     expect(await loadSignerId('ana')).toBe(paykit.identitySigner);
   });
 
-  it('asks for paying and requesting only', async () => {
+  it('asks for paying, requesting and managing contacts only', async () => {
     const { phone, setup } = setUp();
     phone.onStep = crashAfter('save prepared');
     await expect(enrol(setup, ANA)).rejects.toThrow();
     expect(setup.records.load('ana')).toMatchObject({
-      auth: { scopes: WalletScopes.create({ pay: true, request: true }) },
+      auth: { scopes: WalletScopes.create({ pay: true, request: true, manageContacts: true }) },
     });
   });
 

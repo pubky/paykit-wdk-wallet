@@ -45,15 +45,23 @@ const CHECK_LIMIT_MS = 8_000;
 
 const HOUR_MS = 60n * 60n * 1000n;
 
+/** What the app may see of the journal: how a payment stands, and when that changes. */
+export type JournalView = Pick<AttemptJournal, 'stateOf' | 'onChange'>;
+
 /** Give `method` to Paykit. `addresses` gives out the addresses for being paid in Bitcoin. */
-export function createPaymentMethod(database: SqlDatabase): { method: WdkPaymentMethod; addresses: IssuedAddresses } {
+export function createPaymentMethod(database: SqlDatabase): {
+  method: WdkPaymentMethod;
+  addresses: IssuedAddresses;
+  journal: JournalView;
+} {
   const addresses = new IssuedAddresses(database, {
     addressAt: (accountIndex) => addressAt(BTC_NETWORK, accountIndex),
     hasTransactions,
     scriptOf,
   });
   const bitcoin = new BitcoinRail((payer, script) => addresses.wasGivenInList(payer, script));
-  return { method: new WdkPaymentMethod(new AttemptJournal(database), [bitcoin, new UsdtRail()]), addresses };
+  const journal = new AttemptJournal(database);
+  return { method: new WdkPaymentMethod(journal, [bitcoin, new UsdtRail()]), addresses, journal };
 }
 
 export class WdkPaymentMethod implements PaymentMethod {

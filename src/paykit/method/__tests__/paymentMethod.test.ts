@@ -19,7 +19,7 @@ import { EVM_CHAIN } from '../../../config/evmChain';
 import { openNodeDatabase, type NodeDatabase } from '../../store/__tests__/nodeDatabase';
 import { AttemptJournal } from '../attemptJournal';
 import { createPaymentMethod, WdkPaymentMethod } from '../paymentMethod';
-import { FakeRail } from './fakeRail';
+import { FakeRail, paymentFor } from './fakeRail';
 
 // The real one is an object in native code.
 jest.mock('@synonymdev/react-native-paykit', () => ({
@@ -112,6 +112,17 @@ it('declares what the host guide asks for, and the endpoints of this build', () 
     { identifier: BTC_CHAIN.endpointId, fractionDigits: 8, statesPayer: false },
     { identifier: EVM_CHAIN.endpointId, fractionDigits: 6, statesPayer: true },
   ]);
+});
+
+it('shows how a payment of the method stands', async () => {
+  const { method: real, journal } = createPaymentMethod(database);
+  new AttemptJournal(database).start(paymentFor('1'));
+  const changed = jest.fn();
+  journal.onChange(changed);
+  // The app ended before this payment was signed, so looking it up settles it.
+  await real.payment('1');
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(journal.stateOf('1')).toEqual({ state: 'failed', txId: null });
 });
 
 describe('selectEndpoints', () => {
