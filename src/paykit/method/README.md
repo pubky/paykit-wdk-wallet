@@ -78,6 +78,10 @@ Your app must also do this:
   `payments()` lists one whose stage is neither `Finished` nor `Abandoned`. Start
   with the short pause again when a new one is open. A new
   block is not news that Paykit hears about. `HostLoop` in `../service` does this.
+- **Back up the journal and the issued addresses** together with Paykit's own
+  backup, and call `addresses.skipAfterRestore` on every restore. Never restore an
+  attempt in the state `started`: here it means that nothing was sent, but in a
+  backup nobody knows that. `../backup` and `../service/restore.ts` do this.
 - **Never show an issued address as a receive address**, and never send your
   own money to one. Everything that it receives counts as that payer's payment.
 
@@ -95,10 +99,11 @@ coins or nonce. The turn ends when the broadcast has really ended, also if `pay`
 has answered before that. The next payment does not wait for step 5.
 
 If the app stops before step 3 is done, nothing was sent, and the attempt has
-failed. After step 3 the network may have the transaction, whatever an error
-says. So a repeat sends the same bytes again, for 24 hours at most
-(`longestCompletionMs`), and never signs a new transaction. If the wallet closes while a payment is being signed, the save
-fails and nothing is sent.
+failed. Only the phone that made the attempt can say so, not a backup. After
+step 3 the network may have the transaction, whatever an error says. So a repeat
+sends the same bytes again, for 24 hours at most (`longestCompletionMs`), and
+never signs a new transaction. If the wallet closes while a payment is being
+signed, the save fails and nothing is sent.
 
 A repeat must not replace another transaction of this wallet, such as a manual
 send that took the same coins or nonce meanwhile. So each rail says with

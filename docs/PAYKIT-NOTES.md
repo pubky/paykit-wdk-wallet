@@ -161,8 +161,8 @@ is easy to get wrong:
 
 - **Contacts need the scope `manageContacts`.** Without it, `keepPeer` and
   `removePeers` answer `scope_missing`. Scopes are signed when the app enrols.
-  This app has no step that adds one later, so an older install must sign out
-  and set up Pubky again.
+  This app has no step that adds one later. A restore brings back the same app
+  with the same scopes, so only a new enrolment helps.
 - **Share lists with `queueLists`, also for one contact.** It does the same as
   `publishListTo`, and also answers the ID of the message. With that ID,
   `messageDelivery` tells whether the contact's wallet took it.
@@ -218,12 +218,15 @@ is easy to get wrong:
   Each Bitcoin request has an address of its own, on account 1 and up. The
   request page says so. The recovery phrase controls the coins, at
   `m/84'/1'/0'/0/1` and up.
-- **Only this install's own requests are credited.** The orders are in the
-  database that a sign-out deletes and a reinstall loses. A payment for an older
-  request then arrives, but the app does not show or credit it. A backup will
-  close this.
+- **Only requests in this app's own tables are credited.** A restore brings them
+  back, except those [from after the last
+  backup](#what-a-restore-cannot-bring-back).
 - **Signing out does not take the shared lists back.** Contacts can still see
-  the USD₮ address. The host guide asks for a withdrawal before the app leaves.
+  the USD₮ address, and can pay it. The app can credit that after the next sign-in.
+  The host guide asks for a withdrawal.
+- **After a sign-out the app stays listed in the identity's apps.** That is what
+  lets it come back. This app has no screen that removes it.
+- **One wallet has one active phone.** The others with the same phrase pause.
 - **Without a request, only USD₮.** A USD₮ proof is signed by the sender, so it
   shows who paid. A Bitcoin payment shows only its address, so Paykit opens no
   record for it, and nobody could credit it.
@@ -236,23 +239,119 @@ is easy to get wrong:
   refuses another payment without a request to the same contact. After that it
   warns that the earlier one may have been made, and pays only if the user
   accepts.
-- **Some requests that may be paid already cannot be paid here.** If a payment
-  was still open when its app left, Paykit refuses a new one with
-  `may_be_paid_reconcile`. The host must then call `reconcile` and
-  `resolveConfirmedAttempt`, which this app does not do.
+- **Some doubts only the user can end.** Paykit can refuse a request with
+  `may_be_paid_reconcile`. The request page then asks whether the user paid it,
+  and passes the answer on with `reconcile` and `resolveConfirmedAttempt`. A wrong
+  "I did not pay this" can lead to a second payment.
 - **Removing a contact hides what is still open.** They can still pay an open
   request, but the app does not see or credit it. A payment to them may still go
   out, and the contacts do not show it. The dialog warns about both. Adding the
   person again brings everything back into view.
 - **Contacts sync only while the app is in front.** There are no push messages.
-- **Names stay on the phone.** They are not sent to the contact or to another
-  device.
+- **Only the user sees the contact names.** They are on the phone and in the
+  encrypted backup, and never go to the contact.
+
+## Backup and restore
+
+`wallet.backup()` gives Paykit's own state, and `host.restore` takes it back. The
+rest is the host's work. This app keeps one encrypted file in the user's
+homeserver ([README](../src/paykit/backup/README.md)). None of this has run on a
+device yet.
+
+### What to back up beside Paykit's bytes
+
+| What | Why |
+|---|---|
+| The app ID | `host.restore` needs it. |
+| The signer ID, if this app signs for the identity | The restored phone goes on as the signer with `restoreOwnSigner`, and can renew the app's certificate. |
+| Your payment method's journal | It holds the signed transactions and proofs. Without it, nobody can tell how an open payment ended. |
+| Who got which Bitcoin address, and the highest number given out | Only the address says who paid. Giving one out twice mixes up two payers. |
+| Your orders and credits | Paykit knows neither what your app sold nor what it has saved about a payment. |
+| Contacts and their names | Paykit has no names. |
+
+Encrypt all of it. Paykit's bytes hold the app's signing key, so whoever can read
+them can act as the app. Never log them. This app takes the key from the identity
+secret, so the recovery phrase is all that the user needs.
+
+### The order
+
+- **Back up Paykit first, then read your tables** in one go. Then a payment that
+  Paykit's backup knows is never missing from yours.
+- **Restore your tables first, then call `host.restore`.** Paykit can ask the
+  payment method about them at once.
+- **Save that the restore is done last.** After a crash, do all of it again:
+  Paykit takes the same backup twice, and your own writes must allow it too.
+- **Skip some addresses.** You do not know which ones were given out after the
+  backup. This app skips 10.
+- **Share the Private Payment Lists again** after a restore.
+- **Enrol a new app only when there is no backup for sure.** A lost connection is
+  not an answer, and [a 404 can be about the session](#homeserver). The first
+  backup of the new app would replace the good one.
+
+### When to back up
+
+- After each whole read, if the report's `generation` or `sequence` has changed.
+  A read without events can move them too.
+- After each change of your own, and each time a payment moves on.
+- When the app goes to the background, if one is due.
+- Before a sign-out. Wait for that one, with a time limit.
+
+Never wait for a backup inside a callback, or before a payment. The first backup
+after a launch needs the network, because Paykit asks whether another copy took
+over. Try a failed one again with growing pauses.
+
+### A started payment in a backup
+
+This is the easiest way to pay twice. On the phone that wrote it, "started, not
+signed" in the journal means that nothing was sent, so the payment method answers
+`Failed`, and Paykit may pay again. In a backup it does not mean that: the phone
+may have signed and sent the payment a second later.
+
+So never restore such a row. The payment method then answers undefined, "not
+known". Declare `historySurvivesRestore: false` as well. Paykit then trusts no
+"failed" and no "not known" about a payment from before the restore, and keeps it
+in doubt until there is evidence or the user decides.
+
+### One copy at a time
+
+A restore makes a second copy of the same app, and the newest one wins. The other
+one pauses: reading the feed, paying, sending and backing up answer `paused`. So a
+paused phone cannot replace the newer backup.
+
+- Treat `paused` from `backup()` as "nothing to do", not as a failure.
+- Offer a way back as a button, never by itself. Fetch the newest backup, check
+  that it has the same app ID, and restore it over the same store. Keep that
+  store: it can hold proofs that the backup does not have.
+- Your tables have rows already then. Decide for each one which row wins. This app
+  keeps the more final state of a payment.
+
+### What a restore cannot bring back
+
+What happened after the last backup is not in it. That is usually a few seconds,
+and more if the phone was offline.
+
+- **A request sent then is not shown.** If the contact pays it, the money arrives,
+  but the app does not credit it.
+- **A request paid then can show as "may be paid".** The user can check with the
+  contact and say how it ended.
+- **A payment without a request made then is not shown**, so the app cannot warn
+  before a second one either.
+- **A contact added or renamed then is missing**, or has the old name.
+
+The homeserver can also hand back an older backup, and the app cannot tell.
+Paykit treats it like any old one: it holds open requests until the user confirms
+them or evidence shows how they ended.
+
+If a phone is lost or stolen, a restore only pauses it. Whoever can use it could
+take over again. The host guide says to remove that app with the signer and enrol
+a new one, which this app has no screen for.
 
 ## Enrolment when the app holds the identity key
 
 `enrol.ts` runs these steps, and saves its progress between them:
 
-1. Save a random reference, then call `beginEnrollment`.
+1. Look for a [backup](#backup-and-restore). Only without one: save a random
+   reference, then call `beginEnrollment`.
 2. Save the values to sign, then call `prepareEnrollment`.
 3. `approveOwnEnrollment`, then save the signer ID.
 4. `acceptApproval`, then save "accepted".
@@ -263,29 +362,38 @@ repeated. After "accepted", go straight to `completeEnrollment`:
 `prepareEnrollment` refuses an app that has joined.
 
 Start with a new reference only when the person asks for it, after
-`EnrollmentConflict`, `ApprovalRefused` or `app_removed`.
+`EnrollmentConflict`, `ApprovalRefused` or `app_removed`, or when the backup
+cannot be used.
 
 ## Signer ID
 
 Paykit returns a signer ID when this app signs for the identity. Save it
-outside the database, next to the identity key.
+outside the database, next to the identity key, and in the backup.
 
-- `SignerRestoreRequired`: call `restoreOwnSigner` with the saved ID, save the
-  new one, and repeat the refused call once.
-- No saved ID, or `NotSigner`: another app or device signs. Call
-  `takeOverSigning` only when the person asks for it.
+- `SignerRestoreRequired`, or `NotSigner` while you have a saved ID: call
+  `restoreOwnSigner` with that ID, save the new one, and repeat the refused call
+  once. A phone that was restored from a backup gets `NotSigner`, because it has
+  the ID but not the signer's records.
+- No saved ID, or `NotSigner` from `restoreOwnSigner`: another app or device
+  signs. Call `takeOverSigning` only when the person asks for it.
 
 ## Signing out
 
 The order matters:
 
-1. Stop the feed loop, and wait for a running `resumeAppApprovals`.
-2. `leaveDispatch`, once. Every answer, also an error, ends the wallet.
+1. Make a last backup, while the session still works. If it fails, stop here and
+   ask the user. `paused` is fine: the other copy has the newest state.
+2. Stop the feed loop, and wait for a running `resumeAppApprovals`.
 3. `shutdown`, then `uniffiDestroy`. Wait for the first before you touch the
    store.
 4. Close the database.
 5. End the homeserver session, and delete it from the phone.
 6. Delete the database and its key. Keep the signer ID.
+
+Do not call `leaveDispatch` for a sign-out that the user can undo. It ends the app
+for good, and its backup is of no use then. The host guide keeps the store on the
+phone for such a sign-out. This app deletes it and relies on the backup, so that
+nothing private stays behind.
 
 ## Gaps in the Paykit binding
 
