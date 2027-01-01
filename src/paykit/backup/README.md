@@ -4,7 +4,8 @@ One file in the user's own homeserver, at `/priv/paykit-wdk-wallet/v1/backup`.
 It brings Paykit and the app's own tables back on another phone, or after the
 database was deleted. Only the recovery phrase opens it.
 
-Nothing uses this folder yet.
+`../service/backupKeeper.ts` makes the backups, and `../service/restore.ts`
+restores them. In short:
 
 ```ts
 const key = backupKeyFrom(identitySecret);
@@ -20,6 +21,7 @@ const file = await readBackupFile(homeserver, publicKey);
 if (!file) return enrolNewApp();
 const backup = readBackup(openBackup(key, publicKey, file), publicKey);
 writeAppRows(database, backup.rows);
+await addresses.skipAfterRestore(backup.highestIssuedAddress);
 const wallet = await host.restore(toBuffer(backup.appId), backup.paykitBackup);
 ```
 

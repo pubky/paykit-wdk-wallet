@@ -12,9 +12,10 @@ import { deleteSession, loadSession } from '../../pubky/sessionStorage';
 import { createSerialQueue } from '../../serialQueue';
 import { clearSetUpPubky, getSetUpPubky, saveSetUpPubky } from '../../settings/appSettings';
 import { deleteWalletDatabase } from '../store';
+import type { BackupStatus } from './backupKeeper';
 import type { FeedState, StopReason } from './hostLoop';
 import { OpenWallet, type PendingRequests } from './openWallet';
-import { failureFrom, withPaykitErrors, type PaykitFailure } from './paykitErrors';
+import { failureFrom, logPaykitError, withPaykitErrors, type PaykitFailure } from './paykitErrors';
 import type { People } from './people';
 import { deleteSignerId } from './signerIdStorage';
 
@@ -28,7 +29,9 @@ export type PaykitState =
   | { state: 'removed' }
   /** The wallet is open but does nothing until the reason is gone. It goes on by itself then. */
   | { state: 'stopped'; reason: StopReason }
-  | { state: 'failed'; failure: AccountFailure | Exclude<PaykitFailure, 'signer-elsewhere' | 'removed'> };
+  | { state: 'failed'; failure: Exclude<ConnectFailure, 'signer-elsewhere' | 'removed'> };
+
+export type ConnectFailure = AccountFailure | PaykitFailure;
 
 /** `publicKey` is the pubky that is signed in on this phone, until a sign-out has finished. */
 export type PaykitStatus = PaykitState & { publicKey?: string };
@@ -41,8 +44,12 @@ type ReadPhrase = () => Promise<string>;
 /** The shortest time between two sign-ins after a refused session, so that they never become a loop. */
 const SIGN_IN_PAUSE_MS = 60_000;
 
+const NO_BACKUP: BackupStatus = { failing: false };
+const NOTHING_PENDING: PendingRequests = { asNewApp: false, takeOver: false, takeBack: false };
+
 export class PaykitService {
   private status = this.withPubky(getSetUpPubky() ? { state: 'working', step: 'connecting' } : { state: 'not-set-up' });
+  private backupStatus = NO_BACKUP;
   private readonly listeners = new Set<() => void>();
   private readonly inTurn = createSerialQueue();
 
@@ -57,9 +64,12 @@ export class PaykitService {
   private signingOut: string | undefined;
   /** What `retry` runs. */
   private lastAttempt: () => Promise<void> = async () => {};
-  private pending: PendingRequests = { asNewApp: false, takeOver: false };
+  private pending = { ...NOTHING_PENDING };
 
   readonly getSnapshot = (): PaykitStatus => this.status;
+
+  /** How the backups go since the app started. */
+  readonly getBackupStatus = (): BackupStatus => this.backupStatus;
 
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -100,7 +110,7 @@ export class PaykitService {
         saveSetUpPubky(session.publicKey);
         this.nextSignInAt = 0;
         // What was asked for before a sign-out does not count any more.
-        this.pending = { asNewApp: false, takeOver: false };
+        this.pending = { ...NOTHING_PENDING };
         // An attempt of its own, so that a retry does not use the code again.
         await this.attempt(() => this.connect());
       });
@@ -112,9 +122,10 @@ export class PaykitService {
     return this.inTurn(async () => {
       const { status } = this;
       if (status.state === 'ready') return;
-      if (status.state === 'removed' || (status.state === 'failed' && status.failure === 'start-over')) {
-        this.pending.asNewApp = true;
-      }
+      const needsNewApp =
+        status.state === 'removed' ||
+        (status.state === 'failed' && (status.failure === 'start-over' || status.failure === 'backup-unusable'));
+      if (needsNewApp) this.pending.asNewApp = true;
       await this.lastAttempt();
     });
   }
@@ -129,35 +140,63 @@ export class PaykitService {
   }
 
   /**
-   * Leaves Paykit and Pubky. Works offline and without an open wallet too, but
-   * then the app stays listed there. The signer ID stays, for a later sign-in.
+   * Goes on with Paykit on this phone after another one took over. That one
+   * pauses then. Call this only when the user asks for it. Answers why it
+   * failed, and then this phone stays as it was.
    */
-  signOut(): Promise<void> {
+  useThisPhone(): Promise<ConnectFailure | undefined> {
+    return this.inTurn(async () => {
+      if (this.status.state !== 'stopped' || this.status.reason !== 'other-device') return undefined;
+      this.pending.takeBack = true;
+      try {
+        await this.connect();
+        return undefined;
+      } catch (error) {
+        this.pending.takeBack = false;
+        await this.attempt(() => this.connect());
+        return connectFailureFrom(error);
+      }
+    });
+  }
+
+  /**
+   * Makes a last backup, then deletes what Paykit and Pubky keep on this phone.
+   * Signing in again brings it back from the backup.
+   *
+   * Answers false, and does nothing, when that backup fails or no wallet is open
+   * to make it. Ask the user then whether to sign out all the same. That also
+   * works offline, but loses what is new since the backup before.
+   */
+  signOut({ withoutBackup = false } = {}): Promise<boolean> {
     return this.inTurn(async () => {
       const publicKey = this.publicKey();
+      // A sign-out that has not finished has made its backup.
+      if (publicKey && !this.signingOut && !withoutBackup && !(await this.makeLastBackup())) return false;
       await this.attempt(async () => {
         // First, so that a launch after a crash in here does not connect again.
         // That launch deletes the session. The next set-up can use the database.
         this.signingOut = publicKey;
         clearSetUpPubky();
         this.setState({ state: 'working', step: 'signing-out' });
-        await this.closeWallet({ leave: true });
+        await this.closeWallet();
         if (publicKey) await signOut(publicKey);
         await deleteWalletDatabase();
         this.signingOut = undefined;
         this.setState({ state: 'not-set-up' });
       });
+      return true;
     });
   }
 
   /**
-   * Deletes everything that Pubky and Paykit keep on this phone. Call it before
-   * the recovery phrase is replaced, and keep the phrase if this throws.
-   * Nothing is told to the servers: the app stays listed there.
+   * Deletes everything that Pubky and Paykit keep on this phone, after a last
+   * backup if that works. Call it before the recovery phrase is replaced, and
+   * keep the phrase if this throws.
    */
   forgetIdentity(): Promise<void> {
     return this.inTurn(async () => {
       try {
+        await this.makeLastBackup();
         await this.closeWallet();
         await deleteWalletDatabase();
         await deleteSession();
@@ -214,6 +253,7 @@ export class PaykitService {
           pending: this.pending,
           readPhrase: () => this.readPhrase(),
           onFeedState: (state) => this.setState(stateFromFeed(state)),
+          onBackupStatus: (status) => this.setBackupStatus({ ...this.backupStatus, ...status }),
           onSessionRejected: () => {
             if (this.open) this.signInAgain();
             else sessionRejected = true;
@@ -232,10 +272,22 @@ export class PaykitService {
     }
   }
 
-  private async closeWallet(options?: { leave: boolean }): Promise<void> {
+  private async closeWallet(): Promise<void> {
     const { open } = this;
     this.open = undefined;
-    await open?.close(options);
+    await open?.close();
+  }
+
+  /** False if it failed, or if no wallet is open. */
+  private async makeLastBackup(): Promise<boolean> {
+    if (!this.open) return false;
+    try {
+      await this.open.makeLastBackup();
+      return true;
+    } catch (error) {
+      logPaykitError(error);
+      return false;
+    }
   }
 
   /**
@@ -267,6 +319,13 @@ export class PaykitService {
 
   private setState(state: PaykitState): void {
     this.status = this.withPubky(state);
+    // The next set-up can be another identity's.
+    if (state.state === 'not-set-up') this.backupStatus = NO_BACKUP;
+    this.listeners.forEach((listener) => listener());
+  }
+
+  private setBackupStatus(status: BackupStatus): void {
+    this.backupStatus = status;
     this.listeners.forEach((listener) => listener());
   }
 
@@ -281,9 +340,12 @@ export class PaykitService {
 
 export const paykitService = new PaykitService();
 
+function connectFailureFrom(error: unknown): ConnectFailure {
+  return error instanceof AccountError ? error.failure : failureFrom(error);
+}
+
 function stateAfter(error: unknown): PaykitState {
-  if (error instanceof AccountError) return { state: 'failed', failure: error.failure };
-  const failure = failureFrom(error);
+  const failure = connectFailureFrom(error);
   if (failure === 'signer-elsewhere' || failure === 'removed') return { state: failure };
   return { state: 'failed', failure };
 }

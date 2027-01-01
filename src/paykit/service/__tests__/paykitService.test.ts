@@ -3,7 +3,6 @@
 import {
   AppApprovalOutcome,
   FeedWake,
-  LeaveOutcome,
   PayeeStatus,
   StorageError,
   WalletError,
@@ -38,6 +37,8 @@ const HOUR = 60 * 60 * 1000;
 /** Everything that happens outside the service, in order. */
 const mockLog: string[] = [];
 const mockSecureItems = new Map<string, string>();
+/** The user's private files on the homeserver, as base64. They outlive the phone. */
+const mockFiles = new Map<string, string>();
 /** Results for the next calls. Without one, a call works. */
 const mockPubkyAnswers: Record<string, unknown[]> = {};
 /** The lookup of the user's homeserver. */
@@ -74,7 +75,21 @@ jest.mock('@synonymdev/react-native-pubky', () => {
     signUp: call('signUp', session),
     signIn: call('signIn', session),
     signOut: call('pubky.signOut', () => 'done'),
-    sessionGetBytes: call('sessionGetBytes', () => ''),
+    sessionGetBytes: async (path: string) => {
+      const answer = mockPubkyAnswers.sessionGetBytes?.shift();
+      if (answer) return answer;
+      const file = mockFiles.get(path);
+      return file === undefined
+        ? result.err(Object.assign(new Error('not found'), { kind: 'server', status: 404 }))
+        : result.ok(file);
+    },
+    sessionExists: async (path: string) => mockPubkyAnswers.sessionExists?.shift() ?? result.ok(mockFiles.has(path)),
+    sessionPutBytes: async (path: string, content: string) => {
+      const answer = mockPubkyAnswers.sessionPutBytes?.shift();
+      if (answer) return answer;
+      mockFiles.set(path, content);
+      return result.ok('done');
+    },
   };
 });
 
@@ -90,10 +105,11 @@ jest.mock('expo-secure-store', () => ({
 
 jest.mock('react-native-mmkv', () => ({
   createMMKV: () => {
-    const values = new Map<string, string>();
+    const values = new Map<string, unknown>();
     return {
       getString: (key: string) => values.get(key),
-      set: (key: string, value: string) => void values.set(key, value),
+      getNumber: (key: string) => values.get(key),
+      set: (key: string, value: unknown) => void values.set(key, value),
       remove: (key: string) => values.delete(key),
     };
   },
@@ -145,6 +161,7 @@ function setUp(phrase = 'ana') {
     ...paykit.host,
     completeEnrollment: (reference: ArrayBuffer) => wrap(paykit.host.completeEnrollment(reference)),
     load: (appId: ArrayBuffer) => wrap(paykit.host.load(appId)),
+    restore: (appId: ArrayBuffer, bytes: ArrayBuffer) => wrap(paykit.host.restore(appId, bytes)),
     resumeAppApprovals,
   };
   const phone = { phrase };
@@ -171,13 +188,12 @@ async function setUpReady() {
   return all;
 }
 
-type Phone = Awaited<ReturnType<typeof setUpReady>>;
-
 beforeEach(() => {
   jest.useFakeTimers();
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   mockLog.length = 0;
   mockSecureItems.clear();
+  mockFiles.clear();
   Object.keys(mockPubkyAnswers).forEach((name) => delete mockPubkyAnswers[name]);
   mockSessionIsCurrent.mockReset().mockResolvedValue(true);
   mockDatabase = undefined;
@@ -404,7 +420,7 @@ describe('a wallet that is open', () => {
     wallet().reads.push(new WalletError.NeedsUser(failure('app_removed')));
     wallet().wake(FeedWake.Ready);
     await settle();
-    jest.spyOn(EnrolmentRecords.prototype, 'clear').mockImplementationOnce(() => {
+    jest.spyOn(EnrolmentRecords.prototype, 'save').mockImplementationOnce(() => {
       throw new StorageError.Full();
     });
     await service.retry();
@@ -593,12 +609,22 @@ describe('resumeAppApprovals', () => {
     expect(await loadSignerId(ANA)).toBe(paykit.identitySigner);
   });
 
-  it('is no problem on a phone that does not sign', async () => {
-    const { service, resumeAppApprovals } = await setUpReady();
+  it('makes a restored phone the signer, which has its ID but not its records', async () => {
+    const { service, resumeAppApprovals, paykit } = await setUpReady();
+    resumeAppApprovals.mockRejectedValueOnce(new WalletError.NotSigner());
+    await comeBackAfter(service, HOUR);
+    expect(paykit.calls.filter((call) => call === 'restoreOwnSigner')).toHaveLength(1);
+    expect(await loadSignerId(ANA)).toBe(paykit.identitySigner);
+  });
+
+  it('is no problem on a phone that does not sign, and takes nothing over', async () => {
+    const { service, resumeAppApprovals, paykit } = await setUpReady();
+    paykit.identitySigner = 'f'.repeat(32);
     resumeAppApprovals.mockRejectedValueOnce(new WalletError.NotSigner());
     await comeBackAfter(service, HOUR);
     await comeBackAfter(service, 1);
     expect(resumeAppApprovals).toHaveBeenCalledTimes(2);
+    expect(paykit.identitySigner).toBe('f'.repeat(32));
     expect(service.getSnapshot()).toMatchObject({ state: 'ready', connection: 'online' });
   });
 });
@@ -617,7 +643,7 @@ describe('a session that the homeserver refuses', () => {
   it('is replaced, but not twice within a minute', async () => {
     const { service } = await setUpReady();
     await readFile();
-    expect(mockLog).toEqual(['sessionGetBytes', 'signIn']);
+    expect(mockLog).toEqual(['signIn']);
 
     await jest.advanceTimersByTimeAsync(MINUTE - 1);
     service.enterBackground();
@@ -775,52 +801,88 @@ describe('the lookup of the homeserver after the wallet opened', () => {
 });
 
 describe('signing out', () => {
-  it('tears everything down in order while the loop waits, and keeps the signer ID', async () => {
-    const { service, wallet, resumeAppApprovals } = await setUpReady();
+  const OFFLINE_PUT = err(Object.assign(new Error('offline'), { kind: 'transport' }));
+
+  it('makes a last backup, then tears everything down in order, and keeps the signer ID', async () => {
+    const { service, wallet } = await setUpReady();
     const signerId = await loadSignerId(ANA);
+    wallet().calls.length = 0;
+    expect(await service.signOut()).toBe(true);
+    expect(wallet().calls).toEqual(['backup', 'shutdown', 'uniffiDestroy']);
+    expect(mockFiles.size).toBe(1);
+    expect(mockLog).toEqual(['close database', 'pubky.signOut', 'delete database']);
+    expect([...mockSecureItems.keys()]).toEqual(['paykit-signer-id']);
+    expect(await loadSignerId(ANA)).toBe(signerId);
+    expect(service.getSnapshot()).toEqual({ state: 'not-set-up', publicKey: undefined });
+    expect(service.getBackupStatus()).toEqual({ failing: false });
+  });
+
+  it('waits for the work of the signer before it closes the wallet', async () => {
+    const { service, wallet, resumeAppApprovals } = await setUpReady();
     let finishApprovals = (_: unknown) => {};
     resumeAppApprovals.mockReturnValueOnce(new Promise((resolve) => (finishApprovals = resolve)));
     service.enterBackground();
     await jest.advanceTimersByTimeAsync(HOUR);
     service.enterForeground();
     await settle();
-    expect(wallet().isWaiting).toBe(true);
-    wallet().calls.length = 0;
 
     const signedOut = service.signOut();
     await settle();
     expect(service.getSnapshot()).toMatchObject({ state: 'working', step: 'signing-out' });
     expect(wallet().isWaiting).toBe(false);
-    expect(wallet().calls).toEqual([]);
+    expect(wallet().shutdown).not.toHaveBeenCalled();
 
-    finishApprovals({ signerId: idBytes(signerId ?? ''), approvals: [] });
+    finishApprovals({ signerId: idBytes((await loadSignerId(ANA)) ?? ''), approvals: [] });
     await signedOut;
-    expect(wallet().leaveDispatch).toHaveBeenCalledWith(5_000n);
-    expect(wallet().calls).toEqual(['leaveDispatch', 'shutdown', 'uniffiDestroy']);
-    expect(mockLog).toEqual(['close database', 'pubky.signOut', 'delete database']);
-    expect([...mockSecureItems.keys()]).toEqual(['paykit-signer-id']);
-    expect(await loadSignerId(ANA)).toBe(signerId);
-    expect(service.getSnapshot()).toEqual({ state: 'not-set-up', publicKey: undefined });
+    expect(wallet().shutdown).toHaveBeenCalled();
   });
 
-  it.each([
-    ['Pending', async () => LeaveOutcome.Pending],
-    ['TakenOver', async () => LeaveOutcome.TakenOver],
-    ['an error', async () => Promise.reject(new WalletError.Closed())],
-  ])('finishes after %s, also offline', async (_name, leave) => {
+  it('does nothing when the last backup fails, until the user wants to go without', async () => {
     const { service, wallet } = await setUpReady();
-    wallet().leaveDispatch.mockImplementationOnce(leave);
+    mockPubkyAnswers.sessionPutBytes = [OFFLINE_PUT];
+    expect(await service.signOut()).toBe(false);
+    expect(service.getSnapshot()).toMatchObject({ state: 'ready', publicKey: ANA });
+    expect(wallet().isWaiting).toBe(true);
+    expect(mockLog).toEqual([]);
+
     mockPubkyAnswers['pubky.signOut'] = [err(OFFLINE)];
-    await service.signOut();
+    expect(await service.signOut({ withoutBackup: true })).toBe(true);
     expect(service.getSnapshot()).toMatchObject({ state: 'not-set-up' });
     expect(mockDatabase).toBeUndefined();
-    expect([...mockSecureItems.keys()]).toEqual(['paykit-signer-id']);
+    expect(mockFiles.size).toBe(0);
   });
 
-  it('a set-up that is asked for meanwhile starts after it, as a new app', async () => {
+  it('does not wait for ever for the last backup', async () => {
+    const { service, wallet } = await setUpReady();
+    wallet().backup.mockReturnValueOnce(new Promise(() => {}));
+    const signedOut = service.signOut();
+    await jest.advanceTimersByTimeAsync(15_000);
+    expect(await signedOut).toBe(false);
+  });
+
+  it('asks the user when no wallet is open to make a backup', async () => {
+    const { service, readPhrase } = setUp();
+    await service.start(readPhrase);
+    mockPubkyAnswers.sessionGetBytes = [OFFLINE_PUT];
+    await service.setUp({ signIn: true });
+    expect(await service.signOut()).toBe(false);
+    expect(service.getSnapshot()).toMatchObject({ state: 'failed', publicKey: ANA });
+  });
+
+  it('goes on when another phone took over, whose backup is the newest', async () => {
+    const { service, wallet } = await setUpReady();
+    wallet().backup.mockRejectedValueOnce(new WalletError.Recovery(failure('paused')));
+    expect(await service.signOut()).toBe(true);
+    expect(mockFiles.size).toBe(0);
+    expect(service.getSnapshot()).toMatchObject({ state: 'not-set-up' });
+  });
+
+  it('a set-up that is asked for meanwhile starts after it, and brings the same app back', async () => {
     const { service, wallets, paykit } = await setUpReady();
+    service.people!.addContact(BEN, 'Ben');
     await Promise.all([service.signOut(), service.setUp({ signIn: true })]);
     expect(service.getSnapshot()).toMatchObject({ state: 'ready', publicKey: ANA });
+    expect(service.people!.getSnapshot().contacts).toMatchObject([{ pubky: BEN, name: 'Ben' }]);
     expect(mockLog).toEqual([
       'close database',
       'pubky.signOut',
@@ -829,62 +891,48 @@ describe('signing out', () => {
       `open database of ${ANA}`,
     ]);
     expect(wallets).toHaveLength(2);
-    expect(paykit.joinedApps).toHaveLength(2);
+    expect(paykit.joinedApps).toHaveLength(1);
+    expect(paykit.calls.at(-1)).toBe('restore');
   });
 
-  it('can be tried again after a failure, and then ends the session too', async () => {
+  it('can be tried again after a failure, without another backup', async () => {
     const { service, wallet } = await setUpReady();
-    jest.spyOn(EnrolmentRecords.prototype, 'clear').mockImplementationOnce(() => {
-      throw new StorageError.Full();
+    jest.spyOn(mockSecureItems, 'delete').mockImplementationOnce(() => {
+      throw new Error('Keychain');
     });
     await service.signOut();
     // With the public key, the screens offer the retry and not the setup form.
-    expect(service.getSnapshot()).toEqual({ state: 'failed', failure: 'storage', publicKey: ANA });
+    expect(service.getSnapshot()).toEqual({ state: 'failed', failure: 'unknown', publicKey: ANA });
     expect(wallet().calls.slice(-2)).toEqual(['shutdown', 'uniffiDestroy']);
-    expect(mockLog).toEqual(['close database']);
 
     await service.setUp({ signIn: true });
     expect(service.getSnapshot()).toMatchObject({ state: 'failed' });
 
-    await service.retry();
+    expect(await service.signOut()).toBe(true);
     expect(service.getSnapshot()).toEqual({ state: 'not-set-up', publicKey: undefined });
-    expect(mockLog).toEqual(['close database', 'pubky.signOut', 'delete database']);
+    expect(wallet().count('backup')).toBe(1);
   });
 
-  describe('when the app ends in the middle', () => {
-    const never = new Promise<never>(() => {});
+  it('when the app ends in the middle, does not connect again, and the next set-up opens the same app', async () => {
+    const { service, paykit, readPhrase } = await setUpReady();
+    let endSession = (_: unknown) => {};
+    mockPubkyAnswers['pubky.signOut'] = [new Promise((resolve) => (endSession = resolve))];
+    const signedOut = service.signOut();
+    await settle();
 
-    /** A sign-out waits for this work before it does anything else. */
-    async function hangApprovals({ service, resumeAppApprovals }: Phone) {
-      resumeAppApprovals.mockReturnValueOnce(never);
-      service.enterBackground();
-      await jest.advanceTimersByTimeAsync(HOUR);
-      service.enterForeground();
-      await settle();
-    }
+    paykit.restart();
+    const next = new PaykitService();
+    await next.start(readPhrase);
+    expect(next.getSnapshot()).toEqual({ state: 'not-set-up', publicKey: undefined });
+    expect([...mockSecureItems.keys()]).toEqual(['paykit-signer-id']);
 
-    it.each([
-      // The old app has left, so the database must not lead back to it.
-      ['while it leaves', 2, ({ wallet }: Phone) => void wallet().leaveDispatch.mockReturnValueOnce(never)],
-      ['while it ends the session', 2, () => void (mockPubkyAnswers['pubky.signOut'] = [never])],
-      // The enrolment is still on record, so the next set-up opens the same app.
-      ['before it leaves', 1, hangApprovals],
-    ])('does not connect again, and can be set up again: %s', async (_name, apps, hang) => {
-      const phone = await setUpReady();
-      await hang(phone);
-      void phone.service.signOut();
-      await settle();
+    await next.setUp({ signIn: true });
+    expect(next.getSnapshot()).toMatchObject({ state: 'ready', publicKey: ANA });
+    expect(paykit.joinedApps).toHaveLength(1);
 
-      phone.paykit.restart();
-      const next = new PaykitService();
-      await next.start(phone.readPhrase);
-      expect(next.getSnapshot()).toEqual({ state: 'not-set-up', publicKey: undefined });
-      expect([...mockSecureItems.keys()]).toEqual(['paykit-signer-id']);
-
-      await next.setUp({ signIn: true });
-      expect(next.getSnapshot()).toMatchObject({ state: 'ready', publicKey: ANA });
-      expect(phone.paykit.joinedApps).toHaveLength(apps);
-    });
+    // Or the next test would wait for it.
+    endSession(err(OFFLINE));
+    await signedOut;
   });
 });
 
@@ -897,12 +945,183 @@ it('starts when an old session cannot be deleted', async () => {
   expect(service.getSnapshot()).toMatchObject({ state: 'not-set-up' });
 });
 
+describe('the backup', () => {
+  const PATH = '/priv/paykit-wdk-wallet/v1/backup';
+  const refusedSession = () => err(Object.assign(new Error('refused'), { kind: 'server', status: 401 }));
+  const notFound = () => err(Object.assign(new Error('not found'), { kind: 'server', status: 404 }));
+
+  /** The homeserver has Ana's backup, with the contact Ben, and this phone has nothing of hers. */
+  async function setUpNewPhone() {
+    const first = await setUpReady();
+    first.service.people!.addContact(BEN, 'Ben');
+    await first.service.signOut();
+    const signerId = await loadSignerId(ANA);
+    mockSecureItems.clear();
+    const service = new PaykitService();
+    await service.start(first.readPhrase);
+    return { ...first, service, signerId };
+  }
+
+  it('is made after the wallet opened, and its status is told', async () => {
+    const { service } = await setUpReady();
+    expect(service.getBackupStatus()).toEqual({ failing: false });
+    const listener = jest.fn();
+    service.subscribe(listener);
+    await jest.advanceTimersByTimeAsync(3_000);
+    expect(mockFiles.has(PATH)).toBe(true);
+    expect(listener).toHaveBeenCalled();
+    expect(service.getBackupStatus()).toEqual({ failing: false, lastBackupAtMs: expect.any(Number) });
+  });
+
+  it('is made at once when the app leaves the front', async () => {
+    const { service } = await setUpReady();
+    service.enterBackground();
+    await settle();
+    expect(mockFiles.has(PATH)).toBe(true);
+  });
+
+  it('brings the app, the rows and the signer to a new phone', async () => {
+    const { service, paykit, wallet, signerId, resumeAppApprovals } = await setUpNewPhone();
+    await service.setUp({ signIn: true });
+    expect(await loadSignerId(ANA)).toBe(signerId);
+    await settle();
+    expect(service.getSnapshot()).toEqual({ state: 'ready', connection: 'online', publicKey: ANA });
+    expect(service.people!.getSnapshot().contacts).toMatchObject([{ pubky: BEN, name: 'Ben' }]);
+    expect(paykit.joinedApps).toHaveLength(1);
+    expect(resumeAppApprovals).toHaveBeenCalled();
+    // A restore withdraws the lists.
+    expect(wallet().lists.size).toBe(1);
+
+    paykit.restart();
+    const next = new PaykitService();
+    await next.start(async () => 'ana');
+    expect(paykit.calls.at(-1)).toBe('load');
+  });
+
+  it.each([
+    ['is offline', () => err(Object.assign(new Error('offline'), { kind: 'transport' }))],
+    ['does not say for sure that there is none', notFound],
+  ])('enrols no new app when the homeserver %s', async (_name, answer) => {
+    const { service, paykit } = await setUpNewPhone();
+    const backup = mockFiles.get(PATH);
+    // The second answers are for the try after a new sign-in.
+    mockPubkyAnswers.sessionGetBytes = [answer(), answer()];
+    mockPubkyAnswers.sessionExists = [refusedSession(), refusedSession()];
+    await service.setUp({ signIn: true });
+    expect(service.getSnapshot()).toMatchObject({ state: 'failed', failure: 'try-again' });
+    expect(paykit.joinedApps).toHaveLength(1);
+    expect(mockFiles.get(PATH)).toBe(backup);
+
+    mockPubkyAnswers.sessionGetBytes = [];
+    await service.retry();
+    expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
+    expect(paykit.calls.at(-1)).toBe('restore');
+  });
+
+  it('is read after a new sign-in when the homeserver refuses the session', async () => {
+    const { service, paykit } = await setUpNewPhone();
+    mockPubkyAnswers.sessionGetBytes = [refusedSession()];
+    mockLog.length = 0;
+    await service.setUp({ signIn: true });
+    expect(mockLog.filter((entry) => entry === 'signIn')).toHaveLength(2);
+    expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
+    expect(paykit.joinedApps).toHaveLength(1);
+  });
+
+  it('gives way to a new app only after the user retries, when it cannot be used', async () => {
+    const { service, paykit } = await setUpNewPhone();
+    mockFiles.set(PATH, 'AQID');
+    await service.setUp({ signIn: true });
+    expect(service.getSnapshot()).toMatchObject({ state: 'failed', failure: 'backup-unusable' });
+    expect(paykit.joinedApps).toHaveLength(1);
+
+    await service.retry();
+    expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
+    expect(paykit.joinedApps).toHaveLength(2);
+  });
+
+  it('does not bring the old app back when the user wanted a new one and a later step failed', async () => {
+    const { service, paykit, wallet } = await setUpReady();
+    await jest.advanceTimersByTimeAsync(3_000);
+    wallet().reads.push(new WalletError.NeedsUser(failure('app_removed')));
+    wallet().wake(FeedWake.Ready);
+    await settle();
+    jest
+      .spyOn(paykit.enrollment, 'beginEnrollment')
+      .mockRejectedValueOnce(new WalletError.RetryLater(failure('dispatch_unavailable')));
+    await service.retry();
+    expect(service.getSnapshot()).toMatchObject({ state: 'failed', failure: 'try-again' });
+    await service.retry();
+    expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
+    expect(paykit.joinedApps).toHaveLength(2);
+    expect(paykit.calls).not.toContain('restore');
+  });
+});
+
+describe('using this phone again', () => {
+  const PATH = '/priv/paykit-wdk-wallet/v1/backup';
+
+  /** Another phone took over. */
+  async function setUpPaused() {
+    const phone = await setUpReady();
+    phone.service.people!.addContact(BEN, 'Ben');
+    await jest.advanceTimersByTimeAsync(3_000);
+    phone.wallet().reads.push(new WalletError.Recovery(failure('paused')));
+    phone.wallet().wake(FeedWake.Ready);
+    await settle();
+    expect(phone.service.getSnapshot()).toMatchObject({ state: 'stopped', reason: 'other-device' });
+    return phone;
+  }
+
+  it('restores the newest backup over the same app', async () => {
+    const { service, paykit, wallet, wallets } = await setUpPaused();
+    expect(paykit.calls).not.toContain('restore');
+    expect(await service.useThisPhone()).toBeUndefined();
+    await settle();
+    expect(service.getSnapshot()).toMatchObject({ state: 'ready', connection: 'online' });
+    expect(service.people!.getSnapshot().contacts).toMatchObject([{ name: 'Ben' }]);
+    expect(wallet().lists.size).toBe(1);
+    expect(wallets[0].shutdown).toHaveBeenCalled();
+    expect(paykit.calls.filter((call) => call === 'restore')).toHaveLength(1);
+    expect(paykit.joinedApps).toHaveLength(1);
+  });
+
+  it.each([
+    ['there is no backup', () => mockFiles.delete(PATH), 'backup-unusable'],
+    ['the backup does not open', () => mockFiles.set(PATH, 'AQID'), 'backup-unusable'],
+    [
+      'the phone is offline',
+      () => (mockPubkyAnswers.sessionGetBytes = [err(Object.assign(new Error('offline'), { kind: 'transport' }))]),
+      'try-again',
+    ],
+  ])('leaves this phone as it was when %s', async (_name, prepare, reason) => {
+    const { service, paykit } = await setUpPaused();
+    prepare();
+    expect(await service.useThisPhone()).toBe(reason);
+    expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
+    expect(paykit.calls.at(-1)).toBe('load');
+    expect(paykit.calls).not.toContain('restore');
+    expect(service.people!.getSnapshot().contacts).toMatchObject([{ name: 'Ben' }]);
+    expect(paykit.joinedApps).toHaveLength(1);
+  });
+
+  it('does nothing unless another phone took over', async () => {
+    const { service, paykit } = await setUpReady();
+    await service.useThisPhone();
+    expect(paykit.calls).not.toContain('restore');
+  });
+});
+
 describe('forgetting the identity', () => {
-  it('closes the wallet and deletes everything, without a request', async () => {
+  it.each([
+    ['after a last backup', 1, []],
+    ['also when that fails', 0, [err(Object.assign(new Error('offline'), { kind: 'transport' }))]],
+  ])('closes the wallet and deletes everything, %s', async (_name, files, answers) => {
     const { service, wallet } = await setUpReady();
+    mockPubkyAnswers.sessionPutBytes = answers;
     await service.forgetIdentity();
-    expect(wallet().leaveDispatch).not.toHaveBeenCalled();
-    expect(wallet().calls.slice(-2)).toEqual(['shutdown', 'uniffiDestroy']);
+    expect(mockFiles.size).toBe(files);
+    expect(wallet().calls.slice(-3)).toEqual(['backup', 'shutdown', 'uniffiDestroy']);
     expect(mockLog).toEqual(['close database', 'delete database']);
     expect(mockSecureItems.size).toBe(0);
     expect(service.getSnapshot()).toEqual({ state: 'not-set-up', publicKey: undefined });

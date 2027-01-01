@@ -181,12 +181,14 @@ a Bitcoin address that this wallet has already paid. It never answers
   used is not paid, but the account must hold the whole limit in ETH.
 - **Bitcoin counts with one confirmation, USD₮ with its block.** A
   reorganization can take a credited payment back.
-- **A payment to a list's address needs the record of `addresses`.** There is no
-  backup of it yet, so after a restore such a payment cannot be credited.
-- **After a reinstall, an unpaid address can be given out again.** The phone then
-  has no record, so it looks at the chain: it starts after the highest used
-  address, and stops looking after 20 unused ones in a row. An address that was
-  given out and not paid yet looks unused. Only a backup closes this gap.
+- **A payment to a list's address needs the record of `addresses`.** The backup
+  holds it. An address that was given out after the last backup is unknown after
+  a restore, so a payment to it cannot be credited. A restore skips 10
+  addresses, so that nobody else gets it.
+- **After a reinstall without a backup, an unpaid address can be given out
+  again.** The phone then has no record, so it looks at the chain: it starts
+  after the highest used address, and stops looking after 40 unused ones in a
+  row. An address that was given out and not paid yet looks unused.
 - **No account-wide history.** `allowanceHistory` is undefined.
 - **The networks are the build's.** An open payment of another build stays
   pending until that build runs again.

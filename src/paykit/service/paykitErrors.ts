@@ -1,5 +1,11 @@
 // Turns Paykit's errors into the few answers that the app treats differently.
-import { StorageError, WalletError, WalletError_Tags, type WalletFailureInterface } from '@synonymdev/react-native-paykit';
+import {
+  HomeserverError,
+  StorageError,
+  WalletError,
+  WalletError_Tags,
+  type WalletFailureInterface,
+} from '@synonymdev/react-native-paykit';
 
 import type { PaymentFailure } from './peopleTypes';
 
@@ -10,6 +16,8 @@ export type PaykitFailure =
   | 'signer-elsewhere'
   /** This enrolment cannot go on. A retry by the user starts a new one. */
   | 'start-over'
+  /** There is a backup, but it cannot be restored. A retry by the user starts a new app. */
+  | 'backup-unusable'
   /** The phone's clock is too far off to sign. */
   | 'clock-wrong'
   /** A newer version of the app wrote the signer's records. */
@@ -41,11 +49,15 @@ export async function withPaykitErrors<Result>(action: () => Promise<Result>): P
 export function failureFrom(error: unknown): PaykitFailure {
   if (error instanceof PaykitError) return error.failure;
   if (StorageError.instanceOf(error)) return 'storage';
+  if (HomeserverError.instanceOf(error)) return 'try-again';
   if (!WalletError.instanceOf(error)) return 'unknown';
 
   const code = codeOf(error);
   if (code === 'device_clock_off') return 'clock-wrong';
   if (code === 'app_removed') return 'removed';
+  if (code === 'backup_unusable' || code === 'backup_outdated') return 'backup-unusable';
+  // The name of the input that Paykit could not read.
+  if (code === 'backup') return 'backup-unusable';
 
   switch (error.tag) {
     case WalletError_Tags.RetryLater:

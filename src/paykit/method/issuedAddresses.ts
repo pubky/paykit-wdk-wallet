@@ -33,8 +33,11 @@ export const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS issued_addresses (
   issued_at INTEGER NOT NULL
 )`;
 
-/** How many unused addresses in a row end the search for the used ones. */
-const GAP = 20;
+/** Somebody may have got these after the last backup, and a restored phone does not know it. */
+const RESTORE_SKIP = 10;
+
+/** How many unused addresses in a row end the search for the used ones. More than the usual 20, because each restore skips some. */
+const GAP = 40;
 
 /** WDK has no limit of its own, and one call without an answer would block every later address. */
 const ADDRESS_LIMIT_MS = 5_000;
@@ -68,6 +71,20 @@ export class IssuedAddresses {
         this.record(accountIndex, address, payer, purpose);
         return address;
       }
+    });
+  }
+
+  /** The highest account index whose address was given out, for the backup. 0 when there is none. */
+  async highest(): Promise<number> {
+    return this.highestIndex(await this.addressAt(0));
+  }
+
+  /** Call it on every restore, with the highest index in the backup. */
+  skipAfterRestore(highestInBackup: number): Promise<void> {
+    return this.inTurn(async () => {
+      const spendingAddress = await this.addressAt(0);
+      const highest = Math.max(this.highestIndex(spendingAddress), highestInBackup);
+      saveHighestIssuedAddress(spendingAddress, highest + RESTORE_SKIP);
     });
   }
 

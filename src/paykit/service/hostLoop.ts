@@ -74,6 +74,8 @@ export type HostDuties = {
   takeOutcomes(): Promise<boolean>;
   /** Brings the screens up to date. */
   refresh(): Promise<void>;
+  /** Only asks for a backup. `feedPosition` comes after a read, which can move it without any event. */
+  backUpSoon(feedPosition?: string): void;
 };
 
 export class HostLoop {
@@ -167,14 +169,17 @@ export class HostLoop {
       heldBack ||= report.events.some(isKeptBatchesWaiting);
     } while (report.more && !report.stopped && !signal.aborted);
 
+    const position = `${report.generation}:${report.sequence}`;
     if (!signal.aborted) {
       this.report(report.stopped ? 'account-problem' : 'online');
-      if (!report.stopped) hasQueued = await this.doDuties(heldBack);
+      if (!report.stopped) {
+        hasQueued = await this.doDuties(heldBack);
+        this.duties.backUpSoon(position);
+      }
     }
 
     // Reading can queue messages. Without news there is nothing to send, and
     // each flush asks every contact that could not be reached again.
-    const position = `${report.generation}:${report.sequence}`;
     if (hasQueued || position !== this.flushedAt) {
       this.flushedAt = position;
       this.flushNow();
@@ -292,6 +297,7 @@ export class HostLoop {
     if (this.hasFlushed) await this.syncContacts();
 
     if (this.refreshOwed) await this.refresh();
+    this.duties.backUpSoon();
     if (resumed) this.flushNow();
     else this.flushIfDue();
   }

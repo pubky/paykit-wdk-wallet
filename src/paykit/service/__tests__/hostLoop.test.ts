@@ -32,6 +32,7 @@ function setUp() {
     syncContacts: duty('syncContacts'),
     takeOutcomes: duty('takeOutcomes'),
     refresh: jest.fn(async () => void wallet.calls.push('refresh')),
+    backUpSoon: jest.fn(),
   } satisfies HostDuties;
   const loop = new HostLoop(wallet, duties, (state) => states.push(state));
   return { wallet, duties, states, loop };
@@ -356,9 +357,10 @@ describe('after a failed read', () => {
 
   it('ends without a new state when the wallet was closed', async () => {
     const { wallet, states, loop } = await setUpWaiting();
-    await wallet.leaveDispatch(0n);
+    await wallet.shutdown();
+    wallet.wake(FeedWake.Ready);
     await loop.ended;
-    expect(wallet.count('receive')).toBe(0);
+    expect(wallet.count('receive')).toBe(1);
     expect(states).toEqual(['online']);
   });
 });
@@ -577,4 +579,32 @@ describe('duty events', () => {
       warn.mockRestore();
     },
   );
+});
+
+describe('the backup', () => {
+  it('is asked for after each whole read, with its position, and after each quiet pass', async () => {
+    const { wallet, duties } = await setUpWaiting();
+    expect(duties.backUpSoon.mock.calls).toEqual([['1:1']]);
+
+    wallet.reads.push(report({ generation: 2n, sequence: 7n }));
+    wallet.wake(FeedWake.Ready);
+    await settle();
+    expect(duties.backUpSoon.mock.lastCall).toEqual(['2:7']);
+
+    wallet.wake(FeedWake.Quiet);
+    await settle();
+    expect(duties.backUpSoon.mock.calls).toEqual([['1:1'], ['2:7'], []]);
+  });
+
+  it('is not asked for after a read that failed or stopped', async () => {
+    const { wallet, duties } = await setUpWaiting();
+    duties.backUpSoon.mockClear();
+    wallet.reads.push(report({ stopped: true }));
+    wallet.wake(FeedWake.Ready);
+    await settle();
+    wallet.reads.push(new WalletError.RetryLater(failure('transport')));
+    wallet.wake(FeedWake.Ready);
+    await settle();
+    expect(duties.backUpSoon).not.toHaveBeenCalled();
+  });
 });

@@ -13,7 +13,7 @@ type SignerIdRecord = { publicKey: string; signerId: string };
 export async function saveSignerId(publicKey: string, signerId: string): Promise<void> {
   const record: SignerIdRecord = { publicKey, signerId };
   await SecureStore.setItemAsync(SIGNER_ID_ITEM, JSON.stringify(record), {
-    // Another phone must not go on as this signer by itself.
+    // Another phone gets it from our own backup, together with the app that it belongs to.
     keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
   });
 }

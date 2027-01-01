@@ -36,7 +36,7 @@ export type EnrolmentSetup = SignerSetup & {
  */
 export function enrol(setup: EnrolmentSetup, identity: PubkyIdentity): Promise<NativeWalletInterface> {
   return withPaykitErrors(async () => {
-    let record = setup.records.load(identity.publicKey) ?? start(setup, identity.publicKey);
+    let record = setup.records.load(identity.publicKey) ?? startNewApp(setup, identity.publicKey);
     if (record.step === 'started') record = await prepare(setup, record);
     if (record.step === 'prepared') record = await approve(setup, record, identity);
     if (record.step === 'joined') return setup.host.load(toBuffer(record.appId));
@@ -44,7 +44,8 @@ export function enrol(setup: EnrolmentSetup, identity: PubkyIdentity): Promise<N
   });
 }
 
-function start({ records, randomBytes }: EnrolmentSetup, publicKey: string): EnrolmentRecordAt<'started'> {
+/** Replaces any enrolment on record. Call it for an identity that has one only when the user asks for a new app. */
+export function startNewApp({ records, randomBytes }: EnrolmentSetup, publicKey: string): EnrolmentRecordAt<'started'> {
   const record = { step: 'started', publicKey, reference: bytesToHex(randomBytes(16)) } as const;
   records.save(record);
   return record;
@@ -111,7 +112,15 @@ async function complete(
   { host, records }: EnrolmentSetup,
   { publicKey, reference }: EnrolmentRecordAt<'accepted'>,
 ): Promise<NativeWalletInterface> {
-  const wallet = await host.completeEnrollment(toBuffer(reference));
+  return saveJoined(records, publicKey, await host.completeEnrollment(toBuffer(reference)));
+}
+
+/** Puts the app of the open wallet on record, so that the next launch loads it. */
+export async function saveJoined(
+  records: EnrolmentRecords,
+  publicKey: string,
+  wallet: NativeWalletInterface,
+): Promise<NativeWalletInterface> {
   try {
     records.save({ step: 'joined', publicKey, appId: toHex(await wallet.appId()) });
   } catch (error) {

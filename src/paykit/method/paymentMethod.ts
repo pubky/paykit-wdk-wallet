@@ -78,11 +78,12 @@ export function createPaymentMethod(database: SqlDatabase): {
 
 export class WdkPaymentMethod implements PaymentMethod {
   readonly declaration = MethodDeclaration.create({
-    // The journal is never pruned, so there is no retention time. It is not in any backup.
+    // The journal is never pruned, so there is no retention time.
     idempotent: true,
     idempotencyRetentionMs: undefined,
     history: true,
     historyRetentionMs: undefined,
+    // The backup holds the journal, but not what was paid after it.
     historySurvivesRestore: false,
     longestCompletionMs: BigInt(LONGEST_COMPLETION_MS),
     // A block can be dated up to two hours before it was made.

@@ -1,4 +1,4 @@
-import { StorageError, WalletError, type WalletFailureInterface } from '@synonymdev/react-native-paykit';
+import { HomeserverError, StorageError, WalletError, type WalletFailureInterface } from '@synonymdev/react-native-paykit';
 
 import { PaykitError, failureFrom, isSavedForLater, paymentFailureFrom, withPaykitErrors } from '../paykitErrors';
 import { failure } from './fakeWallet';
@@ -18,6 +18,10 @@ describe('failureFrom', () => {
     [new WalletError.ApprovalRefused(), 'start-over'],
     [new WalletError.NeedsUser(failed('device_clock_off')), 'clock-wrong'],
     [new WalletError.NeedsUser(failed('app_removed')), 'removed'],
+    [new WalletError.NeedsUser(failed('backup_unusable')), 'backup-unusable'],
+    [new WalletError.NeedsUser(failed('backup_outdated')), 'backup-unusable'],
+    [new WalletError.InvalidInput({ field: 'backup' }), 'backup-unusable'],
+    [new HomeserverError.Unavailable(), 'try-again'],
     [new WalletError.UpdateRequired(), 'update-app'],
     [new WalletError.Storage({ failure: new StorageError.Full() }), 'storage'],
     [new StorageError.Corrupt(), 'storage'],

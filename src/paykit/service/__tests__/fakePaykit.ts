@@ -7,6 +7,7 @@ import {
   WalletError,
   type NativeWalletInterface,
   type WalletEnrollmentInterface,
+  type WalletHostInterface,
   type WalletScopes,
 } from '@synonymdev/react-native-paykit';
 
@@ -86,7 +87,7 @@ export class FakePaykit {
     },
   };
 
-  readonly host: EnrolmentSetup['host'] = {
+  readonly host: EnrolmentSetup['host'] & Pick<WalletHostInterface, 'restore'> = {
     approveOwnEnrollment: async (secret, _origin, signedRequest, clientId, clientKey, capabilities, authSecret) => {
       requireSecret(secret);
       const request = JSON.parse(bytesText(signedRequest)) as { appId: string; auth: string };
@@ -117,6 +118,11 @@ export class FakePaykit {
     load: async (appId) => {
       if (!this.joinedApps.includes(hex(appId))) throw new WalletError.NotJoined();
       return this.answer('load', this.openWallet(hex(appId)));
+    },
+
+    restore: async (appId, bytes) => {
+      if (!bytesText(bytes).startsWith('backup of ')) throw new WalletError.InvalidInput({ field: 'backup' });
+      return this.answer('restore', this.openWallet(hex(appId)));
     },
 
     restoreOwnSigner: async (secret, signerId) => {

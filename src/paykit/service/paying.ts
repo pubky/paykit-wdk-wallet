@@ -4,6 +4,7 @@
 // Nothing here pays again by itself. Only requests and Private Payment Lists
 // are paid, never an address that the contact shows to everyone.
 import {
+  ConfirmedResolution,
   OneTimeRequestStatus,
   PaymentDecision_Tags,
   PaymentOutcome_Tags,
@@ -30,6 +31,7 @@ import { readAmount } from './amounts';
 import { toHex } from './bytes';
 import {
   codeOf,
+  failureFrom,
   isSavedForLater,
   logPaykitError,
   PaykitError,
@@ -57,6 +59,8 @@ type PayingWallet = Pick<
   | 'payments'
   | 'paymentOutcomes'
   | 'acknowledgePaymentOutcome'
+  | 'reconcile'
+  | 'resolveConfirmedAttempt'
 >;
 
 /** What to show next on the way to a payment. */
@@ -68,6 +72,9 @@ export type PaymentPreview =
 
 /** After `on-its-way` and `unsure`, the payment may still be made. Do not pay again. */
 export type PayAnswer = 'paid' | 'on-its-way' | PaymentFailure;
+
+/** `not-now`: Paykit cannot take the answer yet. The user can give it again later. */
+export type DoubtAnswer = 'done' | 'not-now' | PaymentFailure;
 
 /** One thing to pay. */
 type Target = {
@@ -275,6 +282,34 @@ export class Paying {
         if (!isSavedForLater(error)) throw error;
       }
     });
+  }
+
+  /** Ends the doubt about a request that may be paid. Only the user's own answer may call this. */
+  async resolveDoubt(id: string, answer: 'paid' | 'not-paid'): Promise<DoubtAnswer> {
+    try {
+      await this.refresh();
+      const mine = this.records.all().filter(({ requestHash }) => requestHash === id);
+      // Its transaction can still go out, and then the request could be paid twice.
+      if (answer === 'not-paid' && mine.some((payment) => this.mayStillBeSent(payment))) return 'in-progress';
+
+      const { doubtful } = await this.wallet.reconcile();
+      const attempts = doubtful
+        .filter(({ requestHash }) => requestHash && toHex(requestHash) === id)
+        .flatMap((payment) => payment.attempts);
+      if (attempts.length === 0) return 'not-now';
+      const resolution = answer === 'paid' ? ConfirmedResolution.Paid : ConfirmedResolution.Failed;
+      for (const attempt of attempts) {
+        await this.wallet.resolveConfirmedAttempt(attempt, resolution);
+        // Paykit then lists the payment as finished, and does not say that the user called it paid.
+        const payment = mine.find(({ attemptId }) => attemptId === attempt.attemptId());
+        if (payment && answer === 'paid') this.records.save({ ...payment, state: 'paid' });
+      }
+      this.resumeSoon();
+      return 'done';
+    } catch (error) {
+      const failure = failureBeforePaying(error);
+      return failure === 'other' && failureFrom(error) === 'try-again' ? 'not-now' : failure;
+    }
   }
 
   /** Copies Paykit's payments to our own table. */

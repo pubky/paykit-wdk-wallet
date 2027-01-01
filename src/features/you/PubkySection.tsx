@@ -11,10 +11,16 @@ import { isPubkyProblem, needsSetupForm, pubkyStatusText } from './pubkyText';
 async function signOut() {
   const confirmed = await confirm(
     'Sign out of Pubky?',
-    'This deletes your contacts and requests on this phone, and signing in again does not bring them back. Your money stays.',
+    'This saves an encrypted backup, then deletes your contacts and requests on this phone. Signing in again brings them back. Your money stays.',
     'Sign out',
   );
-  if (confirmed) void paykitService.signOut();
+  if (!confirmed || (await paykitService.signOut())) return;
+  const confirmedWithoutBackup = await confirm(
+    "Couldn't save a backup",
+    'If you sign out now, you lose what changed since your last backup. To keep it, cancel, check your connection and try again.',
+    'Sign out anyway',
+  );
+  if (confirmedWithoutBackup) void paykitService.signOut({ withoutBackup: true });
 }
 
 async function signHere() {

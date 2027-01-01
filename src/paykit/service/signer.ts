@@ -21,9 +21,9 @@ export type SignerSetup = {
 };
 
 /**
- * Makes `call`. If Paykit answers SignerRestoreRequired, makes this phone the
- * signer again and repeats the call once, not in a loop. This never takes the
- * role from another device.
+ * Makes `call`. If this phone has to be restored as the signer first, does that
+ * and repeats the call once, not in a loop. This never takes the role from
+ * another device.
  */
 export async function withSignerRestore<Result>(
   setup: SignerSetup,
@@ -76,7 +76,12 @@ export function secretOf({ secret }: PubkyIdentity): ArrayBuffer {
   return secret.buffer as ArrayBuffer;
 }
 
+/**
+ * NotSigner too: a phone that was restored from a backup has the signer's ID,
+ * but not its records, and Paykit does not know that ID.
+ */
 function needsRestore(error: unknown): boolean {
   // instanceOf throws for undefined.
-  return !!error && WalletError.instanceOf(error) && error.tag === WalletError_Tags.SignerRestoreRequired;
+  if (!error || !WalletError.instanceOf(error)) return false;
+  return error.tag === WalletError_Tags.SignerRestoreRequired || error.tag === WalletError_Tags.NotSigner;
 }

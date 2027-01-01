@@ -1,4 +1,5 @@
 import {
+  ConfirmedResolution,
   OneTimeRequestStatus,
   PaymentOutcome,
   PaymentStage,
@@ -711,5 +712,58 @@ describe('the outcomes', () => {
     wallet.outcomes.push(paid);
     await paying.takeOutcomes();
     expect(wallet.outcomes).toEqual([paid]);
+  });
+});
+
+describe('resolveDoubt', () => {
+  const attempt = (attemptId: string) => ({ attemptId: () => attemptId });
+  const doubt = (requestHash: ArrayBuffer | undefined, ...attemptIds: string[]) => ({
+    obligation: bytes32(40),
+    attempts: attemptIds.map(attempt),
+    payee: undefined,
+    requestHash,
+    beforeLoss: undefined,
+  });
+
+  beforeEach(() => {
+    wallet.doubtful = [doubt(REQUEST.requestHash, 'a', 'b'), doubt(bytes32(21), 'other'), doubt(undefined, 'unknown')];
+  });
+
+  it.each([
+    ['paid', ConfirmedResolution.Paid],
+    ['not-paid', ConfirmedResolution.Failed],
+  ] as const)('tells Paykit %s for each attempt of this request only', async (answer, resolution) => {
+    expect(await paying.resolveDoubt(REQUEST_ID, answer)).toBe('done');
+    expect([...wallet.resolutions]).toEqual([['a', resolution], ['b', resolution]]);
+    expect(resumeSoon).toHaveBeenCalled();
+  });
+
+  it('keeps a payment that the user called paid, although Paykit only lists it as finished', async () => {
+    wallet.entries.push(entry('a', { requestHash: REQUEST.requestHash }));
+    await paying.resolveDoubt(REQUEST_ID, 'paid');
+    wallet.entries[0]!.stage = PaymentStage.Finished;
+    await paying.refresh();
+    expect(paying.payments()).toMatchObject([{ id: 'a', state: 'paid' }]);
+  });
+
+  it('does not take "not paid" while the transaction can still be sent again', async () => {
+    wallet.entries.push(entry('a', { requestHash: REQUEST.requestHash }));
+    expect(await paying.resolveDoubt(REQUEST_ID, 'not-paid')).toBe('in-progress');
+    expect(wallet.resolveConfirmedAttempt).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [new WalletError.RetryLater(failure('read_again')), 'not-now'],
+    [new WalletError.RetryLater(failure('transport')), 'offline'],
+    [new WalletError.Permanent(failure('already_paid')), 'already-paid'],
+    [new WalletError.InvalidInput({ field: 'attempt' }), 'other'],
+  ])('answers what Paykit says: %s is %s', async (error, answer) => {
+    wallet.resolveConfirmedAttempt.mockRejectedValueOnce(error);
+    expect(await paying.resolveDoubt(REQUEST_ID, 'paid')).toBe(answer);
+  });
+
+  it('answers not-now when Paykit lists no attempt of the request', async () => {
+    wallet.doubtful = [];
+    expect(await paying.resolveDoubt(REQUEST_ID, 'paid')).toBe('not-now');
   });
 });

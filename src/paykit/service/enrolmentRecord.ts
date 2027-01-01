@@ -49,9 +49,4 @@ export class EnrolmentRecords {
       this.database.run('INSERT OR REPLACE INTO enrolment (id, record) VALUES (1, ?)', [JSON.stringify(record)]),
     );
   }
-
-  /** Makes the next enrolment a new one. Call it only when the user retries after `start-over`. */
-  clear(): void {
-    outsideTransaction(this.database, () => this.database.run('DELETE FROM enrolment'));
-  }
 }

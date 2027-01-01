@@ -12,6 +12,10 @@ describe('pubkyStatusText', () => {
     [{ state: 'signer-elsewhere' }, "Another app or device signs for your pubky, so this wallet can't connect yet."],
     [{ state: 'stopped', reason: 'other-device' }, 'Paused here, because another copy of this wallet took over.'],
     [failed('code-refused'), 'This invite code is wrong or already used. Check it, or use another one.'],
+    [
+      failed('backup-unusable'),
+      "Your backup can't be restored on this phone. Try again to start without it. Your contacts and requests won't come back.",
+    ],
     [failed('unreachable'), "Couldn't reach Pubky. Check your connection, then try again."],
   ])('describes %j', (state, text) => {
     expect(pubkyStatusText(state)).toBe(text);

@@ -138,13 +138,36 @@ it('records nothing inside a transaction that Paykit’s store could not end', a
   expect(addresses.wasGivenInList('ana', `script of ${address}`)).toBe(true);
 });
 
-it('starts after the highest used address when the phone has no record, past gaps of fewer than 20', async () => {
-  used = new Set(['address-3', 'address-23']);
-  expect(await addresses.issue('ana', 'request')).toBe('address-24');
+it('starts after the highest used address when the phone has no record, past gaps of fewer than 40', async () => {
+  used = new Set(['address-3', 'address-43']);
+  expect(await addresses.issue('ana', 'request')).toBe('address-44');
 });
 
 it('looks ahead only when the phone has no record', async () => {
   await addresses.issue('ana', 'request');
   used = new Set(['address-5']);
   expect(await addresses.issue('ana', 'request')).toBe('address-2');
+});
+
+describe('after a restore', () => {
+  it.each([
+    ['the backup', 7, 'address-18'],
+    ['this phone', 1, 'address-13'],
+  ])('skips 10 addresses after the highest one of %s', async (_name, inBackup, next) => {
+    await addresses.issue('ana', 'request');
+    await addresses.issue('ana', 'request');
+    await addresses.skipAfterRestore(inBackup);
+    expect(await addresses.issue('ben', 'request')).toBe(next);
+  });
+
+  it('skips them also when none was given out before the backup', async () => {
+    await addresses.skipAfterRestore(0);
+    expect(await addresses.issue('ben', 'request')).toBe('address-11');
+  });
+});
+
+it('tells the highest index that was given out', async () => {
+  expect(await addresses.highest()).toBe(0);
+  await addresses.issue('ana', 'request');
+  expect(await addresses.highest()).toBe(1);
 });

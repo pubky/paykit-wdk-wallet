@@ -92,8 +92,9 @@ export class Phone {
       ownUsdtAddress: async () => this.usdtAddress,
       randomBytes: (length) => new Uint8Array(length).fill(newNumber()),
       resumeSoon: () => this.loop?.resumeSoon(),
+      backUpSoon: () => {},
     });
-    this.loop = new HostLoop(this.wallet, this.people.duties, () => {});
+    this.loop = new HostLoop(this.wallet, { ...this.people.duties, backUpSoon: () => {} }, () => {});
     this.loop.start();
   }
 
