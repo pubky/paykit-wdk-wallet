@@ -1,13 +1,14 @@
 # Architecture
 
-The app has one engine and one UI:
+The app has two engines and one UI:
 
 - **Tether WDK** holds the keys and moves the money. It runs in a separate
   Bare JavaScript runtime (a "worklet") that the app talks to over RPC.
-- The **React Native UI** talks to it through a small service layer,
-  `src/wallet`.
-
-Paykit 0.2 is not here yet. [PLAN.md](PLAN.md) says which PR adds what.
+- **Pubky Paykit 0.2** connects the wallet to its user's pubky. It is Rust
+  code that the app calls directly. It cannot pay yet:
+  [PLAN.md](PLAN.md) says which PR adds what.
+- The **React Native UI** talks to them through two small service layers,
+  `src/wallet` and `src/paykit/service`. Neither imports the other.
 
 ## Data flow
 
@@ -28,9 +29,35 @@ Paykit 0.2 is not here yet. [PLAN.md](PLAN.md) says which PR adds what.
     keys, signing, Electrum (Bitcoin), JSON-RPC (Ethereum)
 ```
 
+```text
+  Screens (You > Pubky)
+       │ status and actions
+       ▼
+  src/paykit/service ───────────────▶ src/pubky
+  enrol, open, host loop, sign out    identity from the phrase, account
+       │                                 │
+       ▼                                 ▼
+  Paykit (Rust) ──▶ Dispatch          react-native-pubky ──▶ homeserver
+       │ calls back into                 ▲
+       ├─▶ src/paykit/homeserver ────────┘
+       ├─▶ src/paykit/store ──▶ SQLCipher database
+       └─▶ placeholderMethod.ts (pays nothing)
+```
+
+The Dispatch is the server that carries Paykit's messages. The homeserver
+stores the user's Pubky files.
+
 For a payment, the app sends addresses and amounts and gets back fees and
-hashes. Signing happens in the worklet. The screens hold the recovery phrase
-only when the person asks to see it or types one in.
+hashes. Signing a transaction happens in the worklet.
+
+The screens hold the recovery phrase only when the person asks to see it or
+types one in. Once Pubky is set up, `src/paykit/service` also reads the
+phrase, without showing it: when it connects, when it signs in again, and
+for the signer's periodic work. That work runs when the wallet opens and on
+a return to the front: once an hour when it succeeds, sooner when it did
+not. `withIdentitySecret` derives the pubky's secret from it for one action
+and then clears the bytes. JavaScript cannot clear strings, so text copies
+stay in memory until they are garbage collected.
 
 ## Module map
 
@@ -42,17 +69,31 @@ only when the person asks to see it or types one in.
 | `src/config/wdk.ts` | WDK runtime config, `WALLET_ID` and asset descriptors. Network keys must match `wdk.config.js`. |
 | `src/config/sync.ts` | The balance and activity polling interval. |
 | `src/config/demo.ts` | Dev-only prefill from the git-ignored `demo.local.ts`. |
-| `src/config/versions.ts` | WDK versions for You > Network details. A unit test keeps them in step with `package.json`. |
-| `src/settings/appSettings.ts` | The onboarding flag, in plain MMKV. |
+| `src/config/paykit.ts` | The staging homeserver, the Dispatch and the app's Pubky client id. |
+| `src/config/versions.ts` | WDK, Paykit and Pubky versions for You > Network details. A unit test keeps them in step with `package.json`. |
+| `src/settings/appSettings.ts` | The onboarding flag and the set-up pubky, in plain MMKV. |
 | `src/wallet/` | The wallet service. |
+| `src/pubky/identity.ts` | The pubky and its secret, derived from the phrase when needed. |
+| `src/pubky/account.ts` | Sign up, sign in and sign out. `accountErrors.ts` reads the error texts. |
+| `src/pubky/client.ts`, `src/pubky/sessionStorage.ts` | The Pubky client's one-time setup, and the saved session. |
+| `src/paykit/store/` | Paykit's `WalletStore` on SQLCipher. See its [README](../src/paykit/store/README.md). |
+| `src/paykit/homeserver/` | Paykit's `WalletHomeserver`. See its [README](../src/paykit/homeserver/README.md). |
+| `src/paykit/homeserver/sessionIsCurrent/` | Temporary: asks the pkarr relays which homeserver a pubky names. |
+| `src/paykit/service/paykitService.ts` | Set-up, retry, sign-out, and the status that the screens show. |
+| `src/paykit/service/openWallet.ts` | One open Paykit wallet: opens it, runs it and closes it in the right order. |
+| `src/paykit/service/enrol.ts` | Adds this app to the identity, in steps that can resume. |
+| `src/paykit/service/signer.ts` | Signing for the identity: restore, take over, periodic work. |
+| `src/paykit/service/hostLoop.ts` | Reads the feed and sends what is queued while the app is in front. |
+| `src/paykit/service/placeholderMethod.ts` | A payment method that pays nothing, until the app has a real one. |
 | `src/ui/` | The design system from [DESIGN.md](DESIGN.md). |
 | `src/navigation/` | Routes, the launch gate, onboarding stack, tabs and deep links. |
 | `src/features/onboarding/` | Welcome, create or restore, write the phrase down, ready. |
 | `src/features/wallet/` | The Wallet tab, Send (`send/`), Receive (`receive/`), Scan (`scan/`) and Activity (`activity/`). |
-| `src/features/you/` | The You tab: test funds, recovery phrase, network details. |
+| `src/features/you/` | The You tab: test funds, pubky, recovery phrase, network details. |
 | `wdk.config.js` | Which WDK modules go into the worklet, and which account methods the app may call. |
 | `worklet/bare-tls-socket-methods/` | Adds the socket methods that Electrum over TLS needs. |
-| `plugins/withMmkvBackupExclusion.js` | Expo config plugin that keeps MMKV files out of iOS backups. |
+| `plugins/withBackupExclusion.js` | Expo config plugin that keeps the MMKV and SQLite files out of device backups. |
+| `plugins/withPaykitSimulatorArchs.js` | Expo config plugin that builds for arm64 iOS simulators only, as Paykit needs. |
 | `scripts/` | Demo prefill, funding, and the Arbitrum fork's RPC shim. |
 
 `RootNavigator` is the launch gate. It waits for WDK, unlocks the wallet
@@ -76,7 +117,7 @@ API, address rules, where test funds come from, WDK's asset ids and the
 words on screen. Nothing else should name a network.
 
 The profiles also hold `endpointId`, `proofFormat` (Bitcoin) and
-`paymentTime` (EVM). Nothing reads these until Paykit 0.2 returns.
+`paymentTime` (EVM). Nothing reads these yet. Payment proofs will.
 
 Nothing at runtime stops you from switching the mode of an existing
 install, and every mode uses the same `WALLET_ID`. Use a separate install
@@ -143,10 +184,10 @@ connection fails. `worklet/bare-tls-socket-methods` adds them, and
 `wdk.config.js` loads it before WDK. Only the regtest mode uses TLS;
 Mutinynet uses plain TCP. Remove the shim when `bare-tls` has these methods.
 
-### Kept for PR 3
+### Kept for payment proofs
 
 These parts have tests but are not, or not fully, used today. They stay
-because PR 3 needs them for payment proofs:
+because payment proofs will need them:
 
 | Code | Purpose | Used today |
 |---|---|---|
@@ -158,7 +199,83 @@ because PR 3 needs them for payment proofs:
 | `accountIndex` on `ActivityItem` | Which account a transaction used. | Always 0 |
 
 `signTypedData` is not in `allowedMethods`. An EIP-712 signature can
-authorize spending, so PR 3 must add it back only together with its guard.
+authorize spending, so add it back only together with its guard.
+
+## Paykit (`src/paykit`, `src/pubky`)
+
+### Self-contained folders
+
+`src/paykit/store` and `src/paykit/homeserver` are written to be copied into
+another app. Their code imports only npm packages and files of its own
+folder. The app passes in everything else, such as the session. ESLint
+enforces this with `no-restricted-imports` in `eslint.config.js`; tests in
+subfolders are exempt.
+
+`src/paykit/service` and `src/pubky` belong to this app and use its config.
+
+### One app process, one open wallet
+
+The store keeps its owners in memory, and two open wallets on one database
+would damage each other. So only the app's main process may open the
+database. Do not open it from an app extension or a second process.
+
+Inside the process, `paykitService` runs everything that opens or closes the
+wallet one at a time. Calls that use the Pubky session have a queue of their
+own, `inSessionQueue`.
+
+### Setting up
+
+1. **Account.** Sign up with an invite code, or sign in. The person chooses
+   which; a failed sign-in never turns into a sign-up.
+2. **Enrolment.** `enrol.ts` adds this app to the identity. The app holds the
+   identity's key, so it approves its own request. Each step is saved before
+   the next one starts, so a restart goes on with the same enrolment.
+3. **Open.** Later launches load the joined app.
+
+"Pubky is set up" is its own flag, separate from "onboarding complete". The
+flag is saved after step 1, so a launch finishes an interrupted step 2
+without asking for the code again.
+
+### While it runs
+
+`HostLoop` reads what came in, waits for more, and sends what is queued. In
+the background it stops, but the wallet stays open. After a failed read it
+waits as long as Paykit asks, then tries again. It sends what is queued when
+it starts, when the feed has moved, and after the first good read that follows
+a failed one. Otherwise it tries again after 1 minute, then after pauses that
+double up to 1 hour.
+
+Paykit keeps its duty events until the app acknowledges them. This version
+acknowledges none, because it does not store them yet.
+
+If the homeserver refuses the session, the app signs in again from the
+recovery phrase, at most once a minute. It does the same when the user has
+moved to another homeserver, which it looks up each time the wallet has
+opened. If the session is refused while the wallet opens and the opening
+fails, the app signs in and opens the wallet once more right away.
+
+A retry does only what is left. It repeats a takeover of signing that
+failed, but not one that worked.
+
+### Signing out and replacing the wallet
+
+- **Sign out of Pubky** leaves the Dispatch, closes the wallet, ends the
+  homeserver session, and deletes the session and the database. The signer
+  ID stays for a later sign-in. It works offline too, but then the app can
+  stay listed in the identity. Signing in again makes a new app. If the app
+  ends in the middle, the next launch does not connect. It deletes the
+  session, and the next set-up uses or replaces the database.
+- **Replacing the wallet** deletes local data only, the signer ID included.
+  The servers are not told. `restoreWallet` takes this step as a required
+  callback, so `src/wallet` needs no import of Paykit. It runs after the new
+  phrase is checked and before the old wallet is deleted. If it fails, the
+  old wallet stays.
+
+### When the key or the file is missing
+
+The store's [README](../src/paykit/store/README.md#opening) lists each case. The
+app never deletes a damaged key or file by itself. The person can start empty
+with **Sign out of Pubky**.
 
 ## The Send flow
 
@@ -218,12 +335,24 @@ Scanned content is never logged. The URI rules live in
 |---|---|---|
 | Recovery phrase (WDK's seed) | Encrypted, in the Keychain or Keystore | Read only to show it. Never logged. |
 | WDK's wallet list, cached addresses and balances | WDK's MMKV file | Not secret, but private. Its key comes from a fixed identifier, so treat it as readable. |
-| Onboarding flag | Plain MMKV, `app-settings` | Not secret. |
+| Onboarding flag, and the public key of the set-up pubky | Plain MMKV, `app-settings` | Not secret. |
+| Pubky secret | Not stored | Derived from the recovery phrase when needed. |
+| Pubky session | Keychain or Keystore, `pubky-session` | Its grant secret gives full access to the user's homeserver. Treat it like a password. |
+| Paykit's database key | Keychain or Keystore, `paykit-wallet-database-key` | 32 random bytes, with the public key that the database belongs to. |
+| Signer ID | Keychain or Keystore, `paykit-signer-id` | Not secret. Lets a reinstalled app sign again without taking the role from another device. |
+| Paykit's state | SQLCipher database, `SQLite/paykit-wallet.db` | |
+| Enrolment record | The same database, its own table | Holds a secret until the approval is accepted. It is lost or kept together with Paykit's state. |
 | Sends from this launch, block times | Memory only | Lost on restart. |
 
-On iOS, Keychain items survive an uninstall but MMKV files do not. After a
-reinstall, the launch gate finds the seed and onboarding offers to continue
-with that wallet.
+On iOS, the three Keychain items of Pubky and Paykit are readable after the
+phone's first unlock and never move to another device.
+
+**After an uninstall on iOS**, Keychain items survive: the seed, the
+session, the database key and the signer ID. The MMKV files and the database
+do not. After a reinstall, the launch gate finds the seed and onboarding
+offers to continue with that wallet. Pubky shows as not set up, and the app
+deletes the old session. **I already have an account** signs in again, and
+the app enrols as a new one.
 
 An install of the Paykit 0.1 version can leave a Pubky session secret
 (`paykit-session`) and a storage key (`paykit-state-encryption-key`) in the
@@ -240,12 +369,20 @@ Android this sets `FLAG_SECURE`. On iOS it blanks screenshots and
 recordings and blurs the app switcher. `simctl io screenshot` bypasses the
 iOS protection, so never capture a simulator that shows a phrase.
 
-**Device backups.** Android's `allowBackup` is false. On iOS,
-`plugins/withMmkvBackupExclusion.js` excludes `Documents/mmkv` from backups
-at every launch. Android 12's device-to-device transfer is not blocked.
+**Device backups.** `plugins/withBackupExclusion.js` keeps both database
+folders on this device.
 
-**Logging.** ESLint forbids `console.log` in the app. Never log a phrase, a
-scanned code or a raw error that may hold one.
+- iOS: at every launch the app excludes `Documents/mmkv` and
+  `Documents/SQLite` from backups, with everything in them.
+- Android: `allowBackup` is false. Since Android 12 that does not stop a
+  device-to-device transfer, so data extraction rules exclude every folder
+  from that and from cloud backup.
+
+There is no Paykit backup yet. See [the plan](PLAN.md).
+
+**Logging.** ESLint forbids `console.log` in the app. Never log a phrase, an
+invite code, a scanned code or a raw error that may hold one. For a Paykit
+error, log only its case and code (`paykitErrors.ts`).
 
 ## Funding
 
@@ -282,6 +419,12 @@ and that the constants in the scripts match `src/config/chains.ts`.
   installs would lose their wallet.
 - Keep WDK, `react-native-bare-kit` and the `bare-*` overrides in step. The
   [README](../README.md#versions) says why bare-kit is pinned.
-- Features share code only through `src/ui` and `src/wallet`, with two
-  exceptions: onboarding uses `RecoveryPhraseSection` from `you`, and You
-  uses `GetTestUsdtButton` from `wallet`.
+- Do not change the Pubky client id in `src/config/paykit.ts`. Pubky grants
+  are bound to it.
+- Never call the wallet from inside a callback that Paykit waits for.
+  [PAYKIT-NOTES.md](PAYKIT-NOTES.md) says why.
+- Features share code only through `src/ui`, `src/wallet` and
+  `src/paykit/service`. They never import `src/pubky` or the other folders of
+  `src/paykit`. There are two exceptions between features: onboarding uses
+  `RecoveryPhraseSection` from `you`, and You uses `GetTestUsdtButton` from
+  `wallet`.

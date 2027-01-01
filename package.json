@@ -24,12 +24,16 @@
     "@expo-google-fonts/atkinson-hyperlegible-mono": "0.4.1",
     "@expo-google-fonts/atkinson-hyperlegible-next": "0.4.1",
     "@expo-google-fonts/bricolage-grotesque": "0.4.1",
+    "@noble/curves": "1.9.7",
     "@noble/hashes": "1.8.0",
     "@noble/secp256k1": "2.2.3",
     "@react-navigation/bottom-tabs": "7.20.0",
     "@react-navigation/native": "7.5.0",
     "@react-navigation/native-stack": "7.20.0",
+    "@scure/base": "1.2.6",
     "@scure/bip39": "2.4.0",
+    "@synonymdev/react-native-paykit": "0.2.0-rc22",
+    "@synonymdev/react-native-pubky": "0.16.0",
     "@tetherto/wdk": "1.0.0-beta.24",
     "@tetherto/wdk-react-native-core": "1.0.0-beta.24",
     "@tetherto/wdk-wallet-btc": "1.0.0-beta.19",
@@ -48,6 +52,8 @@
     "expo-image-picker": "56.0.25",
     "expo-linking": "56.0.19",
     "expo-screen-capture": "56.0.5",
+    "expo-secure-store": "56.0.4",
+    "expo-sqlite": "56.0.6",
     "expo-status-bar": "56.0.4",
     "react": "19.2.3",
     "react-native": "0.85.3",
@@ -62,7 +68,6 @@
   },
   "devDependencies": {
     "@react-native/jest-preset": "0.85.3",
-    "@scure/base": "1.2.6",
     "@tetherto/wdk-worklet-bundler": "1.0.0-beta.15",
     "@types/jest": "29.5.14",
     "@types/node": "22.7.5",
@@ -115,6 +120,9 @@
   },
   "jest": {
     "preset": "jest-expo",
+    "setupFiles": [
+      "<rootDir>/jest.setup.js"
+    ],
     "testMatch": [
       "<rootDir>/src/**/__tests__/**/*.test.ts?(x)"
     ],
@@ -123,7 +131,7 @@
       "<rootDir>/android/"
     ],
     "transformIgnorePatterns": [
-      "/node_modules/(?!(.pnpm|react-native|@react-native|@react-native-community|expo|@expo|@expo-google-fonts|react-navigation|@react-navigation|@sentry/react-native|native-base|@noble|@scure))",
+      "/node_modules/(?!(.pnpm|react-native|@react-native|@react-native-community|expo|@expo|@expo-google-fonts|react-navigation|@react-navigation|@sentry/react-native|native-base|@noble|@scure|@synonymdev|uniffi-bindgen-react-native))",
       "/node_modules/react-native-reanimated/plugin/"
     ]
   }

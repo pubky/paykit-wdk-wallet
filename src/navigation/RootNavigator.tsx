@@ -18,6 +18,8 @@ import { ActivityDetailScreen } from '../features/wallet/ActivityDetailScreen';
 import { ReceiveScreen } from '../features/wallet/ReceiveScreen';
 import { SendScreen } from '../features/wallet/SendScreen';
 import { ScanQrScreen } from '../features/wallet/scan/ScanQrScreen';
+import { PubkySetupScreen } from '../features/you/PubkySetupScreen';
+import { usePaykitLifecycle } from '../paykit/service';
 import { colors, Screen, Text } from '../ui';
 import { useWalletLifecycle } from '../wallet';
 import { MainTabs } from './MainTabs';
@@ -29,7 +31,9 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 export function RootNavigator() {
   const wallet = useWalletLifecycle();
   const [onboarded] = useOnboardingComplete();
-  const { status, unlock } = wallet;
+  const { status, unlock, getMnemonic } = wallet;
+  const showMain = onboarded && status === 'ready';
+  usePaykitLifecycle(showMain, getMnemonic);
 
   // Unlock once at launch. Later locks are deliberate (restoring a phrase
   // during onboarding locks and replaces the wallet) and must not race.
@@ -77,13 +81,13 @@ export function RootNavigator() {
 
   // eslint-disable-next-line react-hooks/refs -- see above: only ever goes from false to true
   navigatorShown.current = true;
-  const showMain = onboarded && status === 'ready';
   return (
     <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.paper } }}>
       {showMain ? (
         <>
           <Stack.Screen name="Main" component={MainTabs} />
           <Stack.Screen name="ActivityDetail" component={ActivityDetailScreen} />
+          <Stack.Screen name="PubkySetup" component={PubkySetupScreen} />
           <Stack.Group screenOptions={{ presentation: 'modal' }}>
             <Stack.Screen name="Send" component={SendScreen} />
             <Stack.Screen name="Receive" component={ReceiveScreen} />

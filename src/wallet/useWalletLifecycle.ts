@@ -32,8 +32,11 @@ export type WalletLifecycle = {
    * Restore from a phrase. Deletes any wallet already on the device first,
    * without asking: the caller must confirm (onboarding does). Throws on an
    * invalid phrase before it deletes anything.
+   *
+   * `beforeReplace` deletes what the app derived from the old phrase. It runs
+   * once the new phrase is known to be valid. If it throws, the old wallet stays.
    */
-  restoreWallet: (mnemonic: string) => Promise<void>;
+  restoreWallet: (mnemonic: string, beforeReplace: () => Promise<void>) => Promise<void>;
   unlock: () => Promise<void>;
   /** The phrase, for the reveal screen. Keep it out of state and logs. */
   getMnemonic: () => Promise<string>;
@@ -54,11 +57,12 @@ function hasStoredWallet(): Promise<boolean> {
 export async function replaceWallet(
   manager: Pick<UseWalletManagerResult, 'status' | 'lock' | 'deleteWallet' | 'restoreWallet'>,
   mnemonic: string,
+  beforeReplace: () => Promise<void>,
 ): Promise<void> {
-  // The last guard: past this point the stored wallet is gone, and WDK's
-  // worklet would refuse a bad phrase only after that.
+  // WDK's worklet would refuse a bad phrase only after the stored wallet is gone.
   const problem = recoveryPhraseProblem(mnemonic);
   if (problem) throw new Error(problem);
+  await beforeReplace();
   // Onboarding only, after the person confirmed: the wallet already on
   // the device (an unfinished onboarding, or one an earlier install left
   // in the Keychain) is deleted. WDK refuses to restore over an existing
@@ -91,7 +95,10 @@ export function useWalletLifecycle(): WalletLifecycle {
     await manager.createWallet(WALLET_ID);
   }, [manager]);
 
-  const restoreWallet = useCallback((mnemonic: string) => replaceWallet(manager, mnemonic), [manager]);
+  const restoreWallet = useCallback(
+    (mnemonic: string, beforeReplace: () => Promise<void>) => replaceWallet(manager, mnemonic, beforeReplace),
+    [manager],
+  );
 
   const unlock = useCallback(async () => {
     await manager.unlock(WALLET_ID);

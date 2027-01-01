@@ -13,6 +13,7 @@ function fakeManager() {
   const calls: string[] = [];
   return {
     calls,
+    beforeReplace: async () => void calls.push('before'),
     manager: {
       status: 'UNLOCKED' as const,
       lock: async () => void calls.push('lock'),
@@ -30,15 +31,22 @@ describe('replaceWallet', () => {
     ['a misspelled word', VALID.replace('sausage', 'sausagge')],
     ['a wrong checksum', 'abandon '.repeat(12)],
     ['a missing word', VALID.replace('legal ', '')],
-  ])('does not lock or delete the stored wallet for %s', async (_name, phrase) => {
-    const { calls, manager } = fakeManager();
-    await expect(replaceWallet(manager, phrase)).rejects.toThrow();
+  ])('changes nothing for %s', async (_name, phrase) => {
+    const { calls, manager, beforeReplace } = fakeManager();
+    await expect(replaceWallet(manager, phrase, beforeReplace)).rejects.toThrow();
     expect(calls).toEqual([]);
   });
 
-  it('replaces the stored wallet with a valid phrase', async () => {
+  it('runs the callback before it replaces the stored wallet', async () => {
+    const { calls, manager, beforeReplace } = fakeManager();
+    await replaceWallet(manager, VALID, beforeReplace);
+    expect(calls).toEqual(['before', 'lock', 'delete', 'restore']);
+  });
+
+  it('keeps the stored wallet when the callback fails', async () => {
     const { calls, manager } = fakeManager();
-    await replaceWallet(manager, VALID);
-    expect(calls).toEqual(['lock', 'delete', 'restore']);
+    const beforeReplace = () => Promise.reject(new Error('storage'));
+    await expect(replaceWallet(manager, VALID, beforeReplace)).rejects.toThrow('storage');
+    expect(calls).toEqual([]);
   });
 });

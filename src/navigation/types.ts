@@ -4,7 +4,7 @@
 //   Onboarding (stack)  Welcome -> CreateOrRestore (-> BackupPhrase) -> Ready
 //   Main (tabs)         Wallet | You
 //   Modals              Send, Receive, ScanQr
-//   Pushed cards        ActivityDetail
+//   Pushed cards        ActivityDetail, PubkySetup
 //
 // Params carry ids and addresses only, never records: screens read current
 // data from the wallet hooks, so a deep link and a tap land on the same,
@@ -36,6 +36,7 @@ export type RootStackParamList = {
   Receive: { asset?: AssetId } | undefined;
   ScanQr: undefined;
   ActivityDetail: { activityId: string };
+  PubkySetup: undefined;
 };
 
 export type RootScreenProps<T extends keyof RootStackParamList> = NativeStackScreenProps<RootStackParamList, T>;

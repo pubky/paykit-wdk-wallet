@@ -5,7 +5,9 @@
 //           also names the build's chain mode), and the build's EVM
 //           chain (src/config/evmChain.ts: Sepolia, or the local Arbitrum
 //           fork, named too): RPC, chain id, history API, USD₮ contract
-//   WDK     package versions
+//   Pubky   the homeserver new pubkys are created on, and the Dispatch
+//           that carries Paykit's messages (src/config/paykit.ts)
+//   WDK and Paykit  package versions
 //
 // Everything shown is public and fixed by the build, so there is nothing to
 // load or refresh.
@@ -14,7 +16,8 @@ import { View } from 'react-native';
 
 import { BTC_CHAIN } from '../../config/btcChain';
 import { EVM_CHAIN } from '../../config/evmChain';
-import { WDK_PACKAGES } from '../../config/versions';
+import { DISPATCH_ORIGIN, STAGING_HOMESERVER } from '../../config/paykit';
+import { PAYKIT_PACKAGES, WDK_PACKAGES } from '../../config/versions';
 import { DetailRow, Divider, KeyText } from '../../ui';
 
 // The default builds (Mutinynet, Sepolia) read as they always have; any
@@ -23,6 +26,9 @@ const BTC_DETAILS_HINT =
   `Fee rates and block times: ${BTC_CHAIN.esploraApi}` + (BTC_CHAIN.buildSwitch ? `. Chain mode: ${BTC_CHAIN.buildSwitch}.` : '');
 const EVM_DETAILS_HINT =
   `History: ${EVM_CHAIN.activityApi ?? 'none'}` + (EVM_CHAIN.buildSwitch ? `. Chain mode: ${EVM_CHAIN.buildSwitch}.` : '');
+
+const packageList = (packages: readonly { name: string; version: string }[]) =>
+  packages.map((p) => `${p.name} ${p.version}`).join('\n');
 
 const ROWS: { label: string; value: ReactNode; hint?: string }[] = [
   {
@@ -36,7 +42,10 @@ const ROWS: { label: string; value: ReactNode; hint?: string }[] = [
     hint: EVM_DETAILS_HINT,
   },
   { label: EVM_CHAIN.tokenLabel, value: <KeyText value={EVM_CHAIN.usdtToken} small /> },
-  { label: 'WDK', value: WDK_PACKAGES.map((p) => `${p.name} ${p.version}`).join('\n') },
+  { label: 'Pubky homeserver (staging)', value: <KeyText value={STAGING_HOMESERVER} small /> },
+  { label: 'Dispatch (staging)', value: DISPATCH_ORIGIN },
+  { label: 'WDK', value: packageList(WDK_PACKAGES) },
+  { label: 'Paykit', value: packageList(PAYKIT_PACKAGES) },
 ];
 
 export function NetworkDetailsSection() {

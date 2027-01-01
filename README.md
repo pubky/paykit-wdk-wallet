@@ -1,29 +1,59 @@
 # WDK example wallet
 
 A React Native example wallet built on
-[Tether WDK](https://wdk.tether.io/). WDK holds the keys and moves test
-Bitcoin and test USD₮.
+[Tether WDK](https://wdk.tether.io/) and
+[Pubky Paykit](https://github.com/pubky/paykit-rs) 0.2. WDK holds the keys
+and moves test Bitcoin and test USD₮. Paykit connects the wallet to its
+user's pubky, a public key that people can know them by.
 
 > **Testnet only. Not production software.** This repository is a reference
 > for developers. Keys are stored with simple demo-grade protection. Never
 > put real funds on a phrase from this app.
 
-> **Paykit 0.2 is coming back in follow-up PRs.** The earlier version also
-> used [Pubky Paykit](https://github.com/pubky/paykit-rs) 0.1 to pay people
-> instead of addresses. That code is removed, and this version pays
-> addresses only. [`docs/PLAN.md`](docs/PLAN.md) has the order of work.
+> **Paykit cannot pay anyone yet.** This version sets up the pubky and keeps
+> Paykit connected, but it still pays addresses only. Payments, contacts and
+> payment requests come in the next PRs: see [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Status
 
 What works today: create or restore a wallet, see balances, receive, send
 with a fee quote, scan a payment code, mint test USD₮, and read activity.
+New in this version: set up a pubky from the wallet's recovery phrase, keep
+Paykit connected, and sign out again.
 
-Recorded for this version on 1 January 2027:
+Checks of this version, on 1 January 2027, with Release builds on an iPhone 17
+simulator (iOS 26.5) and an Android API 36 emulator (arm64), against the
+staging homeserver and Dispatch:
+
+| Check | iOS | Android |
+|---|---|---|
+| Typecheck, lint and 590 unit tests | Pass | Pass |
+| `expo export`, `expo prebuild` and the Release build | Pass | Pass |
+| Create a pubky with an invite code; a wrong code is refused | Pass | Not run |
+| Sign in to an existing pubky | Pass | Pass |
+| Setup goes on after the app is killed halfway | Pass | Not run |
+| Paykit connects again after a relaunch and after the background | Pass | Pass |
+| Go offline and online again | Not run | Pass |
+| Sign with this phone, after another one signed | Pass | Pass, after one failure (see below) |
+| Sign out of Pubky, then sign in again | Pass | Pass, also offline |
+| Delete and reinstall the app, then sign in again | Pass | Not run |
+| Replace the wallet, which also forgets the pubky | Pass | Not run |
+| The database file is encrypted | Pass | Not run |
+| The database stays out of device backups | File attribute set | Manifest rules set |
+
+**Sign with this phone** failed once in six tries on Android with "Couldn't
+connect to Pubky". The next try worked, and the failure did not come back. Its
+cause is not known.
+
+The unit tests run on Node with stand-ins for the native modules. They do
+not prove that Paykit, Pubky or the encrypted database work on a phone.
+
+The version before this one had no Pubky or Paykit. Recorded for it on
+1 January 2027:
 
 | Check | Result |
 |---|---|
 | `npm ci` and the WDK worklet bundle | Pass |
-| Typecheck, lint and unit tests (23 suites, 219 tests) | Pass |
 | `expo export`: Metro bundles the app for iOS and Android | Pass |
 | `expo prebuild` generates the iOS and Android projects | Pass |
 | Release build runs on an iPhone 17 simulator (iOS 26.5) | Pass |
@@ -36,11 +66,11 @@ Recorded for this version on 1 January 2027:
 | Wrong scan inputs are refused | Pass |
 | Ethereum activity | Did not load (see below) |
 
-**Not checked on this version:** sending a payment, minting test USD₮,
+**Not checked on either version:** sending a payment, minting test USD₮,
 scanning with the camera or from a photo, and running on a physical phone.
 An earlier version, on Expo SDK 55 and older WDK packages, moved real
-testnet money in both assets in October 2026. That does not prove this
-version does.
+testnet money in both assets in October 2026. That does not prove that
+these versions do.
 
 **Known limit: Ethereum history may not load.** On 1 January 2027,
 Blockscout's public Sepolia API (`eth-sepolia.blockscout.com`) answered
@@ -60,6 +90,10 @@ load Ethereum history", while balances and Bitcoin history worked.
 | `@tetherto/wdk-wallet-evm` | 1.0.0-beta.29 |
 | `@tetherto/wdk-worklet-bundler` | 1.0.0-beta.15 |
 | `react-native-bare-kit` | 0.14.5 |
+| `@synonymdev/react-native-paykit` | 0.2.0-rc22 |
+| `@synonymdev/react-native-pubky` | 0.16.0 |
+| `expo-sqlite` (with SQLCipher) | 56.0.6 |
+| `expo-secure-store` | 56.0.4 |
 
 All are pinned exactly in `package.json`.
 
@@ -96,13 +130,28 @@ erased simulator.
 | Scan a payment code: camera, photo or paste | Wallet > Scan | `src/features/wallet/scan/ScanQrScreen.tsx`, `src/features/wallet/scan/parseScannedCode.ts` |
 | Transaction history | Wallet > Activity, Activity detail | `src/wallet/useActivity.ts`, `src/features/wallet/activity/ActivityRow.tsx` |
 | Mint test USD₮ (Aave faucet) | You > Test funds | `src/features/wallet/GetTestUsdtButton.tsx`, `src/wallet/useUsdtFaucet.ts` |
+| Set up a pubky: create one with an invite code, or sign in | You > Pubky > Set up Pubky | `src/features/you/PubkySetupScreen.tsx`, `src/pubky/account.ts`, `src/paykit/service/enrol.ts` |
+| See the pubky and its connection, sign with this phone, sign out | You > Pubky | `src/features/you/PubkySection.tsx`, `src/paykit/service/paykitService.ts` |
 | Show the recovery phrase | You > Recovery phrase | `src/features/you/RecoveryPhraseSection.tsx` |
-| Networks and WDK versions in use | You > Network details | `src/features/you/NetworkDetailsSection.tsx` |
+| Networks, Pubky servers and package versions in use | You > Network details | `src/features/you/NetworkDetailsSection.tsx` |
 
 By default, Bitcoin runs on Mutinynet (a signet with 30-second blocks) and
 USD₮ on Ethereum Sepolia, where ETH pays the gas.
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) explains how it fits
 together.
+
+## Source layout
+
+| Folder | What is in it |
+|---|---|
+| `src/features/`, `src/navigation/`, `src/ui/` | Screens, routes and the design system |
+| `src/wallet/` | The wallet service on top of WDK |
+| `src/pubky/` | The pubky from the recovery phrase, its account and session |
+| `src/paykit/store/` | Paykit's encrypted store. You can copy this folder into another app. |
+| `src/paykit/homeserver/` | Paykit's access to Pubky homeservers. You can copy this one too. |
+| `src/paykit/service/` | Connects the wallet to Paykit and keeps it running |
+| `src/config/` | Networks, servers and versions |
+| `plugins/` | Expo config plugins for the native projects |
 
 ## Run it
 
@@ -245,6 +294,29 @@ to 3, where the Paykit 0.1 version received money from contacts.
 Background, as researched in October 2026:
 [`docs/research/04-testnet-funding.md`](docs/research/04-testnet-funding.md).
 
+## Set up a pubky
+
+Open You > Pubky > **Set up Pubky**. The pubky comes from the wallet's
+recovery phrase, so the same words bring it back.
+
+- **Create my pubky** makes an account on the Pubky staging homeserver. It
+  needs an invite code.
+- **I already have an account** signs in, without a code. Use it after you
+  restore a phrase that already has a pubky.
+
+**Where invite codes come from.** The staging homeserver makes them, and only
+someone with its admin password can ask for one. Ask the Pubky team. Each
+code works once. Never commit one.
+
+Setup writes real data to shared staging services: an account on the
+homeserver, a public record that says where the account is, and an app
+registration at the Dispatch, the server that carries Paykit's messages.
+Use a phrase that you made for testing.
+
+Only one app or device signs for a pubky. If another one does, the app says
+so and offers **Sign with this phone**, which stops the other one from
+signing.
+
 ## Run on Bitkit's networks
 
 Two build-time switches move the wallet to the networks that Bitkit's Debug
@@ -260,7 +332,7 @@ builds use. Any unknown value stops the app at launch.
 Use a separate install for each mode. The guides are
 [`docs/BITKIT-DEMO.md`](docs/BITKIT-DEMO.md) (Bitcoin) and
 [`docs/BITKIT-USDT-FORK.md`](docs/BITKIT-USDT-FORK.md) (USD₮). Paying
-Bitkit by pubky returns with Paykit 0.2.
+Bitkit by pubky returns in a later PR ([`docs/PLAN.md`](docs/PLAN.md)).
 
 ## Checks
 
@@ -283,6 +355,11 @@ xcrun simctl spawn <udid> defaults write com.jasonvdb.paykitwdkwallet EXDevMenuS
 ## Documentation
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): how the app is built.
+- [`docs/PAYKIT-NOTES.md`](docs/PAYKIT-NOTES.md): what to know before you
+  use Paykit 0.2 in React Native.
+- [`src/paykit/store/README.md`](src/paykit/store/README.md) and
+  [`src/paykit/homeserver/README.md`](src/paykit/homeserver/README.md): the
+  two folders you can copy.
 - [`docs/DESIGN.md`](docs/DESIGN.md): colors, type, screens and wording.
 - [`docs/PLAN.md`](docs/PLAN.md): decisions and the next PRs.
 - [`docs/research/03-wdk.md`](docs/research/03-wdk.md): WDK research from

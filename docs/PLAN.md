@@ -24,22 +24,37 @@ There is no migration from the Paykit 0.1 version.
 | Real funds | No mode for them. | Key protection is demo-grade. |
 | Accounts | Account 0 only, for both chains. | The simplest wallet that works. |
 | Worklet permissions | `wdk.config.js` lists the methods the app may call, and a test pins the list. | The worklet holds the keys. A new permission must be a deliberate change. |
+| Pubky identity | Derived from the wallet's recovery phrase, on demand. Never stored. | One phrase restores the money and the pubky. |
+| Signing for the pubky | This app signs for the identity and approves itself. It takes the role from another device only when the person asks. | No second app is needed. Two phones that took over by themselves would do it in turns. |
+| Sign up or sign in | The person chooses. | A failed sign-in can be a lost connection, and an invite code works once. |
+| Paykit's state | One encrypted database. Its key is in the Keychain or Keystore. | The state will hold payment evidence. |
+| Missing or damaged state | A missing key starts empty. A key that cannot be read, or a file that does not open, is an error and deletes nothing. | The file can hold the only evidence of a payment. |
+| `/pub/` files | Always read publicly, never with the session. | Paykit's contract allows it, and it needs no fallback. |
+| Current homeserver | The newest verified pkarr packet decides. If it names another homeserver, or has no `_pubky` record, the answer is "no". No packet found, a bad signature or a failed lookup is an error. | The same rule as Bitkit. An error lets Paykit ask again later. |
+| Sign out of Pubky | In the You tab, behind a confirmation. | Shows the whole sign-out order. |
+| Replacing the wallet | Deletes local Pubky and Paykit data only. | Leaving the Dispatch needs an open wallet and the old phrase. |
+| Dispatch and homeserver | Staging only. | This is a demo on test networks. |
 | App identifiers | The bundle id, the `paykitwdk://` scheme and WDK's wallet id do not change. | Existing installs would no longer find their wallet. |
 
 ## The four PRs
 
-1. **WDK alone (this version).** Remove Paykit 0.1, upgrade to Expo SDK 56
+1. **WDK alone (done).** Remove Paykit 0.1, upgrade to Expo SDK 56
    and the latest tested WDK packages, and ship a wallet that pays
    addresses.
-2. **Paykit 0.2 foundation.** Its storage, the connection to a Pubky
-   homeserver, and enrolling the wallet's identity. Enrolment gets its own
-   flag, separate from "onboarding complete".
+2. **Paykit 0.2 foundation (this version).** Its encrypted store, the
+   connection to a Pubky homeserver, enrolling the wallet's identity, the
+   loop that keeps Paykit up to date, and a Pubky section in the You tab.
+   Pubky has its own flag, separate from "onboarding complete".
 3. **WDK as Paykit's payment method.** Bitcoin and test USD₮, with payment
-   proofs. This PR puts `signTypedData` back in `wdk.config.js`, together
-   with its guard. [ARCHITECTURE.md](ARCHITECTURE.md#kept-for-pr-3) lists
-   the code kept for it.
+   proofs. It replaces `src/paykit/service/placeholderMethod.ts`, and calls
+   `resumePayments` in the host loop, after the first whole read and before
+   the flush. This PR also puts `signTypedData` back in `wdk.config.js`,
+   together with its guard. [ARCHITECTURE.md](ARCHITECTURE.md#kept-for-payment-proofs)
+   lists the code kept for it.
 4. **The screens.** Contacts, payment requests, payments to people, and
-   backup. The seal from [DESIGN.md](DESIGN.md#the-seal) returns here.
+   backup. It stores Paykit's events first and then acknowledges them. Until
+   then the app acknowledges none, so Paykit keeps its duty events. The seal
+   from [DESIGN.md](DESIGN.md#the-seal) returns here.
 
 Recurring requests and automatic payments (Allowances) come after these
 four.
