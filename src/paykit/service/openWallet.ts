@@ -1,0 +1,124 @@
+// One open Paykit wallet with its database, its loop and the signer's work.
+// Close it before another one is opened: two on one database would damage
+// each other.
+import { WalletEnrollment, WalletHost, type NativeWallet } from '@synonymdev/react-native-paykit';
+import { getRandomValues } from 'expo-crypto';
+
+import { withIdentitySecret, type PubkyIdentity } from '../../pubky/identity';
+import { loadSession } from '../../pubky/sessionStorage';
+import { createWalletHomeserver } from '../homeserver';
+import { pubkyClient } from '../homeserver/pubkyClient';
+import { sessionIsCurrent } from '../homeserver/sessionIsCurrent/sessionIsCurrent';
+import { openWalletDatabase, SqliteWalletStore, type SqlDatabase } from '../store';
+import { enrol, type EnrolmentSetup } from './enrol';
+import { EnrolmentRecords } from './enrolmentRecord';
+import { HostLoop, type FeedState } from './hostLoop';
+import { failureFrom } from './paykitErrors';
+import { placeholderDeclaration, placeholderEndpoints, placeholderMethod } from './placeholderMethod';
+import { resumeAppApprovals, takeOverSigning } from './signer';
+import { loadSignerId, saveSignerId } from './signerIdStorage';
+
+/** The longest that Paykit takes to leave. */
+const LEAVE_LIMIT_MS = 5_000n;
+
+/** How often the host guide ("Approve an app") wants resumeAppApprovals on a return to the front. */
+const APPROVALS_INTERVAL_MS = 60 * 60 * 1000;
+
+export type OpenWalletOptions = {
+  /** Forget the enrolment on record and make a new app. */
+  asNewApp: boolean;
+  /** Make this phone the signer first. Only when the user asks for it. */
+  takeOver: boolean;
+  readPhrase: () => Promise<string>;
+  onFeedState: (state: FeedState) => void;
+  /** Paykit waits for the call that reports this, so only note it. */
+  onSessionRejected: () => void;
+};
+
+export class OpenWallet {
+  private readonly loop: HostLoop;
+  /** The last resumeAppApprovals. It uses the database, so wait for it before closing that. */
+  private approvals: Promise<void> = Promise.resolve();
+  private approvalsDueAt = 0;
+
+  private constructor(
+    private readonly wallet: NativeWallet,
+    private readonly setup: EnrolmentSetup,
+    private readonly database: SqlDatabase,
+    private readonly readPhrase: () => Promise<string>,
+    onFeedState: (state: FeedState) => void,
+  ) {
+    this.loop = new HostLoop(wallet, onFeedState);
+  }
+
+  /** Enrols the wallet first if that is not finished. */
+  static async open(identity: PubkyIdentity, options: OpenWalletOptions): Promise<OpenWallet> {
+    const database = openWalletDatabase(identity.publicKey);
+    try {
+      const store = new SqliteWalletStore(database);
+      const homeserver = createWalletHomeserver({
+        client: pubkyClient,
+        session: async (pubky) => {
+          const session = await loadSession(pubky);
+          return session && { secret: session.grantSecret, homeserver: session.homeserver };
+        },
+        sessionIsCurrent,
+        onSessionRejected: options.onSessionRejected,
+      });
+      const setup: EnrolmentSetup = {
+        enrollment: new WalletEnrollment(store),
+        host: new WalletHost(store, homeserver, placeholderMethod, placeholderDeclaration, placeholderEndpoints),
+        records: new EnrolmentRecords(database),
+        loadSignerId,
+        saveSignerId,
+        // Not getRandomBytes: in a dev build it can fall back to Math.random.
+        randomBytes: (length) => getRandomValues(new Uint8Array(length)),
+      };
+
+      if (options.asNewApp) setup.records.clear();
+      if (options.takeOver) await takeOverSigning(setup, identity);
+      // The bindings return the class, which also has uniffiDestroy.
+      const wallet = (await enrol(setup, identity)) as NativeWallet;
+      return new OpenWallet(wallet, setup, database, options.readPhrase, options.onFeedState);
+    } catch (error) {
+      database.close();
+      throw error;
+    }
+  }
+
+  /** Starts the work that an open wallet does while the app is in front. */
+  run(): void {
+    this.loop.start();
+    if (Date.now() >= this.approvalsDueAt) this.approvals = this.resumeApprovals();
+  }
+
+  /** The wallet stays open. */
+  enterBackground(): void {
+    void this.loop.enterBackground();
+  }
+
+  /** Paykit must be done with the database before that closes, so the order matters. */
+  async close({ leave = false } = {}): Promise<void> {
+    this.loop.stop();
+    await this.approvals;
+    if (leave) {
+      // An app that left never comes back: a later sign-in must enrol a new one.
+      this.setup.records.clear();
+      // Every answer, also an error, means that this phone is done.
+      await this.wallet.leaveDispatch(LEAVE_LIMIT_MS).catch(() => {});
+    }
+    await this.wallet.shutdown().catch(() => console.warn('Paykit did not confirm that it released its store'));
+    await this.loop.ended;
+    this.wallet.uniffiDestroy();
+    this.database.close();
+  }
+
+  private async resumeApprovals(): Promise<void> {
+    this.approvalsDueAt = Infinity;
+    const done = await withIdentitySecret(this.readPhrase, (identity) => resumeAppApprovals(this.setup, identity)).catch(
+      // Not a problem: the device that signs does this work.
+      (error) => failureFrom(error) === 'signer-elsewhere',
+    );
+    this.approvalsDueAt = done ? Date.now() + APPROVALS_INTERVAL_MS : 0;
+  }
+}

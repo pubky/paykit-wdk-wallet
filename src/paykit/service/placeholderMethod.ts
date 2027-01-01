@@ -1,4 +1,4 @@
-// PR 3 replaces this file.
+// A stand-in until this app has a real payment method.
 //
 // Paykit needs a payment method to open a wallet. This one pays nothing and
 // offers no way to be paid. Because it declares no history, Paykit itself also

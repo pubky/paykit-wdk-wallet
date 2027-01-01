@@ -30,11 +30,9 @@ const FAILURE_TEXT: Record<Failure, string> = {
   'rate-limited': 'Too many attempts. Wait a minute, then try again.',
   unreachable: "Couldn't reach Pubky. Check your connection, then try again.",
   'try-again': "Couldn't connect to Pubky. Check your connection, then try again.",
-  'signer-elsewhere': 'Another app or device signs for your pubky.',
   'start-over': "Connecting this wallet to your pubky didn't finish. Try again to start over.",
   'clock-wrong': "This phone's clock is wrong. Set the date and time to automatic, then try again.",
   'update-app': 'A newer version of this app set up your pubky. Update the app, then try again.',
-  removed: 'This wallet was removed from your pubky.',
   storage: "Couldn't read or save Pubky data on this phone. Check that it has free space, then try again.",
   unknown: 'Something went wrong with Pubky. Try again.',
 };

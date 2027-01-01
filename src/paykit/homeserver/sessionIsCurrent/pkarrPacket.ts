@@ -4,7 +4,8 @@
 import { ed25519 } from '@noble/curves/ed25519';
 import { bytesToNumberBE } from '@noble/curves/utils';
 import { concatBytes, utf8ToBytes } from '@noble/hashes/utils';
-import { utils } from '@scure/base';
+
+import { z32 } from '../z32';
 
 const SIGNATURE_BYTES = 64;
 /** The signature and the 8-byte timestamp come before the DNS packet. */
@@ -14,12 +15,6 @@ export const MAX_PAYLOAD_BYTES = HEADER_BYTES + 1000;
 const DNS_HEADER_BYTES = 12;
 const SVCB = 64;
 const HTTPS = 65;
-
-const z32 = utils.chain(
-  utils.radix2(5),
-  utils.alphabet('ybndrfg8ejkmcpqxot1uwisza345h769'),
-  utils.join(''),
-);
 
 export type PkarrPacket = {
   /** When the identity signed it, in microseconds. The newest packet is the valid one. */

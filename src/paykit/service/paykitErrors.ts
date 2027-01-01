@@ -1,7 +1,7 @@
 // Turns Paykit's errors into the few answers that the app treats differently.
 import { StorageError, WalletError, WalletError_Tags } from '@synonymdev/react-native-paykit';
 
-export type EnrolmentFailure =
+export type PaykitFailure =
   /** A network or service problem. The same call can work later. */
   | 'try-again'
   /** Another app or device signs for the identity. Only the user may take that over. */
@@ -18,25 +18,26 @@ export type EnrolmentFailure =
   | 'storage'
   | 'unknown';
 
-export class EnrolmentError extends Error {
-  constructor(readonly failure: EnrolmentFailure) {
-    super(`Paykit enrolment: ${failure}`);
-    this.name = 'EnrolmentError';
+export class PaykitError extends Error {
+  constructor(readonly failure: PaykitFailure) {
+    super(`Paykit: ${failure}`);
+    this.name = 'PaykitError';
   }
 }
 
-/** Runs `action`, logs why it failed and throws that as an EnrolmentError. */
-export async function withEnrolmentErrors<Result>(action: () => Promise<Result>): Promise<Result> {
+/** Runs `action`, logs why it failed and throws that as a PaykitError. */
+export async function withPaykitErrors<Result>(action: () => Promise<Result>): Promise<Result> {
   try {
     return await action();
   } catch (error) {
-    if (error instanceof EnrolmentError) throw error;
-    console.warn(`Paykit enrolment failed: ${describe(error)}`);
-    throw new EnrolmentError(enrolmentFailureFrom(error));
+    if (error instanceof PaykitError) throw error;
+    console.warn(`Paykit failed: ${describe(error)}`);
+    throw new PaykitError(failureFrom(error));
   }
 }
 
-export function enrolmentFailureFrom(error: unknown): EnrolmentFailure {
+export function failureFrom(error: unknown): PaykitFailure {
+  if (error instanceof PaykitError) return error.failure;
   if (StorageError.instanceOf(error)) return 'storage';
   if (!WalletError.instanceOf(error)) return 'unknown';
 

@@ -4,75 +4,43 @@
 // Each step is saved before the next one starts. After a crash or a lost
 // connection, call `enrol` again: it goes on with the same enrolment and never
 // makes a second app.
-import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
+import { bytesToHex } from '@noble/hashes/utils';
 import {
-  WalletError,
-  WalletError_Tags,
   WalletScopes,
   type NativeWalletInterface,
-  type SelfEnrollmentApproval,
   type WalletEnrollmentInterface,
   type WalletHostInterface,
 } from '@synonymdev/react-native-paykit';
 
 import { DISPATCH_ORIGIN, PUBKY_CLIENT_ID } from '../../config/paykit';
 import type { PubkyIdentity } from '../../pubky/identity';
-import { EnrolmentError, withEnrolmentErrors } from './enrolmentErrors';
+import { toBuffer, toHex } from './bytes';
 import type { EnrolmentRecordAt, EnrolmentRecords } from './enrolmentRecord';
-import type { loadSignerId, saveSignerId } from './signerIdStorage';
+import { withPaykitErrors } from './paykitErrors';
+import { secretOf, withSignerRestore, type SignerSetup } from './signer';
 
 const SCOPES = WalletScopes.create({ pay: true, request: true });
 
-export type EnrolmentSetup = {
+export type EnrolmentSetup = SignerSetup & {
   enrollment: WalletEnrollmentInterface;
-  host: Pick<
-    WalletHostInterface,
-    'approveOwnEnrollment' | 'completeEnrollment' | 'load' | 'restoreOwnSigner' | 'takeOverSigning'
-  >;
+  host: Pick<WalletHostInterface, 'approveOwnEnrollment' | 'completeEnrollment' | 'load'>;
   records: EnrolmentRecords;
-  loadSignerId: typeof loadSignerId;
-  saveSignerId: typeof saveSignerId;
   /** Must be cryptographically secure: one value becomes a secret. */
   randomBytes: (length: number) => Uint8Array;
 };
 
 /**
  * Starts the enrolment, or goes on with the one on record, and returns the
- * open wallet. Throws an EnrolmentError. Run one call at a time, and shut the
+ * open wallet. Throws a PaykitError. Run one call at a time, and shut the
  * wallet down before the next one.
  */
 export function enrol(setup: EnrolmentSetup, identity: PubkyIdentity): Promise<NativeWalletInterface> {
-  return withEnrolmentErrors(async () => {
+  return withPaykitErrors(async () => {
     let record = setup.records.load(identity.publicKey) ?? start(setup, identity.publicKey);
     if (record.step === 'started') record = await prepare(setup, record);
     if (record.step === 'prepared') record = await approve(setup, record, identity);
     if (record.step === 'joined') return setup.host.load(toBuffer(record.appId));
     return complete(setup, record);
-  });
-}
-
-/**
- * Makes this phone the identity's signer again after Paykit answered
- * SignerRestoreRequired. Make the refused call again once after this, not in
- * a loop. It never takes the role from another device.
- */
-export function restoreSigner(setup: EnrolmentSetup, identity: PubkyIdentity): Promise<void> {
-  return withEnrolmentErrors(async () => {
-    const savedId = await setup.loadSignerId(identity.publicKey);
-    if (!savedId) throw new EnrolmentError('signer-elsewhere');
-    const { signerId } = await setup.host.restoreOwnSigner(secretOf(identity), toBuffer(savedId));
-    await setup.saveSignerId(identity.publicKey, toHex(signerId));
-  });
-}
-
-/**
- * Takes signing over from another app or device. Call this only when the user
- * asks for it: two phones that did it by themselves would do it in turns.
- */
-export function takeOverSigning(setup: EnrolmentSetup, identity: PubkyIdentity): Promise<void> {
-  return withEnrolmentErrors(async () => {
-    const { signerId } = await setup.host.takeOverSigning(secretOf(identity));
-    await setup.saveSignerId(identity.publicKey, toHex(signerId));
   });
 }
 
@@ -119,7 +87,7 @@ async function approve(
     authSecret,
     auth.scopes,
   );
-  const approveRequest = () =>
+  const approval = await withSignerRestore(setup, identity, () =>
     host.approveOwnEnrollment(
       secretOf(identity),
       DISPATCH_ORIGIN,
@@ -128,17 +96,8 @@ async function approve(
       clientKey,
       auth.capabilities,
       authSecret,
-    );
-
-  let approval: SelfEnrollmentApproval;
-  try {
-    approval = await approveRequest();
-  } catch (error) {
-    const needsRestore = WalletError.instanceOf(error) && error.tag === WalletError_Tags.SignerRestoreRequired;
-    if (!needsRestore) throw error;
-    await restoreSigner(setup, identity);
-    approval = await approveRequest();
-  }
+    ),
+  );
   await saveSignerId(publicKey, toHex(approval.signerId));
   await enrollment.acceptApproval(toBuffer(reference), approval.identity, approval.claim);
 
@@ -161,17 +120,4 @@ async function complete(
     throw error;
   }
   return wallet;
-}
-
-/** Not a copy: whoever made the identity clears these bytes. */
-function secretOf({ secret }: PubkyIdentity): ArrayBuffer {
-  return secret.buffer as ArrayBuffer;
-}
-
-function toBuffer(hex: string): ArrayBuffer {
-  return new Uint8Array(hexToBytes(hex)).buffer;
-}
-
-function toHex(bytes: ArrayBuffer): string {
-  return bytesToHex(new Uint8Array(bytes));
 }

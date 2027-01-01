@@ -79,10 +79,12 @@ stay in memory until they are garbage collected.
 | `src/paykit/store/` | Paykit's `WalletStore` on SQLCipher. See its [README](../src/paykit/store/README.md). |
 | `src/paykit/homeserver/` | Paykit's `WalletHomeserver`. See its [README](../src/paykit/homeserver/README.md). |
 | `src/paykit/homeserver/sessionIsCurrent/` | Temporary: asks the pkarr relays which homeserver a pubky names. |
-| `src/paykit/service/paykitService.ts` | The one Paykit wallet: opens, runs and closes it, and tells the screens its status. |
+| `src/paykit/service/paykitService.ts` | Set-up, retry, sign-out, and the status that the screens show. |
+| `src/paykit/service/openWallet.ts` | One open Paykit wallet: opens it, runs it and closes it in the right order. |
 | `src/paykit/service/enrol.ts` | Adds this app to the identity, in steps that can resume. |
+| `src/paykit/service/signer.ts` | Signing for the identity: restore, take over, periodic work. |
 | `src/paykit/service/hostLoop.ts` | Reads the feed and sends what is queued while the app is in front. |
-| `src/paykit/service/placeholderMethod.ts` | A payment method that pays nothing. PR 3 replaces it. |
+| `src/paykit/service/placeholderMethod.ts` | A payment method that pays nothing, until the app has a real one. |
 | `src/ui/` | The design system from [DESIGN.md](DESIGN.md). |
 | `src/navigation/` | Routes, the launch gate, onboarding stack, tabs and deep links. |
 | `src/features/onboarding/` | Welcome, create or restore, write the phrase down, ready. |
@@ -115,7 +117,7 @@ API, address rules, where test funds come from, WDK's asset ids and the
 words on screen. Nothing else should name a network.
 
 The profiles also hold `endpointId`, `proofFormat` (Bitcoin) and
-`paymentTime` (EVM). Nothing reads these until PR 3.
+`paymentTime` (EVM). Nothing reads these yet. Payment proofs will.
 
 Nothing at runtime stops you from switching the mode of an existing
 install, and every mode uses the same `WALLET_ID`. Use a separate install
@@ -182,10 +184,10 @@ connection fails. `worklet/bare-tls-socket-methods` adds them, and
 `wdk.config.js` loads it before WDK. Only the regtest mode uses TLS;
 Mutinynet uses plain TCP. Remove the shim when `bare-tls` has these methods.
 
-### Kept for PR 3
+### Kept for payment proofs
 
 These parts have tests but are not, or not fully, used today. They stay
-because PR 3 needs them for payment proofs:
+because payment proofs will need them:
 
 | Code | Purpose | Used today |
 |---|---|---|
@@ -197,7 +199,7 @@ because PR 3 needs them for payment proofs:
 | `accountIndex` on `ActivityItem` | Which account a transaction used. | Always 0 |
 
 `signTypedData` is not in `allowedMethods`. An EIP-712 signature can
-authorize spending, so PR 3 must add it back only together with its guard.
+authorize spending, so add it back only together with its guard.
 
 ## Paykit (`src/paykit`, `src/pubky`)
 
@@ -260,17 +262,9 @@ recovery phrase, at most once each time it comes to the front.
 
 ### When the key or the file is missing
 
-| What the app finds | What it does |
-|---|---|
-| No database key, or a key for another pubky | Deletes the database files, makes a new key and starts empty. |
-| The key, but no file (after an iOS reinstall) | Starts empty with the same key. |
-| The key cannot be read, for example before the first unlock | Reports an error and deletes nothing. |
-| A damaged key record, or a file that does not open with the key | Reports an error and deletes nothing. |
-
-The last two never delete by themselves, because the file can hold the only
-evidence of a payment. The person can start empty with **Sign out of
-Pubky**. On Android, `expo-secure-store` reports a value that it can no
-longer decrypt as missing, so that case starts empty.
+The store's [README](../src/paykit/store/README.md#opening) lists each case. The
+app never deletes a damaged key or file by itself. The person can start empty
+with **Sign out of Pubky**.
 
 ## The Send flow
 
@@ -372,11 +366,11 @@ folders on this device.
   device-to-device transfer, so data extraction rules exclude every folder
   from that and from cloud backup.
 
-There is no Paykit backup yet. PR 4 adds it.
+There is no Paykit backup yet. See [the plan](PLAN.md).
 
 **Logging.** ESLint forbids `console.log` in the app. Never log a phrase, an
 invite code, a scanned code or a raw error that may hold one. For a Paykit
-error, log only its case and code (`enrolmentErrors.ts`).
+error, log only its case and code (`paykitErrors.ts`).
 
 ## Funding
 

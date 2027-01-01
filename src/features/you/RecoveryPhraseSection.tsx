@@ -9,22 +9,16 @@
 // - never logged, never copied to the clipboard (other apps can read it),
 //   and the error path shows a fixed message, never the thrown error.
 import { useState } from 'react';
-import { Alert, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
-import { Button, RecoveryWords, Text, space, useForegroundSecret } from '../../ui';
+import { Button, RecoveryWords, Text, confirm, space, useForegroundSecret } from '../../ui';
 import { useWalletLifecycle } from '../../wallet';
 
 function confirmReveal(): Promise<boolean> {
-  return new Promise((resolve) =>
-    Alert.alert(
-      'Show your recovery phrase?',
-      'Anyone who sees these words can take this wallet and your pubky. Check that nobody is watching and nothing is recording the screen.',
-      [
-        { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
-        { text: 'Show', style: 'destructive', onPress: () => resolve(true) },
-      ],
-      { cancelable: true, onDismiss: () => resolve(false) },
-    ),
+  return confirm(
+    'Show your recovery phrase?',
+    'Anyone who sees these words can take this wallet and your pubky. Check that nobody is watching and nothing is recording the screen.',
+    'Show',
   );
 }
 

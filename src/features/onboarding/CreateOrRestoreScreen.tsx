@@ -20,12 +20,12 @@
 // not lost by accident.
 import * as Clipboard from 'expo-clipboard';
 import { useState } from 'react';
-import { Alert, Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { demoPrefill } from '../../config/demo';
 import type { OnboardingScreenProps } from '../../navigation/types';
 import { paykitService } from '../../paykit/service';
-import { Button, Divider, Input, Screen, Text, space, useScreenCaptureBlock } from '../../ui';
+import { Button, Divider, Input, Screen, Text, confirm, space, useScreenCaptureBlock } from '../../ui';
 import { normalizeMnemonic, recoveryPhraseProblem, useWalletLifecycle } from '../../wallet';
 import { RecoveryPhraseSection } from '../you/RecoveryPhraseSection';
 
@@ -39,16 +39,10 @@ function phraseHint(text: string): string | undefined {
 
 /** Ask before deleting the wallet on this device. Resolves true to go ahead. */
 function confirmReplace(): Promise<boolean> {
-  return new Promise((resolve) =>
-    Alert.alert(
-      'Replace the wallet on this device?',
-      'The wallet on this device will be deleted. You can only get its funds and its pubky back with its recovery phrase.',
-      [
-        { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
-        { text: 'Replace', style: 'destructive', onPress: () => resolve(true) },
-      ],
-      { cancelable: true, onDismiss: () => resolve(false) },
-    ),
+  return confirm(
+    'Replace the wallet on this device?',
+    'The wallet on this device will be deleted. You can only get its funds and its pubky back with its recovery phrase.',
+    'Replace',
   );
 }
 

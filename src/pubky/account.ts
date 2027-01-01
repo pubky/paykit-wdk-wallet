@@ -11,7 +11,7 @@ import { PUBKY_CLIENT_ID, STAGING_HOMESERVER } from '../config/paykit';
 import { inSessionQueue } from '../paykit/homeserver';
 import { AccountError, accountFailureFrom, hasNoHomeserver, signedUpWithoutSession } from './accountErrors';
 import { configurePubkyClient } from './client';
-import { withIdentitySecret } from './identity';
+import { withIdentitySecret, type PubkyIdentity } from './identity';
 import { deleteSession, loadSession, saveSession, type PubkySession } from './sessionStorage';
 
 /**
@@ -38,7 +38,7 @@ export async function signUp(readPhrase: () => Promise<string>, code: string): P
       // where the account is. Signing in needs that record.
       await publishHomeserver(secretKey);
     }
-    return signInWith(publicKey, secretKey);
+    return signInAs({ publicKey, secret });
   });
 }
 
@@ -48,7 +48,14 @@ export async function signUp(readPhrase: () => Promise<string>, code: string): P
  */
 export async function signIn(readPhrase: () => Promise<string>): Promise<PubkySession> {
   await configurePubkyClient();
-  return withIdentitySecret(readPhrase, ({ publicKey, secret }) => signInWith(publicKey, bytesToHex(secret)));
+  return withIdentitySecret(readPhrase, signInAs);
+}
+
+/** `signIn` for code that has the identity already. Configure the client first. */
+export async function signInAs({ publicKey, secret }: PubkyIdentity): Promise<PubkySession> {
+  const result = await pubky.signIn(bytesToHex(secret), PUBKY_CLIENT_ID);
+  if (result.isErr()) throw new AccountError(accountFailureFrom(result.error.message));
+  return keepSession(publicKey, result.value);
 }
 
 /**
@@ -77,12 +84,6 @@ async function hasHomeserver(publicKey: string): Promise<boolean> {
 async function publishHomeserver(secretKey: string): Promise<void> {
   const result = await pubky.republishHomeserver(secretKey, STAGING_HOMESERVER);
   if (result.isErr()) throw new AccountError(accountFailureFrom(result.error.message));
-}
-
-async function signInWith(publicKey: string, secretKey: string): Promise<PubkySession> {
-  const result = await pubky.signIn(secretKey, PUBKY_CLIENT_ID);
-  if (result.isErr()) throw new AccountError(accountFailureFrom(result.error.message));
-  return keepSession(publicKey, result.value);
 }
 
 async function keepSession(publicKey: string, info: pubky.SessionInfo): Promise<PubkySession> {

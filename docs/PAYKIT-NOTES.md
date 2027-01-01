@@ -33,7 +33,7 @@ in `transformIgnorePatterns`, because they ship untranspiled modules.
 - Most values from Paykit are redacted: printing, spreading or
   `JSON.stringify` shows no fields. Read each field by name. A field that you
   read is plain data again, so do not log it.
-- Log only the case and code of an error (`enrolmentErrors.ts`).
+- Log only the case and code of an error (`paykitErrors.ts`).
 - Throw Paykit's own error types from callbacks. Paykit does not see the text
   of any other error.
 

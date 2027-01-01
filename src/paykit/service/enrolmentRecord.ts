@@ -5,6 +5,7 @@
 import type { WalletScopes } from '@synonymdev/react-native-paykit';
 
 import type { SqlDatabase } from '../store';
+// Not from ../store: that loads expo-sqlite, which unit tests do not have.
 import { withStorageErrors } from '../store/storageErrors';
 
 /** What enrolment signs. Every retry must use the same values. All bytes are hex. */

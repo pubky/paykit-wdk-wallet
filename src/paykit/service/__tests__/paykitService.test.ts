@@ -15,7 +15,7 @@ import type { SqlDatabase } from '../../store';
 import { EnrolmentRecords } from '../enrolmentRecord';
 import { PaykitService } from '../paykitService';
 import { loadSignerId } from '../signerIdStorage';
-import { FakePaykit } from './fakePaykit';
+import { FakePaykit, idBytes } from './fakePaykit';
 import { failure, FakeWallet } from './fakeWallet';
 
 const { err } = jest.requireActual('@synonymdev/result');
@@ -117,7 +117,7 @@ function setUp(phrase = 'ana') {
     return Object.assign(wallet, { appId: () => real.appId() });
   };
   const resumeAppApprovals = jest.fn(async (..._args: unknown[]): Promise<unknown> => ({
-    signerId: new Uint8Array(Buffer.from(paykit.identitySigner ?? '', 'hex')).buffer,
+    signerId: idBytes(paykit.identitySigner ?? ''),
     approvals: [],
     periodicWorkError: undefined,
   }));
@@ -463,7 +463,7 @@ describe('signing out', () => {
     expect(wallet().isWaiting).toBe(false);
     expect(wallet().calls).toEqual([]);
 
-    finishApprovals({ signerId: new Uint8Array(Buffer.from(signerId ?? '', 'hex')).buffer, approvals: [] });
+    finishApprovals({ signerId: idBytes(signerId ?? ''), approvals: [] });
     await signedOut;
     expect(wallet().leaveDispatch).toHaveBeenCalledWith(5_000n);
     expect(wallet().calls).toEqual(['leaveDispatch', 'shutdown', 'uniffiDestroy']);

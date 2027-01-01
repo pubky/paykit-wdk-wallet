@@ -131,6 +131,14 @@ export class FakePaykit {
       this.becomeSigner();
       return this.answer('takeOverSigning', this.newSigner());
     },
+
+    resumeAppApprovals: async () =>
+      this.answer('resumeAppApprovals', {
+        signerId: this.signerIdBytes(),
+        approvals: [],
+        cutOff: [],
+        periodicWorkError: undefined,
+      }),
   };
 
   private openWallet(appId: string): NativeWalletInterface {
@@ -174,7 +182,7 @@ export class FakePaykit {
   }
 }
 
-function idBytes(id: string): ArrayBuffer {
+export function idBytes(id: string): ArrayBuffer {
   return new Uint8Array(Buffer.from(id, 'hex')).buffer;
 }
 

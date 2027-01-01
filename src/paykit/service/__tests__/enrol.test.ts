@@ -2,8 +2,9 @@ import { WalletError, WalletScopes } from '@synonymdev/react-native-paykit';
 import * as SecureStore from 'expo-secure-store';
 
 import { openNodeDatabase } from '../../store/__tests__/nodeDatabase';
-import { enrol, takeOverSigning, type EnrolmentSetup } from '../enrol';
+import { enrol, type EnrolmentSetup } from '../enrol';
 import { EnrolmentRecords } from '../enrolmentRecord';
+import { takeOverSigning } from '../signer';
 import { deleteSignerId, loadSignerId, saveSignerId } from '../signerIdStorage';
 import { FakePaykit } from './fakePaykit';
 

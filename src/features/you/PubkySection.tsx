@@ -2,32 +2,43 @@
 // person can do about it. The setup screen shows it too, once there is
 // something to follow.
 import { useNavigation } from '@react-navigation/native';
-import { ActivityIndicator, Alert, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
-import { paykitService, usePaykitStatus } from '../../paykit/service';
-import { Button, KeyText, Text, colors, space } from '../../ui';
+import { paykitService, usePaykitStatus, type PaykitStatus } from '../../paykit/service';
+import { Button, KeyText, Text, colors, confirm, space } from '../../ui';
 import { isPubkyProblem, needsSetupForm, pubkyStatusText } from './pubkyText';
 
-function confirmSignOut() {
-  Alert.alert(
+async function signOut() {
+  const confirmed = await confirm(
     'Sign out of Pubky?',
     'This wallet disconnects from your pubky and deletes its Pubky data on this phone. Your money stays, and you can sign in again later.',
-    [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Sign out', style: 'destructive', onPress: () => void paykitService.signOut() },
-    ],
+    'Sign out',
   );
+  if (confirmed) void paykitService.signOut();
 }
 
-function confirmSignHere() {
-  Alert.alert(
+async function signHere() {
+  const confirmed = await confirm(
     'Sign with this phone?',
     'Only one app or device can sign for your pubky. The one that signs now will stop.',
-    [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Sign with this phone', style: 'destructive', onPress: () => void paykitService.takeOverSigning() },
-    ],
+    'Sign with this phone',
   );
+  if (confirmed) void paykitService.takeOverSigning();
+}
+
+/** The button that gets the person on from here, if there is one. */
+function nextStep(status: PaykitStatus, openSetup: () => void) {
+  if (!status.publicKey && needsSetupForm(status)) return { label: 'Set up Pubky', onPress: openSetup, testID: 'set-up-pubky' };
+  switch (status.state) {
+    case 'failed':
+      return { label: 'Try again', onPress: () => void paykitService.retry(), testID: 'retry-pubky' };
+    case 'removed':
+      return { label: 'Connect again', onPress: () => void paykitService.retry(), testID: 'reconnect-pubky' };
+    case 'signer-elsewhere':
+      return { label: 'Sign with this phone', onPress: () => void signHere(), testID: 'sign-with-this-phone' };
+    default:
+      return undefined;
+  }
 }
 
 export function PubkySection() {
@@ -35,7 +46,7 @@ export function PubkySection() {
   const status = usePaykitStatus();
   const { state, publicKey } = status;
   const working = state === 'working';
-  const openSetup = !publicKey && needsSetupForm(status);
+  const step = nextStep(status, () => navigation.navigate('PubkySetup'));
 
   return (
     <View style={styles.root}>
@@ -47,20 +58,9 @@ export function PubkySection() {
         </Text>
       </View>
 
-      {openSetup ? (
-        <Button label="Set up Pubky" variant="secondary" compact onPress={() => navigation.navigate('PubkySetup')} testID="set-up-pubky" />
-      ) : null}
-      {state === 'failed' && !openSetup ? (
-        <Button label="Try again" variant="secondary" compact onPress={() => void paykitService.retry()} testID="retry-pubky" />
-      ) : null}
-      {state === 'removed' ? (
-        <Button label="Connect again" variant="secondary" compact onPress={() => void paykitService.retry()} testID="reconnect-pubky" />
-      ) : null}
-      {state === 'signer-elsewhere' ? (
-        <Button label="Sign with this phone" variant="secondary" compact onPress={confirmSignHere} testID="sign-with-this-phone" />
-      ) : null}
+      {step ? <Button {...step} variant="secondary" compact /> : null}
       {publicKey && !working ? (
-        <Button label="Sign out of Pubky" variant="destructive" compact onPress={confirmSignOut} testID="sign-out-pubky" />
+        <Button label="Sign out of Pubky" variant="destructive" compact onPress={() => void signOut()} testID="sign-out-pubky" />
       ) : null}
     </View>
   );

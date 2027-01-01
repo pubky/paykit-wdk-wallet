@@ -5,7 +5,11 @@ export function createSerialQueue(): SerialQueue {
   let previous: Promise<unknown> = Promise.resolve();
   return (task) => {
     const result = previous.then(() => task());
-    previous = result.catch(() => {});
+    // Without the result, or the queue would keep a whole file in memory.
+    previous = result.then(
+      () => {},
+      () => {},
+    );
     return result;
   };
 }

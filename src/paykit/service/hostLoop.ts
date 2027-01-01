@@ -1,13 +1,9 @@
 // Keeps an open wallet up to date while the app is in front: reads what comes
 // in, waits for more, and sends what is queued.
 //
-// Paykit keeps its "duty" events until the app acknowledges them. Nothing
-// here does that, because this version stores no events: PR 4 stores them
-// first, and then acknowledges them.
-//
-// PR 3 calls resumePayments here, after the first whole read and then flush.
-// The placeholder method cannot look a payment up, so there is nothing to
-// resume yet.
+// Paykit keeps its "duty" events until the app acknowledges them. This version
+// stores no events, so it acknowledges none. A wallet that pays must also call
+// resumePayments, after the first whole read and before flush.
 import {
   FeedWake,
   WalletError,
@@ -15,7 +11,7 @@ import {
   type NativeWalletInterface,
 } from '@synonymdev/react-native-paykit';
 
-import { enrolmentFailureFrom } from './enrolmentErrors';
+import { failureFrom } from './paykitErrors';
 
 /** Paykit shortens this to the longest wait that the Dispatch allows. */
 const FEED_WAIT_SECONDS = 60;
@@ -143,7 +139,7 @@ function feedStateFrom(error: unknown): FeedState {
   if (WalletError.instanceOf(error) && error.tag === WalletError_Tags.Recovery) {
     return error.inner.failure.code() === 'paused' ? 'other-device' : 'account-problem';
   }
-  const failure = enrolmentFailureFrom(error);
+  const failure = failureFrom(error);
   switch (failure) {
     case 'try-again':
       return 'offline';
