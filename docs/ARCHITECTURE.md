@@ -246,14 +246,16 @@ Paykit keeps its duty events until the app acknowledges them. This version
 acknowledges none, because it does not store them yet.
 
 If the homeserver refuses the session, the app signs in again from the
-recovery phrase, at most once each time it comes to the front.
+recovery phrase, at most once a minute.
 
 ### Signing out and replacing the wallet
 
 - **Sign out of Pubky** leaves the Dispatch, closes the wallet, ends the
   homeserver session, and deletes the session and the database. The signer
   ID stays for a later sign-in. It works offline too, but then the app can
-  stay listed in the identity. Signing in again makes a new app.
+  stay listed in the identity. Signing in again makes a new app. If the app
+  ends in the middle, the next launch does not connect. It deletes the
+  session, and the next set-up uses or replaces the database.
 - **Replacing the wallet** deletes local data only, the signer ID included.
   The servers are not told. `restoreWallet` takes this step as a required
   callback, so `src/wallet` needs no import of Paykit. It runs after the new
@@ -339,8 +341,9 @@ phone's first unlock and never move to another device.
 **After an uninstall on iOS**, Keychain items survive: the seed, the
 session, the database key and the signer ID. The MMKV files and the database
 do not. After a reinstall, the launch gate finds the seed and onboarding
-offers to continue with that wallet. Pubky shows as not set up. **I already
-have an account** signs in again, and the app enrols as a new one.
+offers to continue with that wallet. Pubky shows as not set up, and the app
+deletes the old session. **I already have an account** signs in again, and
+the app enrols as a new one.
 
 An install of the Paykit 0.1 version can leave a Pubky session secret
 (`paykit-session`) and a storage key (`paykit-state-encryption-key`) in the

@@ -4,6 +4,7 @@ import {
   AppApprovalOutcome,
   FeedWake,
   LeaveOutcome,
+  StorageError,
   WalletError,
   type NativeWalletInterface,
   type WalletHomeserver,
@@ -152,6 +153,8 @@ async function setUpReady() {
   return all;
 }
 
+type Phone = Awaited<ReturnType<typeof setUpReady>>;
+
 beforeEach(() => {
   jest.useFakeTimers();
   jest.spyOn(console, 'warn').mockImplementation(() => {});
@@ -238,6 +241,34 @@ describe('setting up', () => {
     expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
     await service.takeOverSigning();
     expect(paykit.calls.filter((call) => call === 'takeOverSigning')).toHaveLength(1);
+  });
+
+  it('a retry repeats a takeover that failed, but not one that worked', async () => {
+    const { service, readPhrase, paykit, wallet } = setUp();
+    const takeovers = () => paykit.calls.filter((call) => call === 'takeOverSigning').length;
+    paykit.identitySigner = 'f'.repeat(32);
+    await service.start(readPhrase);
+    await service.setUp({ signIn: true });
+    jest
+      .spyOn(paykit.host, 'takeOverSigning')
+      .mockRejectedValueOnce(new WalletError.RetryLater(failure('dispatch_unavailable')));
+    // The service got a copy of the host's calls.
+    mockHost.takeOverSigning = paykit.host.takeOverSigning;
+    await service.takeOverSigning();
+    expect(service.getSnapshot()).toMatchObject({ state: 'failed', failure: 'try-again' });
+    await service.retry();
+    await settle();
+    expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
+    expect(takeovers()).toBe(1);
+
+    wallet().reads.push(new WalletError.NeedsUser(failure('app_removed')));
+    wallet().wake(FeedWake.Ready);
+    await settle();
+    expect(service.getSnapshot()).toMatchObject({ state: 'removed' });
+    await service.retry();
+    expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
+    expect(paykit.joinedApps).toHaveLength(2);
+    expect(takeovers()).toBe(1);
   });
 });
 
@@ -414,33 +445,69 @@ describe('resumeAppApprovals', () => {
 });
 
 describe('a session that the homeserver refuses', () => {
-  /** What Paykit does when it reads a private file. */
+  const MINUTE = 60 * 1000;
+  const signIns = () => mockLog.filter((entry) => entry === 'signIn').length;
+
+  /** What Paykit does when it reads a private file with a session that has ended. */
   const readFile = async () => {
+    // The adapter asks for the session by the z-base-32 form of the identity.
+    const [name, value] = [...mockSecureItems].find(([, item]) => item.includes('grantSecret')) ?? ['', '{}'];
+    mockSecureItems.set(name, JSON.stringify({ ...JSON.parse(value), publicKey: 'y'.repeat(52) }));
     mockPubkyAnswers.sessionGetBytes = [err(Object.assign(new Error('refused'), { kind: 'server', status: 401 }))];
     await mockHomeserver.get(new ArrayBuffer(32), '/priv/file', 10_000n).catch(() => {});
     await settle();
   };
 
-  it('is replaced once until the app returns to the front', async () => {
+  it('is replaced, but not twice within a minute', async () => {
     const { service } = await setUpReady();
-    // The adapter asks for the session by the z-base-32 form of the identity.
-    const stored = [...mockSecureItems].find(([, value]) => value.includes('grantSecret'));
-    const [name, value] = stored ?? ['', '{}'];
-    const session = { ...JSON.parse(value), publicKey: 'y'.repeat(52) };
-    mockSecureItems.set(name, JSON.stringify(session));
-
     await readFile();
     expect(mockLog).toEqual(['sessionGetBytes', 'signIn']);
 
-    mockSecureItems.set(name, JSON.stringify(session));
-    await readFile();
-    expect(mockLog.filter((entry) => entry === 'signIn')).toHaveLength(1);
-
+    await jest.advanceTimersByTimeAsync(MINUTE - 1);
     service.enterBackground();
     service.enterForeground();
     await readFile();
-    expect(mockLog.filter((entry) => entry === 'signIn')).toHaveLength(2);
+    expect(signIns()).toBe(1);
+
+    await jest.advanceTimersByTimeAsync(1);
+    await readFile();
+    expect(signIns()).toBe(2);
     expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
+  });
+
+  it('is replaced later when the first sign-in fails', async () => {
+    await setUpReady();
+    mockPubkyAnswers.signIn = [err(OFFLINE)];
+    await readFile();
+    await readFile();
+    expect(signIns()).toBe(1);
+
+    await jest.advanceTimersByTimeAsync(MINUTE);
+    await readFile();
+    expect(signIns()).toBe(2);
+    expect([...mockSecureItems.values()].join()).toContain(`"publicKey":"${ANA}","homeserver"`);
+  });
+
+  it('asks for one sign-in at a time', async () => {
+    await setUpReady();
+    let finishSignIn = (_: unknown) => {};
+    mockPubkyAnswers.signIn = [new Promise((resolve) => (finishSignIn = resolve))];
+    await readFile();
+    await jest.advanceTimersByTimeAsync(MINUTE);
+    await readFile();
+    finishSignIn(err(OFFLINE));
+    await settle();
+    expect(signIns()).toBe(1);
+  });
+
+  it('is replaced at once after a sign-out and a new set-up', async () => {
+    const { service } = await setUpReady();
+    await readFile();
+    await service.signOut();
+    await service.setUp({ signIn: true });
+    mockLog.length = 0;
+    await readFile();
+    expect(signIns()).toBe(1);
   });
 });
 
@@ -502,18 +569,69 @@ describe('signing out', () => {
     expect(paykit.joinedApps).toHaveLength(2);
   });
 
-  it('does not connect again when the app ends in the middle', async () => {
-    const { service, readPhrase } = await setUpReady();
-    mockPubkyAnswers['pubky.signOut'] = [new Promise(() => {})];
-    void service.signOut();
-    await settle();
+  it('can be tried again after a failure, and then ends the session too', async () => {
+    const { service, wallet } = await setUpReady();
+    jest.spyOn(EnrolmentRecords.prototype, 'clear').mockImplementationOnce(() => {
+      throw new StorageError.Full();
+    });
+    await service.signOut();
+    // With the public key, the screens offer the retry and not the setup form.
+    expect(service.getSnapshot()).toEqual({ state: 'failed', failure: 'storage', publicKey: ANA });
+    expect(wallet().calls.slice(-2)).toEqual(['shutdown', 'uniffiDestroy']);
+    expect(mockLog).toEqual(['close database']);
 
-    const next = new PaykitService();
-    await next.start(readPhrase);
-    expect(next.getSnapshot()).toMatchObject({ state: 'not-set-up' });
-    // The old app has left, so the database must not lead back to it.
-    expect(mockDatabase && new EnrolmentRecords(mockDatabase.connection).load(ANA)).toBeUndefined();
+    await service.setUp({ signIn: true });
+    expect(service.getSnapshot()).toMatchObject({ state: 'failed' });
+
+    await service.retry();
+    expect(service.getSnapshot()).toEqual({ state: 'not-set-up', publicKey: undefined });
+    expect(mockLog).toEqual(['close database', 'pubky.signOut', 'delete database']);
   });
+
+  describe('when the app ends in the middle', () => {
+    const never = new Promise<never>(() => {});
+
+    /** A sign-out waits for this work before it does anything else. */
+    async function hangApprovals({ service, resumeAppApprovals }: Phone) {
+      resumeAppApprovals.mockReturnValueOnce(never);
+      service.enterBackground();
+      await jest.advanceTimersByTimeAsync(HOUR);
+      service.enterForeground();
+      await settle();
+    }
+
+    it.each([
+      // The old app has left, so the database must not lead back to it.
+      ['while it leaves', 2, ({ wallet }: Phone) => void wallet().leaveDispatch.mockReturnValueOnce(never)],
+      ['while it ends the session', 2, () => void (mockPubkyAnswers['pubky.signOut'] = [never])],
+      // The enrolment is still on record, so the next set-up opens the same app.
+      ['before it leaves', 1, hangApprovals],
+    ])('does not connect again, and can be set up again: %s', async (_name, apps, hang) => {
+      const phone = await setUpReady();
+      await hang(phone);
+      void phone.service.signOut();
+      await settle();
+
+      phone.paykit.restart();
+      const next = new PaykitService();
+      await next.start(phone.readPhrase);
+      expect(next.getSnapshot()).toEqual({ state: 'not-set-up', publicKey: undefined });
+      expect([...mockSecureItems.keys()]).toEqual(['paykit-signer-id']);
+
+      await next.setUp({ signIn: true });
+      expect(next.getSnapshot()).toMatchObject({ state: 'ready', publicKey: ANA });
+      expect(phone.paykit.joinedApps).toHaveLength(apps);
+    });
+  });
+});
+
+it('starts when an old session cannot be deleted', async () => {
+  const { service, readPhrase } = setUp();
+  jest.spyOn(mockSecureItems, 'delete').mockImplementationOnce(() => {
+    throw new Error('Keychain');
+  });
+  await service.start(readPhrase);
+  expect(service.getSnapshot()).toMatchObject({ state: 'not-set-up' });
 });
 
 describe('forgetting the identity', () => {

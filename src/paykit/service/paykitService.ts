@@ -29,7 +29,7 @@ export type PaykitState =
   | { state: 'stopped'; reason: StopReason }
   | { state: 'failed'; failure: AccountFailure | Exclude<PaykitFailure, 'signer-elsewhere' | 'removed'> };
 
-/** `publicKey` is the pubky that is signed in on this phone. */
+/** `publicKey` is the pubky that is signed in on this phone, until a sign-out has finished. */
 export type PaykitStatus = PaykitState & { publicKey?: string };
 
 /** With an invite code this makes an account. Without one it signs in to an existing account. */
@@ -37,17 +37,24 @@ export type SetUpRequest = { code: string } | { signIn: true };
 
 type ReadPhrase = () => Promise<string>;
 
+/** The shortest time between two sign-ins after a refused session, so that they never become a loop. */
+const SIGN_IN_PAUSE_MS = 60_000;
+
 export class PaykitService {
-  private status = withPubky(getSetUpPubky() ? { state: 'working', step: 'connecting' } : { state: 'not-set-up' });
+  private status = this.withPubky(getSetUpPubky() ? { state: 'working', step: 'connecting' } : { state: 'not-set-up' });
   private readonly listeners = new Set<() => void>();
   private readonly inTurn = createSerialQueue();
 
   private readPhrase: ReadPhrase = () => Promise.reject(new Error('Call start first'));
   private started = false;
   private inForeground = true;
-  private signedInAgain = false;
+  private signInQueued = false;
+  /** On the clock of `performance.now`, which does not jump when the phone's clock is corrected. */
+  private nextSignInAt = 0;
   private open: OpenWallet | undefined;
-  /** What `retry` runs. */
+  /** The pubky of a sign-out that has not finished. */
+  private signingOut: string | undefined;
+  /** What `retry` runs: the attempt that failed, or a plain `connect` after one that worked. */
   private lastAttempt: () => Promise<void> = async () => {};
 
   readonly getSnapshot = (): PaykitStatus => this.status;
@@ -63,19 +70,22 @@ export class PaykitService {
     if (this.started) return;
     this.started = true;
     await this.inTurn(async () => {
-      if (getSetUpPubky()) await this.attempt(() => this.connect());
+      if (getSetUpPubky()) return this.attempt(() => this.connect());
+      // A sign-out that the app did not survive, or a reinstall on iOS, can leave a session.
+      await deleteSession().catch(() => console.warn('Could not delete the old Pubky session'));
     });
   }
 
   /** Signs the wallet's identity up or in, then connects Paykit. Failures go to the status. */
   setUp(request: SetUpRequest): Promise<void> {
     return this.inTurn(async () => {
-      if (getSetUpPubky()) return;
+      if (this.publicKey()) return;
       await this.attempt(async () => {
         this.setState({ state: 'working', step: 'signing-in' });
         const session =
           'code' in request ? await signUp(this.readPhrase, request.code) : await signIn(this.readPhrase);
         saveSetUpPubky(session.publicKey);
+        this.nextSignInAt = 0;
         // An attempt of its own, so that a retry does not use the code again.
         await this.attempt(() => this.connect());
       });
@@ -102,14 +112,17 @@ export class PaykitService {
    */
   signOut(): Promise<void> {
     return this.inTurn(async () => {
-      const publicKey = getSetUpPubky();
+      const publicKey = this.publicKey();
       await this.attempt(async () => {
+        // First, so that a launch after a crash in here does not connect again.
+        // That launch deletes the session. The next set-up can use the database.
+        this.signingOut = publicKey;
+        clearSetUpPubky();
         this.setState({ state: 'working', step: 'signing-out' });
         await this.closeWallet({ leave: true });
-        // First, so that a launch after a crash in here does not connect again.
-        clearSetUpPubky();
         if (publicKey) await signOut(publicKey);
         await deleteWalletDatabase();
+        this.signingOut = undefined;
         this.setState({ state: 'not-set-up' });
       });
     });
@@ -128,6 +141,7 @@ export class PaykitService {
         await deleteSession();
         await deleteSignerId();
         clearSetUpPubky();
+        this.signingOut = undefined;
         this.setState({ state: 'not-set-up' });
       } catch (error) {
         this.setState(stateAfter(error));
@@ -139,7 +153,6 @@ export class PaykitService {
   enterForeground(): void {
     if (this.inForeground) return;
     this.inForeground = true;
-    this.signedInAgain = false;
     this.open?.run();
   }
 
@@ -190,11 +203,14 @@ export class PaykitService {
    * this out, so the sign-in only gets a place in the queue here.
    */
   private signInAgain(): void {
-    if (this.signedInAgain) return;
-    this.signedInAgain = true;
+    if (this.signInQueued || performance.now() < this.nextSignInAt) return;
+    this.signInQueued = true;
     void this.inTurn(async () => {
-      if (!getSetUpPubky()) return;
-      await signIn(this.readPhrase).catch(() => console.warn('Could not sign in to the homeserver again'));
+      if (getSetUpPubky()) {
+        await signIn(this.readPhrase).catch(() => console.warn('Could not sign in to the homeserver again'));
+        this.nextSignInAt = performance.now() + SIGN_IN_PAUSE_MS;
+      }
+      this.signInQueued = false;
     });
   }
 
@@ -203,22 +219,28 @@ export class PaykitService {
     this.lastAttempt = () => this.attempt(action);
     try {
       await action();
+      // Not `action` again: a retry must never repeat a takeover that worked.
+      this.lastAttempt = () => this.attempt(() => this.connect());
     } catch (error) {
       this.setState(stateAfter(error));
     }
   }
 
   private setState(state: PaykitState): void {
-    this.status = withPubky(state);
+    this.status = this.withPubky(state);
     this.listeners.forEach((listener) => listener());
+  }
+
+  private withPubky(state: PaykitState): PaykitStatus {
+    return { ...state, publicKey: this.publicKey() };
+  }
+
+  private publicKey(): string | undefined {
+    return getSetUpPubky() ?? this.signingOut;
   }
 }
 
 export const paykitService = new PaykitService();
-
-function withPubky(state: PaykitState): PaykitStatus {
-  return { ...state, publicKey: getSetUpPubky() };
-}
 
 function stateAfter(error: unknown): PaykitState {
   if (error instanceof AccountError) return { state: 'failed', failure: error.failure };

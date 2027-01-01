@@ -97,20 +97,28 @@ export class OpenWallet {
     void this.loop.enterBackground();
   }
 
-  /** Paykit must be done with the database before that closes, so the order matters. */
+  /**
+   * Paykit must be done with the database before that closes, so the order
+   * matters. Both are closed even when this throws.
+   */
   async close({ leave = false } = {}): Promise<void> {
     this.loop.stop();
     await this.approvals;
-    if (leave) {
-      // An app that left never comes back: a later sign-in must enrol a new one.
-      this.setup.records.clear();
-      // Every answer, also an error, means that this phone is done.
-      await this.wallet.leaveDispatch(LEAVE_LIMIT_MS).catch(() => {});
+    try {
+      if (leave) await this.leave();
+    } finally {
+      await this.wallet.shutdown().catch(() => console.warn('Paykit did not confirm that it released its store'));
+      await this.loop.ended;
+      this.wallet.uniffiDestroy();
+      this.database.close();
     }
-    await this.wallet.shutdown().catch(() => console.warn('Paykit did not confirm that it released its store'));
-    await this.loop.ended;
-    this.wallet.uniffiDestroy();
-    this.database.close();
+  }
+
+  private async leave(): Promise<void> {
+    // An app that left never comes back: a later sign-in must enrol a new one.
+    this.setup.records.clear();
+    // Every answer, also an error, means that this phone is done.
+    await this.wallet.leaveDispatch(LEAVE_LIMIT_MS).catch(() => {});
   }
 
   private async resumeApprovals(): Promise<void> {
