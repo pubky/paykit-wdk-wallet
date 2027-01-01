@@ -15,6 +15,7 @@
 // useActivity asks WDK for the receipt of a pending Ethereum record and
 // marks it here (markSentTransaction).
 import type { ActivityItem } from './activity';
+import { ASSETS, type AssetId } from './assets';
 
 type Listener = () => void;
 
@@ -24,6 +25,27 @@ const listeners = new Set<Listener>();
 export function recordSentTransaction(item: ActivityItem): void {
   records = [item, ...records.filter((r) => r.id !== item.id)].slice(0, 50);
   for (const listener of listeners) listener();
+}
+
+/** Records a payment that this app has just sent. */
+export function recordOutgoingSend({
+  asset,
+  hash,
+  to,
+  ...amounts
+}: { asset: AssetId; hash: string; to: string } & Pick<ActivityItem, 'amount' | 'fee' | 'feeIsMaximum'>): void {
+  const { chain } = ASSETS[asset];
+  recordSentTransaction({
+    ...amounts,
+    id: `${chain}:${hash}:local:${asset}`,
+    chain,
+    asset,
+    direction: 'out',
+    hash,
+    counterpartyAddress: to,
+    timestamp: Date.now(),
+    status: 'pending',
+  });
 }
 
 /**

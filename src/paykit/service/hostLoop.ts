@@ -1,11 +1,11 @@
 // Keeps an open wallet up to date while the app is in front: reads what comes
-// in, waits for more, and sends what is queued.
+// in, settles open payments, waits for more, and sends what is queued.
 //
-// Paykit keeps its "duty" events until the app acknowledges them. This version
-// stores no events, so it acknowledges none. A wallet that pays must also call
-// resumePayments, after the first whole read and before flush.
+// Paykit keeps its "duty" events and the outcomes of payments until the app
+// acknowledges them. This version stores neither, so it acknowledges none.
 import {
   FeedWake,
+  PaymentStage,
   WalletError,
   WalletError_Tags,
   type NativeWalletInterface,
@@ -13,12 +13,21 @@ import {
 
 import { failureFrom } from './paykitErrors';
 
-/** Paykit shortens this to the longest wait that the Dispatch allows. */
+/** Paykit shortens this to the longest wait that the Dispatch allows, which is 25 seconds now. */
 const FEED_WAIT_SECONDS = 60;
 
 /** Without news, queued messages are sent again after this long, then after twice as long each time. */
 const FIRST_FLUSH_PAUSE_MS = 60_000;
 const LONGEST_FLUSH_PAUSE_MS = 60 * 60_000;
+
+/**
+ * An open payment is looked up again after this long, then after twice as long
+ * each time. A new open payment starts this again. The loop checks this only
+ * between waits for the feed, so a pause can be one wait longer: on a quiet feed
+ * the first takes about 50 seconds.
+ */
+const FIRST_RESUME_PAUSE_MS = 30_000;
+const LONGEST_RESUME_PAUSE_MS = 10 * 60_000;
 
 /** iOS gives an app about this long after it leaves the front. */
 const BACKGROUND_FLUSH_MS = 5_000;
@@ -36,16 +45,22 @@ export type StopReason =
 /** How the last read went. Only `removed` is final: the loop goes on after all others. */
 export type FeedState = 'online' | 'offline' | 'removed' | StopReason;
 
-export type LoopWallet = Pick<NativeWalletInterface, 'receive' | 'flush' | 'feedWait' | 'failedReadPauseMs'>;
+export type LoopWallet = Pick<
+  NativeWalletInterface,
+  'receive' | 'payments' | 'resumePayments' | 'flush' | 'feedWait' | 'failedReadPauseMs'
+>;
 
 export class HostLoop {
   private abort: AbortController | undefined;
   private state: FeedState | undefined;
   /** The feed position at the last flush that a read caused. Undefined after a failed read. */
   private flushedAt: string | undefined;
-  private flushPauseMs = FIRST_FLUSH_PAUSE_MS;
-  /** On the clock of `performance.now`. */
-  private nextFlushAt = 0;
+  private readonly flushPause = new GrowingPause(FIRST_FLUSH_PAUSE_MS, LONGEST_FLUSH_PAUSE_MS);
+  /** Resume after the next whole read, also when no payment is known to be open. */
+  private resumeOwed = true;
+  private readonly resumePause = new GrowingPause(FIRST_RESUME_PAUSE_MS, LONGEST_RESUME_PAUSE_MS);
+  /** The attempt IDs of the payments that were open at the last check. */
+  private openPayments: string[] = [];
   /** Settles when no call of the loop runs any more. */
   ended: Promise<void> = Promise.resolve();
 
@@ -82,6 +97,7 @@ export class HostLoop {
 
   private async run(signal: AbortSignal): Promise<void> {
     if (signal.aborted) return;
+    this.resumeOwed = true;
     this.flushNow();
 
     while (!signal.aborted) {
@@ -93,7 +109,8 @@ export class HostLoop {
         const state = feedStateFrom(error);
         this.report(state);
         if (state === 'removed') return;
-        // The network may have been away, so the next good read flushes.
+        // The network may have been away, so the next good read resumes and flushes.
+        this.resumeOwed = true;
         this.flushedAt = undefined;
         await pause(Number(await this.wallet.failedReadPauseMs()), signal);
       }
@@ -102,20 +119,33 @@ export class HostLoop {
 
   private async readAll(signal: AbortSignal): Promise<void> {
     let report;
+    let resumed = false;
     do {
       report = await this.wallet.receive();
     } while (report.more && !report.stopped && !signal.aborted);
 
+    if (!signal.aborted) {
+      this.report(report.stopped ? 'account-problem' : 'online');
+      if (!report.stopped) {
+        if (this.resumeOwed) {
+          await this.resume();
+          this.resumePause.restart();
+          resumed = true;
+        } else {
+          resumed = await this.resumeIfDue();
+        }
+      }
+    }
+
     // Reading can queue messages. Without news there is nothing to send, and
     // each flush asks every contact that could not be reached again.
     const position = `${report.generation}:${report.sequence}`;
-    if (position !== this.flushedAt) {
+    if (resumed || position !== this.flushedAt) {
       this.flushedAt = position;
       this.flushNow();
     } else {
       this.flushIfDue();
     }
-    if (!signal.aborted) this.report(report.stopped ? 'account-problem' : 'online');
   }
 
   /**
@@ -126,20 +156,60 @@ export class HostLoop {
     while (!signal.aborted) {
       const wake = await this.wallet.feedWait(FEED_WAIT_SECONDS, { signal });
       if (wake !== FeedWake.Quiet) return;
-      this.flushIfDue();
+      // A new block brings no news on the feed.
+      if (await this.resumeIfDue()) this.flushNow();
+      else this.flushIfDue();
     }
   }
 
-  private flushNow(nextPauseMs = FIRST_FLUSH_PAUSE_MS): void {
-    this.flushPauseMs = nextPauseMs;
-    this.nextFlushAt = performance.now() + nextPauseMs;
-    // Not awaited: a contact that does not answer can hold it for a minute.
+  /**
+   * Paykit asks the payment method about each open payment, and sends the proof
+   * of one that is settled. It repeats no payment before the feed was read to its
+   * end. Like a read, this runs to its end when the loop stops. It sends no
+   * message that was queued before, so flush after it.
+   */
+  private async resume(): Promise<void> {
+    this.resumeOwed = false;
+    // The next one tries again. If the wallet was closed, the loop's next call says so.
+    await this.wallet.resumePayments().catch(() => {});
+  }
+
+  /** Each resume goes through every payment that Paykit keeps, so only while one is open. True if it resumed. */
+  private async resumeIfDue(): Promise<boolean> {
+    if (this.resumeOwed || !(this.resumePause.isOver() || this.resumePause.hasGrown())) return false;
+    const before = this.openPayments;
+    this.openPayments = await this.findOpenPayments();
+    // A payment that stays open for ever must not slow down a new one.
+    const hasNew = this.openPayments.some((id) => !before.includes(id));
+    if (hasNew && this.resumePause.hasGrown()) this.resumePause.restart();
+    if (!this.resumePause.isOver()) return false;
+    if (this.openPayments.length > 0) {
+      await this.resume();
+      this.resumePause.grow();
+      return true;
+    }
+    this.resumePause.restart();
+    return false;
+  }
+
+  private async findOpenPayments(): Promise<string[]> {
+    // If the database failed or was closed, the loop's next call says so.
+    const payments = await this.wallet.payments().catch(() => []);
+    return payments
+      .filter(({ stage }) => stage !== PaymentStage.Finished && stage !== PaymentStage.Abandoned)
+      .map(({ attemptId }) => attemptId);
+  }
+
+  // Neither waits for the flush: a contact that does not answer can hold it for a minute.
+  private flushNow(): void {
+    this.flushPause.restart();
     void this.flush();
   }
 
   private flushIfDue(): void {
-    if (performance.now() < this.nextFlushAt) return;
-    this.flushNow(Math.min(this.flushPauseMs * 2, LONGEST_FLUSH_PAUSE_MS));
+    if (!this.flushPause.isOver()) return;
+    this.flushPause.grow();
+    void this.flush();
   }
 
   /** A message that could not be sent stays queued for the next flush. */
@@ -151,6 +221,43 @@ export class HostLoop {
     if (state === this.state) return;
     this.state = state;
     this.onState(state);
+  }
+}
+
+/** A pause that can double each time, up to `longestMs`. It is over until it first starts. */
+class GrowingPause {
+  private ms: number;
+  /** On the clock of `performance.now`. */
+  private endsAt = 0;
+
+  constructor(
+    private readonly firstMs: number,
+    private readonly longestMs: number,
+  ) {
+    this.ms = firstMs;
+  }
+
+  isOver(): boolean {
+    return performance.now() >= this.endsAt;
+  }
+
+  hasGrown(): boolean {
+    return this.ms > this.firstMs;
+  }
+
+  /** Starts again with the first length. */
+  restart(): void {
+    this.start(this.firstMs);
+  }
+
+  /** Starts again, twice as long as the last time. */
+  grow(): void {
+    this.start(Math.min(this.ms * 2, this.longestMs));
+  }
+
+  private start(ms: number): void {
+    this.ms = ms;
+    this.endsAt = performance.now() + ms;
   }
 }
 

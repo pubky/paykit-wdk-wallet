@@ -8,11 +8,14 @@
 // - when a transaction was confirmed, because WDK's transfer list carries
 //   only a block height.
 //
+// The payment method (src/paykit/method/bitcoin) reads more through
+// `readEsplora`.
+//
 // Parsers are pure and unit tested; the fetchers are thin. Each fetch gives
 // up after FETCH_TIMEOUT_MS (./http.ts): React Native's fetch never times
 // out on its own, and a stalled API must not leave the Send screen waiting
-// forever. Callers fall back (WDK estimates its own fee rate) when a fetch
-// fails.
+// forever. The Send screen falls back (WDK estimates its own fee rate) when a
+// fetch fails. The payment method then refuses to pay.
 import { BTC_CHAIN } from '../config/btcChain';
 import { fetchJsonWithTimeout, HttpStatusError } from './http';
 import { isTxid } from './txid';
@@ -28,10 +31,15 @@ export function parseRecommendedFeeRate(json: unknown): bigint | undefined {
   return rate < MIN_BTC_FEE_RATE ? MIN_BTC_FEE_RATE : rate;
 }
 
-/** An esplora read: undefined on an HTTP error, throws on a network error or timeout. */
+/** An esplora read. Throws HttpStatusError on an HTTP error, and throws on a network error or timeout. */
+export function readEsplora(path: string): Promise<unknown> {
+  return fetchJsonWithTimeout(`${BTC_CHAIN.esploraApi}${path}`, 'esplora');
+}
+
+/** The same, but undefined on an HTTP error. */
 async function fetchEsploraJson(path: string): Promise<unknown> {
   try {
-    return await fetchJsonWithTimeout(`${BTC_CHAIN.esploraApi}${path}`, 'esplora');
+    return await readEsplora(path);
   } catch (error) {
     if (error instanceof HttpStatusError) return undefined;
     throw error;

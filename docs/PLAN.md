@@ -22,7 +22,9 @@ There is no migration from the Paykit 0.1 version.
 | USD₮ | Aave's test USD₮ on Ethereum Sepolia by default. ETH pays gas. | Anyone can mint the token, and the RPC needs no key. |
 | Bitkit networks | Build-time switches for Bitkit's regtest and a local Arbitrum fork. | Bitkit's Debug builds use those networks. An unknown value stops the app, so a typo cannot pick a network. |
 | Real funds | No mode for them. | Key protection is demo-grade. |
-| Accounts | Account 0 only, for both chains. | The simplest wallet that works. |
+| Accounts | Account 0 pays, on both chains. Each Bitcoin address for a request or a contact has an account of its own. | A Bitcoin payment does not say who made it. Only the address tells. |
+| Paying through Paykit | Sign, save, then broadcast. A repeat sends the same bytes. | The app can stop at any moment, and must never pay twice. |
+| When a payment counts | Bitcoin with one confirmation, USD₮ as soon as its block is on the chain. | The defaults of Paykit's specs. Waiting for finality takes about 15 minutes on Ethereum. |
 | Worklet permissions | `wdk.config.js` lists the methods the app may call, and a test pins the list. | The worklet holds the keys. A new permission must be a deliberate change. |
 | Pubky identity | Derived from the wallet's recovery phrase, on demand. Never stored. | One phrase restores the money and the pubky. |
 | Signing for the pubky | This app signs for the identity and approves itself. It takes the role from another device only when the person asks. | No second app is needed. Two phones that took over by themselves would do it in turns. |
@@ -41,20 +43,22 @@ There is no migration from the Paykit 0.1 version.
 1. **WDK alone (done).** Remove Paykit 0.1, upgrade to Expo SDK 56
    and the latest tested WDK packages, and ship a wallet that pays
    addresses.
-2. **Paykit 0.2 foundation (this version).** Its encrypted store, the
+2. **Paykit 0.2 foundation (done).** Its encrypted store, the
    connection to a Pubky homeserver, enrolling the wallet's identity, the
    loop that keeps Paykit up to date, and a Pubky section in the You tab.
    Pubky has its own flag, separate from "onboarding complete".
-3. **WDK as Paykit's payment method.** Bitcoin and test USD₮, with payment
-   proofs. It replaces `src/paykit/service/placeholderMethod.ts`, and calls
-   `resumePayments` in the host loop, after the first whole read and before
-   the flush. This PR also puts `signTypedData` back in `wdk.config.js`,
-   together with its guard. [ARCHITECTURE.md](ARCHITECTURE.md#kept-for-payment-proofs)
-   lists the code kept for it.
+3. **WDK as Paykit's payment method (this version).** Bitcoin and test USD₮,
+   with payment proofs ([README](../src/paykit/method/README.md)). The host loop
+   settles open payments. No screen uses it yet.
 4. **The screens.** Contacts, payment requests, payments to people, and
-   backup. It stores Paykit's events first and then acknowledges them. Until
-   then the app acknowledges none, so Paykit keeps its duty events. The seal
+   backup. It gives out Bitcoin addresses and shows what arrives there. It
+   stores Paykit's events and payment outcomes first and then acknowledges
+   them. Until then the app acknowledges none, so Paykit keeps them. The seal
    from [DESIGN.md](DESIGN.md#the-seal) returns here.
+
+Before `src/paykit/method` moves upstream, `createPaymentMethod` should take the
+network profiles, the WDK call function and the app's hooks (spending queue,
+activity, settings) as arguments instead of importing them.
 
 Recurring requests and automatic payments (Allowances) come after these
 four.

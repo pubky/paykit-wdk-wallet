@@ -12,9 +12,11 @@ import {
   type WalletStore,
 } from '@synonymdev/react-native-paykit';
 
+import { copyToBuffer } from './copyToBuffer';
 import { firstKeyAfterPrefix, isBefore } from './keyRange';
 import type { SqlDatabase, SqlValue } from './sqlDatabase';
-import { isNoTransactionError, storageErrorFrom, withStorageErrors } from './storageErrors';
+import { isNoTransactionError, storageErrorFrom } from './storageErrors';
+import { oweRollback, outsideTransaction } from './transaction';
 
 const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS paykit_entries (
   namespace TEXT NOT NULL,
@@ -35,17 +37,13 @@ export class SqliteWalletStore implements WalletStore {
    */
   private readonly owners = new Map<string, string>();
 
-  /** A ROLLBACK failed, so the transaction may still be open. */
-  private rollbackOwed = false;
-
   /** Make one store for each open database: a second one would not see the first one's owners. */
   constructor(private readonly database: SqlDatabase) {
-    withStorageErrors(() => database.exec(CREATE_TABLE));
+    outsideTransaction(database, () => database.exec(CREATE_TABLE));
   }
 
   get(namespace: string, key: ArrayBuffer): ArrayBuffer | undefined {
-    return withStorageErrors(() => {
-      this.finishOwedRollback();
+    return outsideTransaction(this.database, () => {
       const row = this.database.get<Pick<EntryRow, 'value'>>(
         `SELECT value FROM paykit_entries WHERE namespace = ? AND key = ${BLOB}`,
         [namespace, new Uint8Array(key)],
@@ -55,8 +53,7 @@ export class SqliteWalletStore implements WalletStore {
   }
 
   scan(namespace: string, prefix: ArrayBuffer, after: ArrayBuffer | undefined, limit: number): StoreEntry[] {
-    return withStorageErrors(() => {
-      this.finishOwedRollback();
+    return outsideTransaction(this.database, () => {
       const range = prefixRange(namespace, prefix, after);
       const rows = this.database.all<EntryRow>(
         `SELECT key, value FROM paykit_entries WHERE ${range.where} ORDER BY key LIMIT ?`,
@@ -79,10 +76,7 @@ export class SqliteWalletStore implements WalletStore {
 
   commitIf(namespace: string, owner: ArrayBuffer, writes: StoreWrite[]): boolean {
     if (!this.isOwner(namespace, owner)) return false;
-    withStorageErrors(() => {
-      this.finishOwedRollback();
-      this.database.exec('BEGIN IMMEDIATE');
-    });
+    outsideTransaction(this.database, () => this.database.exec('BEGIN IMMEDIATE'));
     let commitSent = false;
     try {
       for (const write of writes) this.apply(namespace, write);
@@ -130,7 +124,7 @@ export class SqliteWalletStore implements WalletStore {
       return failure;
     } catch (rollbackFailure) {
       if (!isNoTransactionError(rollbackFailure)) {
-        this.rollbackOwed = true;
+        oweRollback(this.database);
         return new StorageError.Unknown();
       }
       // SQLite rolls back by itself after some errors, such as a full disk.
@@ -139,20 +133,6 @@ export class SqliteWalletStore implements WalletStore {
       const nothingApplied = !commitSent || failure.tag === StorageError_Tags.Full;
       return nothingApplied ? failure : new StorageError.Unknown();
     }
-  }
-
-  /**
-   * Ends a transaction that a failed ROLLBACK left open. Reads do this too:
-   * inside it they would return writes that were never committed.
-   */
-  private finishOwedRollback(): void {
-    if (!this.rollbackOwed) return;
-    try {
-      this.database.exec('ROLLBACK');
-    } catch (failure) {
-      if (!isNoTransactionError(failure)) throw new StorageError.Unavailable();
-    }
-    this.rollbackOwed = false;
   }
 }
 
@@ -183,9 +163,4 @@ function prefixRange(
 
 function ownerToken(owner: ArrayBuffer): string {
   return bytesToHex(new Uint8Array(owner));
-}
-
-/** A copy, because `bytes` can be a view into a larger buffer. */
-function copyToBuffer(bytes: Uint8Array): ArrayBuffer {
-  return new Uint8Array(bytes).buffer;
 }

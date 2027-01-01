@@ -94,7 +94,8 @@ export function sendErrorMessage(error: unknown, asset: AssetId): string {
  * have gone out anyway.
  *
  *   'not-sent'  WDK refused before broadcasting (dust, balance, checksum,
- *               fee cap, a reverting call): safe to fix and try again.
+ *               fee cap, a reverting call), or the send got no turn
+ *               (./spendingQueue.ts): safe to fix and try again.
  *   'unknown'   anything else, network errors included. WDK's BTC send
  *               broadcasts first and then polls Electrum for the new
  *               outputs, so a timeout there arrives after the transaction
@@ -121,7 +122,7 @@ function rawMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error ?? '');
 }
 
-/** Errors WDK (or useSend's own checks) raise before anything is broadcast. */
+/** Errors WDK (or this app's own code) raise before anything is broadcast. */
 function knownSendError(raw: string, asset: AssetId): string | undefined {
   const symbol = ASSETS[asset].symbol;
   const afterFees = /after fees must be bigger than the dust limit \(= ?(\d+)\)/i.exec(raw);
@@ -136,6 +137,7 @@ function knownSendError(raw: string, asset: AssetId): string | undefined {
   if (/bad address checksum/i.test(raw)) return 'That address has a typo: its capital letters do not match its checksum. Copy it again.';
   if (/maximum fee/i.test(raw)) return 'The network fee is higher than this wallet allows right now. Try again later.';
   if (/execution reverted|CALL_EXCEPTION/i.test(raw)) return 'The network refused this transaction. Check the amount and your balance, then try again.';
+  if (/another payment is still being sent/i.test(raw)) return 'Nothing was sent, because another payment is still being sent. Try again in a minute.';
   if (/not ready yet|contract address|not a (testnet|regtest) Bitcoin address|not an Ethereum address|amount above zero/i.test(raw)) return PREPARE_MESSAGE;
   return undefined;
 }

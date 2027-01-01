@@ -10,12 +10,12 @@ import { createWalletHomeserver } from '../homeserver';
 import { pubkyClient } from '../homeserver/pubkyClient';
 import { sessionIsCurrent } from '../homeserver/sessionIsCurrent/sessionIsCurrent';
 import { z32 } from '../homeserver/z32';
+import { createPaymentMethod } from '../method';
 import { openWalletDatabase, SqliteWalletStore, type SqlDatabase } from '../store';
 import { enrol, type EnrolmentSetup } from './enrol';
 import { EnrolmentRecords } from './enrolmentRecord';
 import { HostLoop, type FeedState } from './hostLoop';
 import { failureFrom } from './paykitErrors';
-import { placeholderDeclaration, placeholderEndpoints, placeholderMethod } from './placeholderMethod';
 import { resumeAppApprovals, takeOverSigning } from './signer';
 import { loadSignerId, saveSignerId } from './signerIdStorage';
 
@@ -73,9 +73,10 @@ export class OpenWallet {
         sessionIsCurrent,
         onSessionRejected: options.onSessionRejected,
       });
+      const { method } = createPaymentMethod(database);
       const setup: EnrolmentSetup = {
         enrollment: new WalletEnrollment(store),
-        host: new WalletHost(store, homeserver, placeholderMethod, placeholderDeclaration, placeholderEndpoints),
+        host: new WalletHost(store, homeserver, method, method.declaration, method.endpoints),
         records: new EnrolmentRecords(database),
         loadSignerId,
         saveSignerId,

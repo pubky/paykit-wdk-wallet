@@ -23,8 +23,10 @@ export const MUTINYNET_ELECTRUM = {
 /**
  * Bitcoin regtest on Bitkit's staging stack (Blocktank): the network a stock
  * Bitkit iOS Debug build uses. Blocks are mined on demand. This Electrum
- * server has a valid TLS certificate. The esplora API answers the same two
- * calls as Mutinynet's (see MUTINYNET_API).
+ * server has a valid TLS certificate. The esplora API has the fee rate and a
+ * transaction's status like Mutinynet's (see MUTINYNET_API), but answers 404 to
+ * `/tx/<txid>/outspend/<vout>` and `/address/<address>/txs/chain/<txid>`.
+ * docs/BITKIT-DEMO.md says what that means for payments.
  */
 export const BITKIT_REGTEST_ELECTRUM = {
   host: 'electrs.bitkit.stag0.blocktank.to',
@@ -43,7 +45,14 @@ export const TESTNET4_ELECTRUM = {
 
 /** Ethereum Sepolia. */
 export const SEPOLIA_CHAIN_ID = 11155111;
-export const SEPOLIA_RPC = 'https://ethereum-sepolia-rpc.publicnode.com';
+/**
+ * The RPC needs two things, and some public ones lack one of them:
+ * - It keeps old receipts: a payee can check a payment long after it was made.
+ * - It takes a broadcast right after a burst of reads, which is how we pay.
+ * This one had receipts that were 40 days old, and took such broadcasts, when
+ * checked on 2027-01-01.
+ */
+export const SEPOLIA_RPC = 'https://rpc.sepolia.ethpandaops.io';
 
 /** Aave's test USDT on Sepolia (6 decimals). Anyone can mint it through the Aave faucet. */
 export const SEPOLIA_USDT = '0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0';
@@ -56,10 +65,7 @@ export const SEPOLIA_USDT = '0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0';
 export const ARBITRUM_ONE_CHAIN_ID = 42161;
 export const ARBITRUM_FORK_RPC = 'http://127.0.0.1:18545';
 
-/**
- * USD₮0 on Arbitrum One (6 decimals). Lowercase on purpose: it goes into
- * our published endpoint payload exactly as Bitkit writes it (PaykitUsdt.token).
- */
+/** USD₮0 on Arbitrum One (6 decimals). */
 export const ARBITRUM_USDT0 = '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9';
 
 /**

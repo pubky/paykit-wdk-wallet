@@ -2,19 +2,18 @@
 //
 // WDK's EVM account can send a raw transaction with `data`, so the wallet
 // mints its own test USD₮ instead of depending on a web faucet. The account
-// needs a little Sepolia ETH for gas. The ABI encoding is done by hand here
-// because it is three 32-byte words; pulling in an ABI library for that
-// would hide what is going on.
+// needs a little Sepolia ETH for gas.
 //
 // Trust boundary: WDK's EVM `sendTransaction` (allowed in wdk.config.js)
 // signs ANY call data, including an ERC-20 approve() that hands the
-// wallet's tokens to someone else. This file is the only place that sends
+// wallet's tokens to someone else. This file is the only place that gives it
 // call data, and isAllowedContractCall says exactly which call that is:
 // the faucet's mint, with no ETH attached, and only on a build whose test
 // USD₮ comes from the Aave faucet (Sepolia). On any other chain, nothing:
 // what lives at the faucet's address there is unknown. useUsdtFaucet
 // checks it before it signs. Plain ETH sends go through WDK's `send`,
-// which takes no data.
+// which takes no data. Paykit's USD₮ payments use `signTransaction` instead,
+// with the call data of a transfer (src/paykit/method/usdt/transaction.ts).
 import {
   AAVE_FAUCET_MAX_MINT_UNITS,
   AAVE_FAUCET_MINT_SELECTOR,
@@ -22,22 +21,11 @@ import {
   SEPOLIA_USDT,
 } from '../config/chains';
 import { AAVE_FAUCET_FUNDING } from '../config/evmChain';
-import { isEvmAddress, sameEvmAddress } from './addressFormat';
+import { encodeAddressWord, encodeUintWord } from './abiWords';
+import { sameEvmAddress } from './addressFormat';
 
 /** Default amount for "Get test USD₮": 1,000 USD₮ in micro-units. */
 export const DEFAULT_FAUCET_MINT_UNITS = 1_000n * 10n ** 6n;
-
-function encodeAddressWord(address: string): string {
-  if (!isEvmAddress(address)) throw new Error('Not an EVM address');
-  return address.slice(2).toLowerCase().padStart(64, '0');
-}
-
-function encodeUintWord(value: bigint): string {
-  if (value < 0n) throw new Error('uint256 cannot be negative');
-  const hex = value.toString(16);
-  if (hex.length > 64) throw new Error('Value does not fit in uint256');
-  return hex.padStart(64, '0');
-}
 
 /** ABI-encode `mint(token, to, amount)` for the Aave faucet. */
 export function encodeFaucetMint(token: string, to: string, amount: bigint): string {

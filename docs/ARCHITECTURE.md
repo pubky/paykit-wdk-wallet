@@ -5,10 +5,11 @@ The app has two engines and one UI:
 - **Tether WDK** holds the keys and moves the money. It runs in a separate
   Bare JavaScript runtime (a "worklet") that the app talks to over RPC.
 - **Pubky Paykit 0.2** connects the wallet to its user's pubky. It is Rust
-  code that the app calls directly. It cannot pay yet:
-  [PLAN.md](PLAN.md) says which PR adds what.
+  code that the app calls directly. It can pay through WDK, but no screen asks
+  it to yet: [PLAN.md](PLAN.md) says which PR adds what.
 - The **React Native UI** talks to them through two small service layers,
-  `src/wallet` and `src/paykit/service`. Neither imports the other.
+  `src/wallet` and `src/paykit/service`. Neither imports the other. Paykit's
+  payment method, `src/paykit/method`, uses plain helpers of `src/wallet`.
 
 ## Data flow
 
@@ -41,14 +42,15 @@ The app has two engines and one UI:
        │ calls back into                 ▲
        ├─▶ src/paykit/homeserver ────────┘
        ├─▶ src/paykit/store ──▶ SQLCipher database
-       └─▶ placeholderMethod.ts (pays nothing)
+       └─▶ src/paykit/method ──▶ WDK in the worklet, esplora, JSON-RPC
 ```
 
 The Dispatch is the server that carries Paykit's messages. The homeserver
 stores the user's Pubky files.
 
-For a payment, the app sends addresses and amounts and gets back fees and
-hashes. Signing a transaction happens in the worklet.
+For a payment from the Send screen, the app sends addresses and amounts and
+gets back fees and hashes. For a Paykit payment it gets the signed transaction,
+saves it, and then sends it. Signing always happens in the worklet.
 
 The screens hold the recovery phrase only when the person asks to see it or
 types one in. Once Pubky is set up, `src/paykit/service` also reads the
@@ -71,7 +73,8 @@ stay in memory until they are garbage collected.
 | `src/config/demo.ts` | Dev-only prefill from the git-ignored `demo.local.ts`. |
 | `src/config/paykit.ts` | The staging homeserver, the Dispatch and the app's Pubky client id. |
 | `src/config/versions.ts` | WDK, Paykit and Pubky versions for You > Network details. A unit test keeps them in step with `package.json`. |
-| `src/settings/appSettings.ts` | The onboarding flag and the set-up pubky, in plain MMKV. |
+| `src/settings/appSettings.ts` | The onboarding flag, the set-up pubky and each wallet's highest Bitcoin address given out, in plain MMKV. |
+| `src/serialQueue.ts` | Runs tasks one at a time. `src/wallet` and `src/paykit` both use it. |
 | `src/wallet/` | The wallet service. |
 | `src/pubky/identity.ts` | The pubky and its secret, derived from the phrase when needed. |
 | `src/pubky/account.ts` | Sign up, sign in and sign out. `accountErrors.ts` reads the error texts. |
@@ -79,12 +82,12 @@ stay in memory until they are garbage collected.
 | `src/paykit/store/` | Paykit's `WalletStore` on SQLCipher. See its [README](../src/paykit/store/README.md). |
 | `src/paykit/homeserver/` | Paykit's `WalletHomeserver`. See its [README](../src/paykit/homeserver/README.md). |
 | `src/paykit/homeserver/sessionIsCurrent/` | Temporary: asks the pkarr relays which homeserver a pubky names. |
+| `src/paykit/method/` | WDK as Paykit's `PaymentMethod`, for Bitcoin and USD₮. See its [README](../src/paykit/method/README.md). |
 | `src/paykit/service/paykitService.ts` | Set-up, retry, sign-out, and the status that the screens show. |
 | `src/paykit/service/openWallet.ts` | One open Paykit wallet: opens it, runs it and closes it in the right order. |
 | `src/paykit/service/enrol.ts` | Adds this app to the identity, in steps that can resume. |
 | `src/paykit/service/signer.ts` | Signing for the identity: restore, take over, periodic work. |
-| `src/paykit/service/hostLoop.ts` | Reads the feed and sends what is queued while the app is in front. |
-| `src/paykit/service/placeholderMethod.ts` | A payment method that pays nothing, until the app has a real one. |
+| `src/paykit/service/hostLoop.ts` | Reads the feed, settles open payments and sends what is queued while the app is in front. |
 | `src/ui/` | The design system from [DESIGN.md](DESIGN.md). |
 | `src/navigation/` | Routes, the launch gate, onboarding stack, tabs and deep links. |
 | `src/features/onboarding/` | Welcome, create or restore, write the phrase down, ready. |
@@ -116,8 +119,10 @@ differs between networks comes from them: servers, token, explorer, history
 API, address rules, where test funds come from, WDK's asset ids and the
 words on screen. Nothing else should name a network.
 
-The profiles also hold `endpointId`, `proofFormat` (Bitcoin) and
-`paymentTime` (EVM). Nothing reads these yet. Payment proofs will.
+Each profile also holds `endpointId`, Paykit's name for a payment in that asset
+on that network. Wallets on different networks have different IDs, so they do
+not pay each other by mistake. The exception is the Arbitrum fork: it uses the
+ID of Arbitrum One, as Bitkit does.
 
 Nothing at runtime stops you from switching the mode of an existing
 install, and every mode uses the same `WALLET_ID`. Use a separate install
@@ -145,10 +150,29 @@ and parses them.
 app can call. Without it, any method is callable, including key export.
 `src/config/__tests__/wdkConfig.test.ts` pins the exact list.
 
-`sendTransaction` on Ethereum signs any call data. The app sends call data
-from one place only, the faucet mint, and `isAllowedContractCall`
+`sendTransaction` on Ethereum signs any call data. The app gives it call
+data from one place only, the faucet mint, and `isAllowedContractCall`
 (`src/wallet/faucet.ts`) refuses every other call. On a build that does not
 use Aave's faucet, it refuses all of them.
+
+Paykit payments need two more methods with the same authority.
+`signTransaction` hands a signed transaction to the app, and `signTypedData`
+can authorize spending off chain. Only `src/paykit/method/wdkAccounts.ts` calls
+them, and it signs no typed data except a payment proof
+(`isErc20PaymentTypedData`).
+
+### One payment at a time
+
+Two transactions made at once can pick the same coins or the same nonce. So
+the Send screen, the faucet mint and Paykit's payments wait for each other in
+`spendingQueue.ts`, separately for each chain. A Paykit payment holds its turn
+while it is signed, saved and broadcast, but not while the app waits for its
+result. A send that was tapped meanwhile starts after that.
+
+The wait is limited: 30 seconds for the Send screen and the mint, 20 for a
+Paykit payment. After that the payment is given up and never starts, and the
+screen says that nothing was sent. A send that has started has no limit,
+because it may still go out. It keeps its turn until it ends.
 
 ### Activity
 
@@ -160,8 +184,9 @@ use Aave's faucet, it refuses all of them.
   has no history call. The Arbitrum fork has no such API. On 1 January 2027
   Blockscout answered every request with a browser check (HTTP 403), so
   Ethereum history did not load.
-- **Sends from this launch** are kept in memory (the latest 50) and merged
-  in until an indexer lists them. Blockscout can take a minute or more, so
+- **Sends from this launch**, Paykit's payments included, are kept in memory
+  (the latest 50) and merged in until an indexer lists them. Blockscout can
+  take a minute or more, so
   the app asks WDK for the receipt of a pending Ethereum send and marks it
   confirmed or failed.
 
@@ -170,7 +195,8 @@ use Aave's faucet, it refuses all of them.
 WDK's Bitcoin client reconnects only twice per session by default.
 `src/config/wdk.ts` makes it keep trying, one second after each close. A
 Bitcoin history read that hits a dropped connection is tried once more
-after 1.5 seconds (`electrumRetry.ts`). A send is never retried.
+after 1.5 seconds (`electrumRetry.ts`). So is signing a Bitcoin payment for
+Paykit, which sends nothing. A send is never retried.
 
 Balances and history keep their last values when a poll fails. The screen
 reports a failure only after two failed polls with nothing to show, or four
@@ -184,34 +210,45 @@ connection fails. `worklet/bare-tls-socket-methods` adds them, and
 `wdk.config.js` loads it before WDK. Only the regtest mode uses TLS;
 Mutinynet uses plain TCP. Remove the shim when `bare-tls` has these methods.
 
-### Kept for payment proofs
-
-These parts have tests but are not, or not fully, used today. They stay
-because payment proofs will need them:
-
-| Code | Purpose | Used today |
-|---|---|---|
-| `erc20PaymentProof.ts`, with its test vectors | Build, hash and check the signed proof of a USD₮ payment. Includes the guard `isErc20PaymentTypedData`. | No |
-| `paymentEvidence.ts` | Turn WDK's answers into facts a proof check needs. | `evmTransactionFrom` and `sendOutcomeOf`, by Activity |
-| `txid.ts` | Transaction id formats. | All but the lowercase checks |
-| `toPaykitDecimal`, `fromPaykitDecimal` in `amounts.ts` | Convert amounts to and from decimal strings. | No |
-| The POST option in `http.ts` | Direct JSON-RPC calls. | No |
-| `accountIndex` on `ActivityItem` | Which account a transaction used. | Always 0 |
-
-`signTypedData` is not in `allowedMethods`. An EIP-712 signature can
-authorize spending, so add it back only together with its guard.
-
 ## Paykit (`src/paykit`, `src/pubky`)
 
 ### Self-contained folders
 
 `src/paykit/store` and `src/paykit/homeserver` are written to be copied into
 another app. Their code imports only npm packages and files of its own
-folder. The app passes in everything else, such as the session. ESLint
-enforces this with `no-restricted-imports` in `eslint.config.js`; tests in
+folder. The app passes in everything else, such as the session. That is why
+the session queue does not use `src/serialQueue.ts`. ESLint enforces this with `no-restricted-imports` in `eslint.config.js`; tests in
 subfolders are exempt.
 
-`src/paykit/service` and `src/pubky` belong to this app and use its config.
+`src/paykit/method`, `src/paykit/service` and `src/pubky` belong to this app and
+use its config. The method's README says what to replace in another app.
+
+### Paying and being paid
+
+The [method's README](../src/paykit/method/README.md) has the details. In short:
+
+- **Sign, save, then broadcast.** The signed transaction is in the database
+  before the network can see it. A repeat sends the same bytes, for 24 hours at
+  most, and only when it can replace no other transaction of this wallet. The
+  `bitkit-regtest` build cannot always tell ([BITKIT-DEMO.md](BITKIT-DEMO.md)).
+- **The journal helps to choose the nonce.** A node may not list our last USD₮
+  transaction yet, so the next nonce also counts the ones in the journal.
+- **Failed only when it is final.** A missing receipt never means failed. A
+  reverted USD₮ transfer fails once its block is final, and a Bitcoin payment
+  once another transaction that spends its coins has 6 confirmations.
+- **One open payment in Bitcoin, any number in USD₮.** Each rail decides that
+  (`waitsForEarlier`).
+- **The journal is in Paykit's own database**, so payments and Paykit's state
+  are kept or lost together. They share one connection, so every read and write
+  goes through `outsideTransaction` in `src/paykit/store`: it first ends a
+  transaction that the store could not end.
+- **Each Bitcoin address is for one payer and one payment.** `IssuedAddresses`
+  uses account 1 and up, and never gives an address out twice, also not after a
+  sign-out or when a replaced wallet is restored on this phone. After a
+  reinstall it starts after the highest address used on the chain. Account 0 stays
+  the spending account. This version shows and spends only account 0. Nothing
+  calls `issue` yet.
+- **USD₮ always arrives at account 0.** The signed proof says who paid.
 
 ### One app process, one open wallet
 
@@ -238,15 +275,26 @@ without asking for the code again.
 
 ### While it runs
 
-`HostLoop` reads what came in, waits for more, and sends what is queued. In
-the background it stops, but the wallet stays open. After a failed read it
-waits as long as Paykit asks, then tries again. It sends what is queued when
-it starts, when the feed has moved, and after the first good read that follows
-a failed one. Otherwise it tries again after 1 minute, then after pauses that
-double up to 1 hour.
+`HostLoop` reads what came in, settles open payments, waits for more, and sends
+what is queued. In the background it stops, but the wallet stays open. After a
+failed read it waits as long as Paykit asks, then tries again.
 
-Paykit keeps its duty events until the app acknowledges them. This version
-acknowledges none, because it does not store them yet.
+It settles open payments with `resumePayments`: after the first whole read of each
+start, and after the first one that follows a failed read. A new block brings no
+news on the feed, so while `payments()` lists an open payment the loop also does
+this after 30 seconds, then after pauses that double up to 10 minutes. A new
+open payment starts again with 30 seconds. It checks
+this between waits for the feed, which take up to 25 seconds, so a pause can be
+that much longer.
+
+It sends what is queued when it starts, when the feed has moved, after each
+`resumePayments`, and after the first good read that follows a failed one.
+After each of these it tries again after 1 minute, then after pauses that double up to 1
+hour.
+
+Paykit keeps its duty events and the outcomes of payments until the app
+acknowledges them. This version acknowledges none, because it does not store
+them yet.
 
 If the homeserver refuses the session, the app signs in again from the
 recovery phrase, at most once a minute. It does the same when the user has
@@ -265,7 +313,9 @@ failed, but not one that worked.
   stay listed in the identity. Signing in again makes a new app. If the app
   ends in the middle, the next launch does not connect. It deletes the
   session, and the next set-up uses or replaces the database.
-- **Replacing the wallet** deletes local data only, the signer ID included.
+- **Replacing the wallet** deletes local data only, the signer ID included. The
+  number of the highest Bitcoin address given out stays, for when the same
+  phrase is restored here.
   The servers are not told. `restoreWallet` takes this step as a required
   callback, so `src/wallet` needs no import of Paykit. It runs after the new
   phrase is checked and before the old wallet is deleted. If it fails, the
@@ -335,12 +385,13 @@ Scanned content is never logged. The URI rules live in
 |---|---|---|
 | Recovery phrase (WDK's seed) | Encrypted, in the Keychain or Keystore | Read only to show it. Never logged. |
 | WDK's wallet list, cached addresses and balances | WDK's MMKV file | Not secret, but private. Its key comes from a fixed identifier, so treat it as readable. |
-| Onboarding flag, and the public key of the set-up pubky | Plain MMKV, `app-settings` | Not secret. |
+| Onboarding flag, the public key of the set-up pubky, and each wallet's highest Bitcoin address given out | Plain MMKV, `app-settings` | Not secret. The last one is never deleted. Its key is a hash of the wallet's own address, so another phrase starts at 1. |
 | Pubky secret | Not stored | Derived from the recovery phrase when needed. |
 | Pubky session | Keychain or Keystore, `pubky-session` | Its grant secret gives full access to the user's homeserver. Treat it like a password. |
 | Paykit's database key | Keychain or Keystore, `paykit-wallet-database-key` | 32 random bytes, with the public key that the database belongs to. |
 | Signer ID | Keychain or Keystore, `paykit-signer-id` | Not secret. Lets a reinstalled app sign again without taking the role from another device. |
 | Paykit's state | SQLCipher database, `SQLite/paykit-wallet.db` | |
+| Paykit's payments, with their signed transactions, and who got which Bitcoin address | The same database, two tables of their own | Never deleted one by one. A signed transaction can be sent by anyone who has it. |
 | Enrolment record | The same database, its own table | Holds a secret until the approval is accepted. It is lost or kept together with Paykit's state. |
 | Sends from this launch, block times | Memory only | Lost on restart. |
 
@@ -395,8 +446,8 @@ demo wallets' addresses on the same paths as WDK, with an empty passphrase:
 | Bitcoin (Mutinynet and regtest) | `m/84'/1'/0'/0/0` |
 
 The iOS demo wallet's Ethereum account is the treasury that pays for the
-Sepolia scripts. `ethers` and `@scure/base` are dev dependencies for these
-scripts; the app does not import them. The [README](../README.md#funding) has the
+Sepolia scripts. `ethers` is a dev dependency for these scripts and the tests;
+the app does not import it. The [README](../README.md#funding) has the
 commands.
 
 `scripts/fund-fork.mjs` and `scripts/arbitrum-fork-rpc.mjs` read no

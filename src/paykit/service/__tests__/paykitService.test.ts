@@ -6,10 +6,13 @@ import {
   LeaveOutcome,
   StorageError,
   WalletError,
+  WalletHost,
   type NativeWalletInterface,
   type WalletHomeserver,
 } from '@synonymdev/react-native-paykit';
 
+import { BTC_CHAIN } from '../../../config/btcChain';
+import { EVM_CHAIN } from '../../../config/evmChain';
 import { clearSetUpPubky, getSetUpPubky, saveSetUpPubky } from '../../../settings/appSettings';
 import { openNodeDatabase } from '../../store/__tests__/nodeDatabase';
 import type { SqlDatabase } from '../../store';
@@ -95,6 +98,10 @@ jest.mock('react-native-mmkv', () => ({
 jest.mock('expo-crypto', () => ({
   getRandomValues: (bytes: Uint8Array<ArrayBuffer>) => globalThis.crypto.getRandomValues(bytes),
 }));
+
+// The wallet's accounts. No test here pays.
+jest.mock('@tetherto/wdk-react-native-core', () => ({ BaseAsset: class {} }));
+jest.mock('../../method/wdkAccounts', () => ({}));
 
 jest.mock('../../store', () => ({
   SqliteWalletStore: jest.fn(),
@@ -349,6 +356,14 @@ describe('a wallet that is open', () => {
     await settle();
     expect(wallet().isWaiting).toBe(true);
     expect(wallet().shutdown).not.toHaveBeenCalled();
+  });
+
+  it('pays through WDK', async () => {
+    await setUpReady();
+    const [, , method, declaration, endpoints] = jest.mocked(WalletHost).mock.lastCall ?? [];
+    expect(endpoints?.map(({ identifier }) => identifier)).toEqual([BTC_CHAIN.endpointId, EVM_CHAIN.endpointId]);
+    expect(declaration?.idempotent).toBe(true);
+    expect(await method?.payment('1')).toBeUndefined();
   });
 
   it('does not start its work when it opens in the background', async () => {

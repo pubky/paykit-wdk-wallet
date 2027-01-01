@@ -10,8 +10,8 @@
 //
 // The profile holds everything that differs between them: the chain id,
 // RPC, token, explorer and history API, the Paykit endpoint id, where test
-// funds come from, the rule for when a USD₮ payment was made, WDK's asset
-// ids, and the words the screens use for the network.
+// funds come from, WDK's asset ids, and the words the screens use for the
+// network.
 //
 // Expo inlines EXPO_PUBLIC_* variables into the JS bundle. To switch
 // chains, restart Metro with the new value (Debug), or rebuild the app
@@ -49,39 +49,21 @@ export type EvmFunding =
   | { readonly kind: 'aave-faucet'; readonly ethFaucetUrl: string; readonly testNetwork: string }
   | { readonly kind: 'anvil-fork' };
 
-/**
- * How the payee decides when a USD₮ payment was made, to refuse one from
- * before the request. Nothing reads it until Paykit brings the payment
- * proofs back.
- *
- * 'slot-bound': at most one block per 12 s slot, so n confirmations mean
- * the transaction was mined at least (n-1) slots ago. Holds on Sepolia only.
- * 'block-timestamp': the block's own timestamp, read from the RPC. Arbitrum
- * makes several blocks a second, and an Anvil fork mines on demand, so
- * counting confirmations says nothing about time there.
- */
-export type EvmPaymentTime = 'slot-bound' | 'block-timestamp';
-
 export type EvmChainProfile = {
   readonly id: EvmChainId;
-  /** The EIP-155 chain id: WDK's chain, the endpoint payload and the proof's EIP-712 domain. */
+  /** The EIP-155 chain id: WDK's chain, and the payment proof's EIP-712 domain. */
   readonly chainId: number;
-  /** JSON-RPC URL that WDK, and the payment checks, read and send through. */
+  /** JSON-RPC URL that WDK, and the payment checks, read and send through. It must keep old receipts: payees check them later. */
   readonly rpc: string;
-  /**
-   * The USD₮ token contract. It goes into the published endpoint payload
-   * as written: Sepolia's in checksum form (unchanged), Arbitrum's in
-   * lowercase, exactly as Bitkit publishes it.
-   */
+  /** The USD₮ token contract. */
   readonly usdtToken: string;
   /** Block explorer base (`/tx/<hash>`, `/address/<address>`); none on the local fork. */
   readonly explorer: string | undefined;
   /** Blockscout v2 API base for Activity history; none where no indexer is known. */
   readonly activityApi: string | undefined;
-  /** The Paykit endpoint id for our USD₮ address; unused until Paykit is back. */
+  /** The Paykit endpoint id for our USD₮ address. */
   readonly endpointId: UsdtEndpointId;
   readonly funding: EvmFunding;
-  readonly paymentTime: EvmPaymentTime;
   /** The build-time switch that picked this chain, shown in Network details; none for the default. */
   readonly buildSwitch: string | undefined;
   /** WDK's asset ids; they key WDK's balance cache, so each chain has its own. */
@@ -131,7 +113,6 @@ const SEPOLIA: EvmChainProfile = {
   activityApi: SEPOLIA_BLOCKSCOUT_API,
   endpointId: 'usdt-sepolia-address',
   funding: { kind: 'aave-faucet', ethFaucetUrl: SEPOLIA_ETH_FAUCET_URL, testNetwork: 'Sepolia' },
-  paymentTime: 'slot-bound',
   buildSwitch: undefined,
   ethAssetId: 'eth-sepolia',
   usdtAssetId: 'usdt-sepolia',
@@ -153,7 +134,7 @@ const SEPOLIA: EvmChainProfile = {
 
 const ARBITRUM_FORK: EvmChainProfile = {
   id: 'arbitrum-fork',
-  // A fork keeps Arbitrum One's chain id and token, so Bitkit's payloads and proofs match as they are.
+  // A fork keeps Arbitrum One's chain id and token, so a payment proof is the same as on Arbitrum One.
   chainId: ARBITRUM_ONE_CHAIN_ID,
   rpc: ARBITRUM_FORK_RPC,
   usdtToken: ARBITRUM_USDT0,
@@ -161,7 +142,6 @@ const ARBITRUM_FORK: EvmChainProfile = {
   activityApi: undefined,
   endpointId: 'usdt-arbitrum-address',
   funding: { kind: 'anvil-fork' },
-  paymentTime: 'block-timestamp',
   buildSwitch: 'EXPO_PUBLIC_EVM_CHAIN=arbitrum-fork',
   // Not Arbitrum One's ids: the fork's balances must never land in the real chain's cache entry.
   ethAssetId: 'eth-arbitrum-fork',

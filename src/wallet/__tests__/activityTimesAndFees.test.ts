@@ -6,7 +6,7 @@ import { blockscoutSentFees, mergeActivity, missingBlockTimes, parseBlockscoutTo
 const ME = '0x00000000000000000000000000000000000000aa';
 
 const btc: ActivityItem = {
-  id: 'bitcoin:aa:out:0:0',
+  id: 'bitcoin:aa:out:0',
   chain: 'bitcoin',
   asset: 'btc',
   direction: 'out',
@@ -14,7 +14,6 @@ const btc: ActivityItem = {
   hash: 'aa',
   blockHeight: 100,
   status: 'confirmed',
-  accountIndex: 0,
 };
 
 const usdtIn: ActivityItem = {
@@ -26,7 +25,6 @@ const usdtIn: ActivityItem = {
   hash: '0x2',
   timestamp: 1_000,
   status: 'confirmed',
-  accountIndex: 0,
 };
 
 describe('Bitcoin block times', () => {

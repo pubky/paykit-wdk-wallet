@@ -6,7 +6,7 @@ import type { WalletScopes } from '@synonymdev/react-native-paykit';
 
 import type { SqlDatabase } from '../store';
 // Not from ../store: that loads expo-sqlite, which unit tests do not have.
-import { withStorageErrors } from '../store/storageErrors';
+import { outsideTransaction } from '../store/transaction';
 
 /** What enrolment signs. Every retry must use the same values. All bytes are hex. */
 export type AuthValues = {
@@ -29,14 +29,14 @@ export type EnrolmentRecordAt<Step extends EnrolmentRecord['step']> = Extract<En
 
 export class EnrolmentRecords {
   constructor(private readonly database: SqlDatabase) {
-    withStorageErrors(() =>
+    outsideTransaction(database, () =>
       database.exec('CREATE TABLE IF NOT EXISTS enrolment (id INTEGER PRIMARY KEY CHECK (id = 1), record TEXT NOT NULL)'),
     );
   }
 
   /** The record of `publicKey`. Undefined when there is none, or only another identity's. */
   load(publicKey: string): EnrolmentRecord | undefined {
-    return withStorageErrors(() => {
+    return outsideTransaction(this.database, () => {
       const row = this.database.get<{ record: string }>('SELECT record FROM enrolment');
       const record = row && (JSON.parse(row.record) as EnrolmentRecord);
       return record?.publicKey === publicKey ? record : undefined;
@@ -45,13 +45,13 @@ export class EnrolmentRecords {
 
   /** Replaces the record. It is on disk when this returns. */
   save(record: EnrolmentRecord): void {
-    withStorageErrors(() =>
+    outsideTransaction(this.database, () =>
       this.database.run('INSERT OR REPLACE INTO enrolment (id, record) VALUES (1, ?)', [JSON.stringify(record)]),
     );
   }
 
   /** Makes the next enrolment a new one. Call it only when the user retries after `start-over`. */
   clear(): void {
-    withStorageErrors(() => this.database.run('DELETE FROM enrolment'));
+    outsideTransaction(this.database, () => this.database.run('DELETE FROM enrolment'));
   }
 }

@@ -3,8 +3,8 @@
 // and a stalled API must not leave a screen waiting
 // forever. Used at the default for the Bitcoin network's esplora
 // (./esplora.ts), and with a longer timeout for Blockscout
-// (./useActivity.ts), which is often slow but working.
-// Nothing sends a POST for now; payment proofs will reuse that option for JSON-RPC.
+// (./useActivity.ts), which is often slow but working. The USD₮ payments of
+// Paykit send JSON-RPC calls with it, as a POST.
 export const FETCH_TIMEOUT_MS = 5_000;
 
 /** An HTTP error answer (not a network error or timeout), so a caller can treat it on its own. */

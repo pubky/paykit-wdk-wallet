@@ -40,11 +40,17 @@ module.exports = {
         // Activity reads the receipt of our own pending sends until
         // Blockscout lists them (src/wallet/useActivity.ts).
         'getTransaction',
-        // 'signTypedData' is left out on purpose: nothing calls it now, and
-        // an EIP-712 signature can authorize spending off chain (an ERC-20
-        // permit, for one). Payment proofs must restore it together with its guard:
-        // every call behind isErc20PaymentTypedData
-        // (src/wallet/erc20PaymentProof.ts).
+        // As much authority as 'sendTransaction': it signs any call data, and
+        // whoever holds the result can send it. Paykit payments need it, to
+        // save a transaction before it is sent. Only
+        // src/paykit/method/wdkAccounts.ts calls it.
+        'signTransaction',
+        // An EIP-712 signature can authorize spending off chain (an ERC-20
+        // permit, for one), and the worklet signs whatever it is given. The
+        // app uses it for payment proofs only: its one call, in
+        // src/paykit/method/wdkAccounts.ts, is behind isErc20PaymentTypedData
+        // (src/paykit/method/usdt/proof.ts).
+        'signTypedData',
       ],
     },
     bitcoin: {
@@ -52,7 +58,12 @@ module.exports = {
         'getAddress',
         'getBalance',
         'quoteSendTransaction', // BTC send fee
-        'sendTransaction', // BTC send
+        // BTC send. It also takes a transaction that 'signTransaction' made.
+        'sendTransaction',
+        // Spends like 'sendTransaction', but hands the signed transaction to
+        // the app, so that a Paykit payment is saved before it is sent. Only
+        // src/paykit/method/wdkAccounts.ts calls it.
+        'signTransaction',
         'getTransfers', // BTC history
         'getMaxSpendable', // Max on the Send screen
       ],

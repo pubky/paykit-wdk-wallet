@@ -3,7 +3,7 @@
 //
 // Where history comes from:
 // - BTC: WDK's BTC account has `getTransfers`, which reads Electrum
-//   for the account it is asked about (this wallet uses account 0).
+//   for the account it is asked about: the spending account, 0.
 // - EVM: WDK's EVM account has no history call. We read the keyless
 //   Blockscout API for the build's EVM chain, where there is one
 //   (src/config/evmChain.ts; ETH transactions and USD₮ token transfers),
@@ -39,8 +39,6 @@ export type ActivityItem = {
   /** BTC block height (0 while unconfirmed). Used to order BTC items. */
   blockHeight?: number;
   status: ActivityStatus;
-  /** WDK account index that sent or received it. Always 0 for now; payment requests will reuse it. */
-  accountIndex: number;
 };
 
 /** The shape WDK's BTC `getTransfers` returns, after HRPC turned bigints into strings. */
@@ -55,14 +53,14 @@ export type WdkBtcTransfer = {
   recipient?: string;
 };
 
-export function parseBtcTransfers(transfers: unknown, accountIndex: number): ActivityItem[] {
+export function parseBtcTransfers(transfers: unknown): ActivityItem[] {
   if (!Array.isArray(transfers)) return [];
   const items: ActivityItem[] = [];
   for (const raw of transfers as WdkBtcTransfer[]) {
     if (!raw || typeof raw.txid !== 'string') continue;
     const direction = raw.direction === 'outgoing' ? 'out' : 'in';
     items.push({
-      id: `bitcoin:${raw.txid}:${direction}:${raw.vout}:${accountIndex}`,
+      id: `bitcoin:${raw.txid}:${direction}:${raw.vout}`,
       chain: 'bitcoin',
       asset: 'btc',
       direction,
@@ -72,7 +70,6 @@ export function parseBtcTransfers(transfers: unknown, accountIndex: number): Act
       counterpartyAddress: direction === 'out' ? raw.recipient : undefined,
       blockHeight: raw.height,
       status: raw.height > 0 ? 'confirmed' : 'pending',
-      accountIndex,
     });
   }
   return items;
@@ -134,7 +131,6 @@ export function parseBlockscoutTransactions(json: unknown, owner: string): Activ
       counterpartyAddress: outgoing ? tx.to?.hash : from,
       timestamp: toTimestamp(tx.timestamp),
       status: statusOf(tx),
-      accountIndex: 0,
     });
   }
   return items;
@@ -183,7 +179,6 @@ export function parseBlockscoutTokenTransfers(json: unknown, owner: string, sent
       timestamp: toTimestamp(transfer.timestamp),
       // Blockscout only lists token transfers from mined transactions.
       status: 'confirmed',
-      accountIndex: 0,
     });
   }
   return items;

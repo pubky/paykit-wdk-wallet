@@ -17,10 +17,20 @@ describe('WDK methods the app may call', () => {
           'quoteTransfer',
           'transfer',
           'getTransaction',
+          'signTransaction',
+          'signTypedData',
         ],
       },
       bitcoin: {
-        methods: ['getAddress', 'getBalance', 'quoteSendTransaction', 'sendTransaction', 'getTransfers', 'getMaxSpendable'],
+        methods: [
+          'getAddress',
+          'getBalance',
+          'quoteSendTransaction',
+          'sendTransaction',
+          'signTransaction',
+          'getTransfers',
+          'getMaxSpendable',
+        ],
       },
     });
   });

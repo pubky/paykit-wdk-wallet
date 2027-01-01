@@ -10,64 +10,59 @@ user's pubky, a public key that people can know them by.
 > for developers. Keys are stored with simple demo-grade protection. Never
 > put real funds on a phrase from this app.
 
-> **Paykit cannot pay anyone yet.** This version sets up the pubky and keeps
-> Paykit connected, but it still pays addresses only. Payments, contacts and
-> payment requests come in the next PRs: see [`docs/PLAN.md`](docs/PLAN.md).
+> **You cannot pay a person yet.** This version has the code that pays and
+> checks Paykit payments in Bitcoin and USD₮, but no screen uses it. The screens
+> still pay addresses only. Contacts and payment requests come in the next PR:
+> see [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Status
 
 What works today: create or restore a wallet, see balances, receive, send
-with a fee quote, scan a payment code, mint test USD₮, and read activity.
-New in this version: set up a pubky from the wallet's recovery phrase, keep
-Paykit connected, and sign out again.
+with a fee quote, scan a payment code, mint test USD₮, read activity, and set
+up a pubky from the wallet's recovery phrase and keep Paykit connected.
+New in this version, without a screen: WDK is Paykit's payment method. It pays
+in Bitcoin and test USD₮, makes the payment proofs, and checks received ones.
 
-Checks of this version, on 1 January 2027, with Release builds on an iPhone 17
-simulator (iOS 26.5) and an Android API 36 emulator (arm64), against the
-staging homeserver and Dispatch:
+Checks of this version, on 1 January 2027:
+
+| Check | Result |
+|---|---|
+| Typecheck, lint and the unit tests | Pass |
+| The test vectors of Paykit's two payment-proof specs (part of the unit tests) | Pass |
+| `expo export` for both platforms, and a Debug build for iOS | Pass |
+| The payment method in the app on an iPhone 17 simulator: pay in Bitcoin on Mutinynet and in USD₮ on Sepolia, check the proofs, refuse a wrong amount (USD₮) and a second payment to one Bitcoin address | Pass |
+| The same, with the app killed while it paid in USD₮: after a relaunch, the payment is found and was made once | Pass |
+| The payment method on Node with the real WDK wallets, on the same networks: also a lost broadcast in each asset, two USD₮ payments at once, and a proof claimed by somebody else | Pass |
+| A Release build, and anything on Android | Not run |
+| A payment that Paykit itself starts, with its proof sent to the payee | Not run: it needs the screens of the next PR |
+
+No screen pays through Paykit yet, so temporary test code, which is not in this
+repository, called the payment method. The unit tests run on Node with stand-ins
+for the native modules. They do not prove that the native parts work on a phone.
+
+The version before this one, without the payment method, ran on the same day.
+These were Release builds on an iPhone 17 simulator (iOS 26.5) and an Android
+API 36 emulator (arm64), against the staging homeserver and Dispatch:
 
 | Check | iOS | Android |
 |---|---|---|
-| Typecheck, lint and 590 unit tests | Pass | Pass |
-| `expo export`, `expo prebuild` and the Release build | Pass | Pass |
-| Create a pubky with an invite code; a wrong code is refused | Pass | Not run |
-| Sign in to an existing pubky | Pass | Pass |
-| Setup goes on after the app is killed halfway | Pass | Not run |
-| Paykit connects again after a relaunch and after the background | Pass | Pass |
+| Create a pubky with an invite code; continue a setup that was killed | Pass | Not run |
+| Sign in, connect again after a relaunch, sign out | Pass | Pass |
 | Go offline and online again | Not run | Pass |
-| Sign with this phone, after another one signed | Pass | Pass, after one failure (see below) |
-| Sign out of Pubky, then sign in again | Pass | Pass, also offline |
-| Delete and reinstall the app, then sign in again | Pass | Not run |
-| Replace the wallet, which also forgets the pubky | Pass | Not run |
+| Sign with this phone, after another one signed | Pass | Pass, after one failure |
+| Reinstall, or replace the wallet | Pass | Not run |
 | The database file is encrypted | Pass | Not run |
 | The database stays out of device backups | File attribute set | Manifest rules set |
 
 **Sign with this phone** failed once in six tries on Android with "Couldn't
-connect to Pubky". The next try worked, and the failure did not come back. Its
-cause is not known.
+connect to Pubky". The next try worked. The cause is not known.
 
-The unit tests run on Node with stand-ins for the native modules. They do
-not prove that Paykit, Pubky or the encrypted database work on a phone.
+The first version of this rewrite, with WDK alone, passed on both on the same
+day: create, unlock and replace a wallet, balances, addresses, Bitcoin activity,
+refused scan inputs, and sends as far as the review screen.
 
-The version before this one had no Pubky or Paykit. Recorded for it on
-1 January 2027:
-
-| Check | Result |
-|---|---|
-| `npm ci` and the WDK worklet bundle | Pass |
-| `expo export`: Metro bundles the app for iOS and Android | Pass |
-| `expo prebuild` generates the iOS and Android projects | Pass |
-| Release build runs on an iPhone 17 simulator (iOS 26.5) | Pass |
-| Release build runs on an Android API 36 emulator (arm64) | Pass |
-| Create a wallet, and unlock it after a relaunch | Pass |
-| Replace the wallet with the public test phrase; a misspelled phrase is refused | Pass |
-| Balances, and both receive addresses | Pass |
-| Bitcoin activity and its detail screen | Pass |
-| Bitcoin and USD₮ sends, as far as the review screen | Pass |
-| Wrong scan inputs are refused | Pass |
-| Ethereum activity | Did not load (see below) |
-
-**Not checked on either version:** sending a payment, minting test USD₮,
-scanning with the camera or from a photo, and running on a physical phone.
+**Not checked on any of these versions:** sending from the Send screen, minting
+test USD₮ in the app, scanning with the camera or from a photo, and running on a physical phone.
 An earlier version, on Expo SDK 55 and older WDK packages, moved real
 testnet money in both assets in October 2026. That does not prove that
 these versions do.
@@ -149,6 +144,7 @@ together.
 | `src/pubky/` | The pubky from the recovery phrase, its account and session |
 | `src/paykit/store/` | Paykit's encrypted store. You can copy this folder into another app. |
 | `src/paykit/homeserver/` | Paykit's access to Pubky homeservers. You can copy this one too. |
+| `src/paykit/method/` | WDK as Paykit's payment method: pays and checks Bitcoin and USD₮ |
 | `src/paykit/service/` | Connects the wallet to Paykit and keeps it running |
 | `src/config/` | Networks, servers and versions |
 | `plugins/` | Expo config plugins for the native projects |
@@ -357,6 +353,8 @@ xcrun simctl spawn <udid> defaults write com.jasonvdb.paykitwdkwallet EXDevMenuS
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): how the app is built.
 - [`docs/PAYKIT-NOTES.md`](docs/PAYKIT-NOTES.md): what to know before you
   use Paykit 0.2 in React Native.
+- [`src/paykit/method/README.md`](src/paykit/method/README.md): how WDK pays
+  for Paykit, and how to use that in another app.
 - [`src/paykit/store/README.md`](src/paykit/store/README.md) and
   [`src/paykit/homeserver/README.md`](src/paykit/homeserver/README.md): the
   two folders you can copy.

@@ -10,7 +10,8 @@
 // whole session; WDK's default gives up after two closes).
 //
 // So a read that hits that error waits a little and tries once more before
-// anyone hears about it. Only reads go through here. A send is never
+// anyone hears about it. Only reads go through here, and signing for the
+// payment method, which reads the coins and sends nothing. A send is never
 // retried this way: "may have been sent" is decided by sendFailureFor
 // (./sendChecks.ts), and repeating a broadcast is how a wallet pays twice.
 //

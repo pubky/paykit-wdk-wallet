@@ -1,4 +1,4 @@
-import { FeedWake, StorageError, WalletError } from '@synonymdev/react-native-paykit';
+import { FeedWake, PaymentStage, StorageError, WalletError } from '@synonymdev/react-native-paykit';
 
 import { HostLoop, type FeedState } from '../hostLoop';
 import { failure, FakeWallet, report } from './fakeWallet';
@@ -29,7 +29,7 @@ describe('reading', () => {
     const { wallet, states, loop } = setUp();
     loop.start();
     await settle();
-    expect(wallet.calls).toEqual(['flush', 'receive', 'flush', 'feedWait']);
+    expect(wallet.calls).toEqual(['flush', 'receive', 'resumePayments', 'flush', 'feedWait']);
     expect(wallet.feedWait).toHaveBeenCalledWith(60, { signal: expect.anything() });
     expect(states).toEqual(['online']);
   });
@@ -93,6 +93,107 @@ describe('after a wait', () => {
   });
 });
 
+describe('open payments', () => {
+  const SECOND = 1_000;
+
+  /** Lets each feed wait end without news after 10 seconds, and answers after how many seconds the loop resumed. */
+  async function quietSeconds(wallet: FakeWallet, seconds: number) {
+    const resumedAt: number[] = [];
+    for (let second = 10; second <= seconds; second += 10) {
+      const before = wallet.count('resumePayments');
+      await jest.advanceTimersByTimeAsync(10 * SECOND);
+      wallet.wake(FeedWake.Quiet);
+      await settle();
+      if (wallet.count('resumePayments') > before) resumedAt.push(second);
+    }
+    return resumedAt;
+  }
+
+  it('are resumed before the flush, which waits for that', async () => {
+    const { wallet, loop } = setUp();
+    let finish = (_: never[]) => {};
+    wallet.resumePayments.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    loop.start();
+    await settle();
+    expect(wallet.calls).toEqual(['flush', 'receive']);
+    finish([]);
+    await settle();
+    expect(wallet.calls).toEqual(['flush', 'receive', 'flush', 'feedWait']);
+  });
+
+  it('are resumed at the start only after a read that did not stop', async () => {
+    const { wallet, loop } = setUp();
+    wallet.stages = [PaymentStage.Paying];
+    wallet.reads.push(report({ stopped: true }));
+    loop.start();
+    await settle();
+    expect(await quietSeconds(wallet, 60)).toEqual([]);
+    wallet.wake(FeedWake.Ready);
+    await settle();
+    expect(wallet.count('resumePayments')).toBe(1);
+  });
+
+  it('are resumed after pauses that double up to 10 minutes, each time with a flush', async () => {
+    const { wallet } = await setUpWaiting();
+    wallet.stages = [PaymentStage.Finished, PaymentStage.Paying];
+    expect(await quietSeconds(wallet, 2200)).toEqual([30, 90, 210, 450, 930, 1530, 2130]);
+    const afterResume = wallet.calls.filter((_, index) => wallet.calls[index - 1] === 'resumePayments');
+    expect(afterResume).toEqual(Array(7).fill('flush'));
+  });
+
+  it('are resumed after a read only when that is due', async () => {
+    const { wallet } = await setUpWaiting();
+    wallet.stages = [PaymentStage.Paying];
+    wallet.wake(FeedWake.Ready);
+    await settle();
+    expect(wallet.calls).toEqual(['receive', 'feedWait']);
+    wallet.calls.length = 0;
+    await jest.advanceTimersByTimeAsync(30 * SECOND);
+    wallet.wake(FeedWake.Ready);
+    await settle();
+    expect(wallet.calls).toEqual(['receive', 'payments', 'resumePayments', 'flush', 'feedWait']);
+  });
+
+  it('start with the short pause again on a new start', async () => {
+    const { wallet, loop } = await setUpWaiting();
+    wallet.stages = [PaymentStage.Paying];
+    await quietSeconds(wallet, 300);
+    loop.stop();
+    loop.start();
+    await settle();
+    expect(await quietSeconds(wallet, 100)).toEqual([30, 90]);
+  });
+
+  it('start with the short pause when none was open before', async () => {
+    const { wallet } = await setUpWaiting();
+    wallet.stages = [PaymentStage.Finished, PaymentStage.Abandoned];
+    expect(await quietSeconds(wallet, 600)).toEqual([]);
+    wallet.stages.push(PaymentStage.RailPaid);
+    expect(await quietSeconds(wallet, 100)).toEqual([30, 90]);
+  });
+
+  it('start with the short pause again for a new one, while an old one stays open', async () => {
+    const { wallet } = await setUpWaiting();
+    wallet.stages = [PaymentStage.Paying];
+    await quietSeconds(wallet, 1000);
+    wallet.stages.push(PaymentStage.Paying);
+    // The next check is after 10 seconds.
+    expect(await quietSeconds(wallet, 300)).toEqual([40, 100, 220]);
+  });
+
+  it('end nothing when they cannot be resumed or listed', async () => {
+    const { wallet, states } = await setUpWaiting();
+    wallet.stages = [PaymentStage.Paying];
+    wallet.payments.mockRejectedValueOnce(new WalletError.Storage({ failure: new StorageError.Unavailable() }));
+    wallet.resumePayments.mockRejectedValueOnce(new WalletError.RetryLater(failure('transport_no_answer')));
+    await quietSeconds(wallet, 60);
+    expect(wallet.payments).toHaveBeenCalledTimes(2);
+    expect(wallet.resumePayments).toHaveBeenCalledTimes(2);
+    expect(wallet.isWaiting).toBe(true);
+    expect(states).toEqual(['online']);
+  });
+});
+
 describe('without news', () => {
   const MINUTE = 60_000;
 
@@ -127,12 +228,23 @@ describe('without news', () => {
     expect(await quietMinutes(wallet, 3)).toEqual([1, 3]);
   });
 
+  it('starts again with the short pause after each resume', async () => {
+    const { wallet } = await setUpWaiting();
+    wallet.stages = [PaymentStage.Paying];
+    // The payment is resumed after 30 seconds, then after 1, 2 and 4 minutes more.
+    await quietMinutes(wallet, 8);
+    expect(wallet.count('resumePayments')).toBe(4);
+    wallet.stages = [PaymentStage.Finished];
+    // The last resume was 30 seconds ago.
+    expect(await quietMinutes(wallet, 8)).toEqual([1, 3, 7]);
+  });
+
   it('also flushes when it is due after a read', async () => {
     const { wallet } = await setUpWaiting();
     await jest.advanceTimersByTimeAsync(MINUTE);
     wallet.wake(FeedWake.ReadLater);
     await settle();
-    expect(wallet.calls).toEqual(['receive', 'flush', 'feedWait']);
+    expect(wallet.calls).toEqual(['receive', 'payments', 'flush', 'feedWait']);
   });
 });
 
@@ -152,7 +264,7 @@ describe('after a failed read', () => {
     await jest.advanceTimersByTimeAsync(999);
     expect(wallet.calls).toEqual(['receive']);
     await jest.advanceTimersByTimeAsync(1);
-    expect(wallet.calls).toEqual(['receive', 'receive', 'flush', 'feedWait']);
+    expect(wallet.calls).toEqual(['receive', 'receive', 'resumePayments', 'flush', 'feedWait']);
     expect(states).toEqual(['online', state, 'online']);
 
     wallet.wake(FeedWake.Ready);
@@ -224,7 +336,7 @@ describe('in the background', () => {
 
     finishRead(report());
     await settle();
-    expect(wallet.calls).toEqual(['receive', 'flush', 'receive', 'feedWait']);
+    expect(wallet.calls).toEqual(['receive', 'flush', 'receive', 'resumePayments', 'flush', 'feedWait']);
   });
 });
 

@@ -6,7 +6,6 @@ import {
   parseTypedAmount,
   parseBaseUnits,
   parseUnits,
-  toPaykitDecimal,
 } from '../amounts';
 
 describe('formatUnits', () => {
@@ -75,9 +74,7 @@ describe('asset helpers', () => {
     expect(parseAssetAmount('0.123456789', 'btc')).toEqual({ ok: false, reason: 'too-many-decimals' });
   });
 
-  it('converts at the Paykit decimal boundary', () => {
-    expect(toPaykitDecimal(1_000n, 'btc')).toBe('0.00001');
-    expect(toPaykitDecimal(5_000_000n, 'usdt')).toBe('5');
+  it('reads Paykit decimals, which have no grouping', () => {
     expect(fromPaykitDecimal('0.00001', 'btc')).toEqual({ ok: true, value: 1_000n });
     expect(fromPaykitDecimal('1,000', 'usdt')).toEqual({ ok: false, reason: 'invalid' });
   });

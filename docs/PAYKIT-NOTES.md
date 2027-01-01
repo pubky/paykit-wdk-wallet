@@ -16,8 +16,8 @@ The reference for hosts is Paykit's
 - **Android: API 28 or later, 64-bit only.** An app with a lower
   `minSdkVersion` fails in the manifest merger. This app uses 29 and builds
   arm64 only.
-- **No polyfills were added.** Our code needs `TextEncoder`, `BigInt`,
-  `AbortController` and a `fetch` with a streaming body, which Expo installs.
+- **No polyfills were added.** Our code needs `TextEncoder`, `TextDecoder`,
+  `BigInt`, `AbortController` and a `fetch` with a streaming body, which Expo installs.
   Random bytes come from `getRandomValues` in `expo-crypto`. Jest runs on
   Node, which has all of these, so it proves nothing here. Release builds on an
   iOS simulator and an Android emulator run without polyfills.
@@ -82,6 +82,72 @@ answer.
 - **Ask the pkarr relays with `?policy=NetworkOnly`.** By default a relay may
   answer from its own cache, which can name an old homeserver. The app checks
   the signature of every answer.
+
+## Payment method
+
+The [method's README](../src/paykit/method/README.md) has the full rules. What
+is easy to get wrong:
+
+- **Paykit stops waiting, but never cancels.** It waits 30 seconds for `pay` and
+  10 for every other call, and your code goes on after that, also after the
+  wallet has closed. Give every request its own time limit.
+- **`NotSubmitted` is a promise.** It says that nothing was sent and nothing will
+  be, so Paykit may pay again. After a timeout or a lost connection, answer
+  `Pending`.
+- **Undefined is an answer too.** From `payment` it means that `pay` was never
+  called with this ID, which allows a second payment. From `verify` it refuses
+  the proof, and `false` from `paidBy` drops it for good. Throw `Unknown` when
+  you cannot say.
+- **Save the signed transaction before you send it.** WDK's `sendTransaction` and
+  `transfer` sign and send in one step. If the app stops in between, nobody
+  knows whether it paid. Use `signTransaction` first.
+- **Check before you send saved bytes again.** A manual send may have taken the
+  same coins or nonce in the meantime, and the old transaction could replace it.
+- **A missing receipt proves nothing.** Nodes drop old receipts. A public Sepolia
+  RPC dropped them after about 1.5 days, so a payment that had succeeded looked
+  replaced. Without a receipt, answer `Pending`.
+- **Pick an RPC that keeps old receipts**, because payees check them later. It must
+  also take a broadcast right after a burst of reads.
+  `https://rpc.sepolia.ethpandaops.io` did both on 1 January 2027, with receipts
+  that were 40 days old.
+- **Test the payment method with real payments.** Public RPCs limit broadcasts
+  after reads: one answered 429 every time. Their pending count can also be
+  behind, which gave two payments the same nonce. Fakes show neither.
+- **Answer `Failed` only when it is final.** A reorganization can undo a reverted
+  transaction, and also the one that spent your coins.
+- **Do not share Paykit's database connection without care.** If a COMMIT and its
+  ROLLBACK both fail, your next write lands in the open transaction, and is
+  undone with it later.
+- **WDK fills in nothing when it only signs for an EVM chain.** Nonce, gas limit
+  and both fees are yours to set.
+- **Give WDK a Bitcoin fee rate.** Without one it chooses its own, with no limit.
+- **WDK has no time limit, and no API outside React.** The hooks call
+  `AccountService`, which the package does not export. `wdkAccounts.ts` imports
+  it by path.
+- **`selectEndpoints`, `transfer` and `settlementId` are synchronous.** They
+  cannot ask the network.
+- **The requested amount is not what an endpoint gets.** A request can be in
+  dollars. Do not leave an endpoint out because of its asset: `transfer` gets
+  the amount for that endpoint.
+- **Compare assets exactly.** Paykit writes `btc` and `usdt`.
+- **A Bitcoin address is the settlement.** The proof names the address and not
+  the transaction, so two payments to one address count as one. Do not pay an
+  address twice, and do not give one out twice.
+- **The log position in a USD₮ proof counts within the receipt.** The `logIndex`
+  that a node answers counts within the block.
+- **The pubkys in a USD₮ proof's signed text come from Paykit.** Never take them
+  from the proof.
+- **Paykit asks for a proof once.** Check your own signature before you return
+  it.
+- **Call `resumePayments` yourself, but not after every read.** It goes through
+  every payment that the wallet keeps. Call it after the first whole read of each
+  start, of each return to the front, and after the network was away. Otherwise
+  call it with growing pauses while `payments()` lists one whose stage is neither
+  `Finished` nor `Abandoned`: nothing else tells Paykit about a new block. Start with
+  the short pause again for a new one, or an old one that never ends slows it down. Make one
+  call at a time, and `flush` after it.
+- **A feed wait ends after 25 seconds at most**, also when you ask for more. A
+  pause that is checked between waits can take that much longer.
 
 ## Enrolment when the app holds the identity key
 

@@ -21,7 +21,7 @@ Sepolia. Any other value stops the app at launch.
 | | Default (Sepolia) | `arbitrum-fork` |
 |---|---|---|
 | Chain id | `11155111` | `42161` |
-| RPC | `https://ethereum-sepolia-rpc.publicnode.com` | `http://127.0.0.1:18545` (Anvil) |
+| RPC | `https://rpc.sepolia.ethpandaops.io` | `http://127.0.0.1:18545` (Anvil) |
 | USD₮ token | Aave test USDT `0xaA8E…33D0` | USD₮0 `0xfd08…cbb9` |
 | Explorer links | Sepolia Etherscan | none |
 | Activity history | Blockscout Sepolia | none |
@@ -75,7 +75,8 @@ limited, so the first calls can be slow or fail.
 
 Anvil keeps the fork in memory. When you stop it, every balance and payment
 on it is gone. Start the fixture and the shim again after Anvil, and fund
-again.
+again. If the app paid with Paykit on the old fork, install it again too: it
+counts the nonces of those payments, so the next one would never run.
 
 ## 2. Start the bundler and paymaster
 

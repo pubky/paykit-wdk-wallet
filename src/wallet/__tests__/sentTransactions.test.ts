@@ -11,7 +11,6 @@ const sent = (id: string): ActivityItem => ({
   feeIsMaximum: true,
   hash: id,
   status: 'pending',
-  accountIndex: 0,
 });
 const find = (id: string) => sentTransactions().find((r) => r.id === id);
 

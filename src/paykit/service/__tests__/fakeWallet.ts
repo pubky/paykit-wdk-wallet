@@ -5,6 +5,8 @@ import {
   LeaveOutcome,
   WalletError,
   type FeedWake,
+  type PaymentEntry,
+  type PaymentStage,
   type WalletFailureInterface,
   type WalletReceiveReport,
 } from '@synonymdev/react-native-paykit';
@@ -22,6 +24,8 @@ export class FakeWallet {
   readonly calls: string[] = [];
   /** What the next receives answer. After these, nothing is new. */
   readonly reads: (WalletReceiveReport | Error | Promise<WalletReceiveReport>)[] = [];
+  /** The stage of each payment that the wallet knows. Its place here is its attempt ID. */
+  stages: PaymentStage[] = [];
   private lastRead = report();
   private closed = false;
   private endWait: { resolve: (wake: FeedWake) => void; reject: (error: Error) => void } | undefined;
@@ -48,6 +52,16 @@ export class FakeWallet {
     if (next instanceof Error) throw next;
     this.lastRead = next;
     return next;
+  });
+
+  payments = jest.fn(async () => {
+    this.begin('payments');
+    return this.stages.map((stage, index) => ({ attemptId: String(index), stage }) as PaymentEntry);
+  });
+
+  resumePayments = jest.fn(async () => {
+    this.begin('resumePayments');
+    return [];
   });
 
   flush = jest.fn(async (_options?: AsyncOptions) => this.begin('flush'));
