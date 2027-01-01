@@ -4,6 +4,7 @@
 import { WalletEnrollment, WalletHost, type NativeWallet, type WalletHomeserver } from '@synonymdev/react-native-paykit';
 import { getRandomValues } from 'expo-crypto';
 
+import { EVM_NETWORK } from '../../config/wdk';
 import { withIdentitySecret, type PubkyIdentity } from '../../pubky/identity';
 import { loadSession } from '../../pubky/sessionStorage';
 import { createWalletHomeserver } from '../homeserver';
@@ -11,16 +12,22 @@ import { pubkyClient } from '../homeserver/pubkyClient';
 import { sessionIsCurrent } from '../homeserver/sessionIsCurrent/sessionIsCurrent';
 import { z32 } from '../homeserver/z32';
 import { createPaymentMethod } from '../method';
+import { withTimeLimit } from '../method/timeLimit';
+import { addressAt } from '../method/wdkAccounts';
 import { openWalletDatabase, SqliteWalletStore, type SqlDatabase } from '../store';
 import { enrol, type EnrolmentSetup } from './enrol';
 import { EnrolmentRecords } from './enrolmentRecord';
 import { HostLoop, type FeedState } from './hostLoop';
 import { failureFrom } from './paykitErrors';
+import { People, type PeopleOptions } from './people';
 import { resumeAppApprovals, takeOverSigning } from './signer';
 import { loadSignerId, saveSignerId } from './signerIdStorage';
 
 /** The longest that Paykit takes to leave. */
 const LEAVE_LIMIT_MS = 5_000n;
+
+/** WDK has no time limit of its own. */
+const ADDRESS_LIMIT_MS = 5_000;
 
 /** How often the host guide ("Approve an app") wants resumeAppApprovals on a return to the front. */
 const APPROVALS_INTERVAL_MS = 60 * 60 * 1000;
@@ -43,6 +50,7 @@ export type OpenWalletOptions = {
 };
 
 export class OpenWallet {
+  readonly people: People;
   private readonly loop: HostLoop;
   /** The last resumeAppApprovals. It uses the database, so wait for it before closing that. */
   private approvals: Promise<void> = Promise.resolve();
@@ -55,13 +63,16 @@ export class OpenWallet {
     private readonly homeserver: WalletHomeserver,
     private readonly readPhrase: () => Promise<string>,
     onFeedState: (state: FeedState) => void,
+    peopleOptions: Omit<PeopleOptions, 'resumeSoon'>,
   ) {
-    this.loop = new HostLoop(wallet, onFeedState);
+    this.people = new People(wallet, { ...peopleOptions, resumeSoon: () => this.loop.resumeSoon() });
+    this.loop = new HostLoop(wallet, this.people.duties, onFeedState);
   }
 
   /** Enrols the wallet first if that is not finished. */
   static async open(identity: PubkyIdentity, options: OpenWalletOptions): Promise<OpenWallet> {
     const database = openWalletDatabase(identity.publicKey);
+    let wallet: NativeWallet | undefined;
     try {
       const store = new SqliteWalletStore(database);
       const homeserver = createWalletHomeserver({
@@ -73,15 +84,14 @@ export class OpenWallet {
         sessionIsCurrent,
         onSessionRejected: options.onSessionRejected,
       });
-      const { method } = createPaymentMethod(database);
+      const { method, addresses, journal } = createPaymentMethod(database);
       const setup: EnrolmentSetup = {
         enrollment: new WalletEnrollment(store),
         host: new WalletHost(store, homeserver, method, method.declaration, method.endpoints),
         records: new EnrolmentRecords(database),
         loadSignerId,
         saveSignerId,
-        // Not getRandomBytes: in a dev build it can fall back to Math.random.
-        randomBytes: (length) => getRandomValues(new Uint8Array(length)),
+        randomBytes,
       };
 
       const { pending } = options;
@@ -94,9 +104,18 @@ export class OpenWallet {
         pending.takeOver = false;
       }
       // The bindings return the class, which also has uniffiDestroy.
-      const wallet = (await enrol(setup, identity)) as NativeWallet;
-      return new OpenWallet(wallet, setup, database, homeserver, options.readPhrase, options.onFeedState);
+      wallet = (await enrol(setup, identity)) as NativeWallet;
+      return new OpenWallet(wallet, setup, database, homeserver, options.readPhrase, options.onFeedState, {
+        database,
+        ownPubky: identity.publicKey,
+        addresses,
+        journal,
+        ownUsdtAddress: () => withTimeLimit(ADDRESS_LIMIT_MS, () => addressAt(EVM_NETWORK, 0)),
+        randomBytes,
+      });
     } catch (error) {
+      // Paykit must let go of the database, or the next wallet could not open it.
+      await wallet?.shutdown().catch(() => {});
       database.close();
       throw error;
     }
@@ -104,6 +123,8 @@ export class OpenWallet {
 
   /** Starts the work that an open wallet does while the app is in front. */
   run(): void {
+    // Not only after a read: without a connection there is none.
+    this.people.refreshSoon();
     this.loop.start();
     if (Date.now() >= this.approvalsDueAt) this.approvals = this.resumeApprovals();
   }
@@ -155,4 +176,9 @@ export class OpenWallet {
     );
     this.approvalsDueAt = done ? Date.now() + APPROVALS_INTERVAL_MS : 0;
   }
+}
+
+/** Not getRandomBytes: in a dev build it can fall back to Math.random. */
+function randomBytes(length: number): Uint8Array<ArrayBuffer> {
+  return getRandomValues(new Uint8Array(length));
 }

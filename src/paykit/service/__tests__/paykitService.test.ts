@@ -4,8 +4,10 @@ import {
   AppApprovalOutcome,
   FeedWake,
   LeaveOutcome,
+  PayeeStatus,
   StorageError,
   WalletError,
+  WalletEventData,
   WalletHost,
   type NativeWalletInterface,
   type WalletHomeserver,
@@ -16,11 +18,13 @@ import { EVM_CHAIN } from '../../../config/evmChain';
 import { clearSetUpPubky, getSetUpPubky, saveSetUpPubky } from '../../../settings/appSettings';
 import { openNodeDatabase } from '../../store/__tests__/nodeDatabase';
 import type { SqlDatabase } from '../../store';
+import { ContactRecords } from '../contactRecords';
+import { CreditRecords } from '../creditRecords';
 import { EnrolmentRecords } from '../enrolmentRecord';
 import { PaykitService } from '../paykitService';
 import { loadSignerId } from '../signerIdStorage';
 import { FakePaykit, idBytes } from './fakePaykit';
-import { failure, FakeWallet } from './fakeWallet';
+import { bytes32, failure, FakeWallet } from './fakeWallet';
 
 const { err } = jest.requireActual('@synonymdev/result');
 
@@ -101,7 +105,7 @@ jest.mock('expo-crypto', () => ({
 
 // The wallet's accounts. No test here pays.
 jest.mock('@tetherto/wdk-react-native-core', () => ({ BaseAsset: class {} }));
-jest.mock('../../method/wdkAccounts', () => ({}));
+jest.mock('../../method/wdkAccounts', () => ({ addressAt: async () => '0x52908400098527886E0F7030069857D2E4169EE7' }));
 
 jest.mock('../../store', () => ({
   SqliteWalletStore: jest.fn(),
@@ -436,10 +440,109 @@ describe('a wallet that is open', () => {
     expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
   });
 
-  it('never acknowledges an event', async () => {
-    const { service, wallet } = await setUpReady();
-    await service.signOut();
+});
+
+describe('contacts, requests and payments', () => {
+  const credits = () => new CreditRecords(mockDatabase!.connection).all();
+
+  /** Ben has paid a request of Ana, and Paykit has an event about it that waits. */
+  async function setUpPaid() {
+    const phone = await setUpReady();
+    const { service, wallet } = phone;
+    await service.people!.ask({ payer: BEN, asset: 'usdt', amount: 2_500_000n, note: '' });
+    wallet().activity[0]!.status = PayeeStatus.ProofReceived;
+    const deliver = async () => {
+      wallet().events.push({ id: bytes32(1), owners: ['paykit'], data: new WalletEventData.Other() });
+      wallet().wake(FeedWake.Ready);
+      await settle();
+    };
+    return { ...phone, deliver };
+  }
+
+  it('stores a payment before it acknowledges the event, and only once when that comes again', async () => {
+    const { service, wallet, deliver } = await setUpPaid();
+    let creditsAtFirst: unknown[] = [];
+    const acknowledge = wallet().acknowledgeEvents.getMockImplementation()!;
+    wallet().acknowledgeEvents.mockImplementationOnce(async (id) => {
+      creditsAtFirst = credits();
+      await acknowledge(id);
+    });
+    await deliver();
+    expect(creditsAtFirst).toMatchObject([{ payer: BEN, asset: 'usdt', amount: '2.5' }]);
+    expect(wallet().events).toEqual([]);
+
+    await deliver();
+    expect(credits()).toEqual(creditsAtFirst);
+    expect(wallet().events).toEqual([]);
+    expect(service.people!.getSnapshot().sentRequests).toMatchObject([{ state: 'paid' }]);
+  });
+
+  it('acknowledges nothing when it cannot store the payment, and tries both again', async () => {
+    const { wallet, deliver } = await setUpPaid();
+    jest.spyOn(CreditRecords.prototype, 'add').mockImplementationOnce(() => {
+      throw new StorageError.Full();
+    });
+    await deliver();
     expect(wallet().acknowledgeEvents).not.toHaveBeenCalled();
+    expect(credits()).toEqual([]);
+
+    wallet().wake(FeedWake.Ready);
+    await settle();
+    expect(credits()).toHaveLength(1);
+    expect(wallet().events).toEqual([]);
+  });
+
+  it('are there only while the wallet is open, with what was stored', async () => {
+    const { service, readPhrase, paykit } = await setUpReady();
+    service.people!.addContact(BEN, 'Ben');
+    await settle();
+    paykit.restart();
+    const next = new PaykitService();
+    expect(next.people).toBeUndefined();
+    await next.start(readPhrase);
+    expect(next.people!.getSnapshot().contacts).toMatchObject([{ pubky: BEN, name: 'Ben' }]);
+
+    await next.signOut();
+    expect(next.people).toBeUndefined();
+  });
+
+  it('do not keep the wallet from opening again after the database failed', async () => {
+    const { service, readPhrase } = setUp();
+    await service.start(readPhrase);
+    jest.spyOn(ContactRecords.prototype, 'all').mockImplementationOnce(() => {
+      throw new StorageError.Full();
+    });
+    await service.setUp({ code: 'CODE' });
+    expect(service.getSnapshot()).toMatchObject({ state: 'failed', failure: 'storage' });
+    await service.retry();
+    expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
+  });
+
+  it('a payment that hangs does not hold up a sign-out', async () => {
+    const { service, wallet } = await setUpReady();
+    wallet().destinations = [
+      {
+        appId: bytes32(2),
+        identifier: EVM_CHAIN.endpointId,
+        payload: '0xBen',
+        payloadHash: bytes32(3),
+        amount: { asset: 'usdt', value: '1' },
+        confirmations: [],
+      },
+    ];
+    const people = service.people!;
+    const preview = await people.previewContact(BEN, 1_000_000n);
+    if (preview.step !== 'review') throw new Error('No review');
+    let cutOff = (_: Error) => {};
+    wallet().payWithoutRequest.mockReturnValueOnce(new Promise((_, reject) => (cutOff = reject)));
+    const answer = people.pay(preview.review);
+    await settle();
+    expect(wallet().payWithoutRequest).toHaveBeenCalledTimes(1);
+
+    await service.signOut();
+    expect(service.getSnapshot()).toMatchObject({ state: 'not-set-up' });
+    cutOff(new WalletError.Closed());
+    expect(await answer).toBe('unsure');
   });
 });
 

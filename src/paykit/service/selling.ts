@@ -57,6 +57,8 @@ export class Selling {
   private readonly asking = new Set<string>();
   /** Those, and the ones that ended after the last matchOrders. The last read may be older than their end. */
   private asked = new Set<string>();
+  /** The references of the requests that Paykit held back, and that were then refused. Each whole read finds them again. */
+  private readonly neverSent = new Set<string>();
   /** By record. Kept until the app starts again or the record changes. */
   private readonly refused = new Map<string, { refusal: Refusal; version: string }>();
 
@@ -115,15 +117,18 @@ export class Selling {
   async matchOrders(wholeRead: boolean): Promise<void> {
     const { asked } = this;
     this.asked = new Set(this.asking);
-    const unclear = this.orders.all().filter(({ state }) => state === 'saved');
+    // A request that Paykit held back can still be refused. Then no record of it ever shows.
+    const unclear = this.orders.all().filter(({ state, batchId }) => state === 'saved' || (state === 'sent' && batchId));
     if (unclear.length === 0) return;
 
     const { entries, complete, leftOut } = await this.wallet.payeeActivity();
     const showsEveryRequest = wholeRead && complete && leftOut === 0n;
-    for (const { reference } of unclear) {
+    for (const { reference, state } of unclear) {
       const requestHash = findRequest(entries, reference)?.requestHash;
       if (requestHash) this.orders.markSent(reference, toHex(requestHash), null);
-      else if (showsEveryRequest && !asked.has(reference)) this.orders.markNotSent(reference);
+      else if (!showsEveryRequest || asked.has(reference)) continue;
+      else if (state === 'saved') this.orders.markNotSent(reference);
+      else this.neverSent.add(reference);
     }
   }
 
@@ -274,6 +279,7 @@ export class Selling {
   private stateOf(order: Order, entry: PayeeRequest | undefined): SentRequest['state'] {
     if (order.state === 'not-sent') return 'not-sent';
     // Paykit has no record of a request while it holds it back.
+    if (!entry && this.neverSent.has(order.reference)) return 'not-sent';
     if (!entry) return order.state === 'saved' || order.batchId ? 'sending' : 'waiting';
     if (hasProof(entry)) return this.refusalOf(entry) ?? 'confirming';
     if (entry.status === PayeeStatus.Rejected) return 'rejected';

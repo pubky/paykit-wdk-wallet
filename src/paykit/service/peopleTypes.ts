@@ -91,6 +91,16 @@ export type IncomingPayment = {
   receivedAtMs: number | null;
 };
 
+/** Everything that the screens show of contacts, requests and payments. */
+export type PeopleSnapshot = {
+  contacts: Contact[];
+  sentRequests: SentRequest[];
+  receivedRequests: ReceivedRequest[];
+  outgoingPayments: OutgoingPayment[];
+  /** Only those without a request. The others show in `sentRequests`. */
+  incomingPayments: IncomingPayment[];
+};
+
 /** What the user sees before they pay. */
 export type PaymentReview = {
   payee: string;

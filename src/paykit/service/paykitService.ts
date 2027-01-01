@@ -15,6 +15,7 @@ import { deleteWalletDatabase } from '../store';
 import type { FeedState, StopReason } from './hostLoop';
 import { OpenWallet, type PendingRequests } from './openWallet';
 import { failureFrom, withPaykitErrors, type PaykitFailure } from './paykitErrors';
+import type { People } from './people';
 import { deleteSignerId } from './signerIdStorage';
 
 export type PaykitState =
@@ -64,6 +65,15 @@ export class PaykitService {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   };
+
+  /**
+   * Contacts, requests and payments, while the wallet is open. Its calls do not
+   * go through `inTurn`: a slow payment would block a sign-out. A call that the
+   * closing wallet cuts off ends as if the app had stopped.
+   */
+  get people(): People | undefined {
+    return this.open?.people;
+  }
 
   /** Opens the wallet at launch, if Pubky is set up. Later calls only replace `readPhrase`. */
   async start(readPhrase: ReadPhrase): Promise<void> {
