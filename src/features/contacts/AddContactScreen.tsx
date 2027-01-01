@@ -1,17 +1,18 @@
 // Add a contact (modal): their pubky, typed, pasted or scanned, and a name for
 // them that stays on this phone.
-import * as Clipboard from 'expo-clipboard';
 import { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import type { RootScreenProps } from '../../navigation/types';
-import { paykitService, usePaykitStatus, usePeople } from '../../paykit/service';
-import { Button, EmptyState, Input, SheetScreen, Text, space } from '../../ui';
-import { addContactProblem, pubkyFrom, pubkyNeededText } from './contactText';
+import { paykitService, usePeople } from '../../paykit/service';
+import { Button, Input, PasteButton, SheetScreen, Text, space } from '../../ui';
+import { pubkyFrom } from '../../wallet';
+import { ContactNameField } from './ContactNameField';
+import { addContactProblem } from './contactText';
+import { PubkyNeeded } from './PubkyNeeded';
 
 export function AddContactScreen({ navigation, route }: RootScreenProps<'AddContact'>) {
   const walletIsOpen = usePeople() !== undefined;
-  const pubkyNeeded = pubkyNeededText(usePaykitStatus());
   const [pubkyText, setPubkyText] = useState(route.params?.pubky ?? '');
   const [name, setName] = useState('');
   const [problem, setProblem] = useState<string>();
@@ -47,32 +48,17 @@ export function AddContactScreen({ navigation, route }: RootScreenProps<'AddCont
             blurOnSubmit
             returnKeyType="done"
             error={problem}
-            accessory={
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Paste"
-                onPress={async () => changePubky((await Clipboard.getStringAsync()).trim())}
-                hitSlop={8}
-                testID="contact-paste"
-              >
-                <Text variant="bodyStrong" color="seal">
-                  Paste
-                </Text>
-              </Pressable>
-            }
+            accessory={<PasteButton onPaste={changePubky} testID="contact-paste" />}
             testID="contact-pubky"
           />
           {/* Replaced, because the scanner opens this screen again with what it read. */}
           <Button label="Scan their pubky" variant="secondary" compact onPress={() => navigation.replace('ScanQr')} testID="contact-scan" />
-          <Input label="Name" value={name} onChangeText={setName} autoCapitalize="words" maxLength={50} returnKeyType="done" testID="contact-name" />
+          <ContactNameField value={name} onChangeText={setName} />
           <Text color="graphite">They must add you too.</Text>
           <Button label="Add contact" onPress={onAdd} disabled={!pubkyText.trim() || !name.trim()} testID="contact-add" />
         </View>
       ) : (
-        <EmptyState
-          title={pubkyNeeded.title}
-          action={{ label: pubkyNeeded.action, onPress: () => navigation.navigate('PubkySetup') }}
-        />
+        <PubkyNeeded onSetUp={() => navigation.navigate('PubkySetup')} />
       )}
     </SheetScreen>
   );

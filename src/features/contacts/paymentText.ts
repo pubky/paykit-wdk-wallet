@@ -69,6 +69,26 @@ export const PAY_ANSWER_TEXT: Record<PayAnswer, string> = {
   other: "Couldn't make this payment. Try again later.",
 };
 
+/** Whether the money of a request has arrived in each state. */
+const MONEY_IS_HERE: Record<SentRequest['state'], boolean> = {
+  sending: false,
+  'not-sent': false,
+  waiting: false,
+  confirming: false,
+  paid: true,
+  'not-confirmed': true,
+  'paid-too-late': true,
+  rejected: false,
+  cancelled: false,
+};
+
+/** Says where received Bitcoin is, because the balance does not show it. Undefined when there is none. */
+export function separateBitcoinText({ asset, state }: Pick<SentRequest, 'asset' | 'state'>): string | undefined {
+  return asset === 'btc' && MONEY_IS_HERE[state]
+    ? 'This Bitcoin is on its own address. This wallet does not show it in the balance yet.'
+    : undefined;
+}
+
 /** What the user agrees to when they go on. */
 export function confirmationText(confirmation: PaymentConfirmation): string {
   switch (confirmation.kind) {
@@ -101,28 +121,30 @@ export type HistoryItem = {
 
 /** The requests and payments with one person, the newest first. A payment of a request shows as that request. */
 export function historyWith(people: PeopleSnapshot, pubky: string): HistoryItem[] {
-  const items: HistoryItem[] = [
+  const items = [
     ...people.sentRequests
       .filter(({ payer }) => payer === pubky)
-      .map(({ id, asset, amount, state, createdAtMs }) => ({
-        id, asset, amount, title: 'Your request', status: SENT_REQUEST_TEXT[state], atMs: createdAtMs, direction: 'sent' as const,
-      })),
+      .map((request) => historyItem(request, 'Your request', SENT_REQUEST_TEXT[request.state], request.createdAtMs, 'sent')),
     ...people.receivedRequests
       .filter(({ payee }) => payee === pubky)
-      .map(({ id, asset, amount, state, createdAtMs }) => ({
-        id, asset, amount, title: 'Their request', status: RECEIVED_REQUEST_TEXT[state], atMs: createdAtMs, direction: 'received' as const,
-      })),
+      .map((request) => historyItem(request, 'Their request', RECEIVED_REQUEST_TEXT[request.state], request.createdAtMs, 'received')),
     ...people.outgoingPayments
       .filter(({ payee, requestId }) => payee === pubky && requestId === null)
-      .map(({ id, asset, amount, state, createdAtMs }) => ({
-        id, asset, amount, title: 'Your payment', status: OUTGOING_PAYMENT_TEXT[state], atMs: createdAtMs,
-      })),
+      .map((payment) => historyItem(payment, 'Your payment', OUTGOING_PAYMENT_TEXT[payment.state], payment.createdAtMs)),
     ...people.incomingPayments
       .filter(({ payer }) => payer === pubky)
-      .map(({ id, asset, amount, state, receivedAtMs }) => ({
-        id, asset, amount, title: 'Their payment', status: INCOMING_PAYMENT_TEXT[state], atMs: receivedAtMs,
-      })),
+      .map((payment) => historyItem(payment, 'Their payment', INCOMING_PAYMENT_TEXT[payment.state], payment.receivedAtMs)),
   ];
   const time = ({ atMs }: HistoryItem) => atMs ?? Number.MAX_SAFE_INTEGER;
   return items.sort((a, b) => time(b) - time(a));
+}
+
+function historyItem(
+  { id, asset, amount }: Pick<HistoryItem, 'id' | 'asset' | 'amount'>,
+  title: string,
+  status: string,
+  atMs: number | null,
+  direction?: HistoryItem['direction'],
+): HistoryItem {
+  return { id, asset, amount, title, status, atMs, direction };
 }

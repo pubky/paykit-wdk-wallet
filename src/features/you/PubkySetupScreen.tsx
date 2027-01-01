@@ -9,7 +9,7 @@ import { StyleSheet, View } from 'react-native';
 
 import type { RootScreenProps } from '../../navigation/types';
 import { paykitService, usePaykitStatus } from '../../paykit/service';
-import { Button, Input, PushedScreen, Text, space } from '../../ui';
+import { Button, Input, ProblemText, PushedScreen, Text, space } from '../../ui';
 import { PubkySection } from './PubkySection';
 import { needsSetupForm, pubkyStatusText } from './pubkyText';
 
@@ -43,11 +43,7 @@ export function PubkySetupScreen({ navigation }: RootScreenProps<'PubkySetup'>) 
               hint="A new pubky needs an invite code. Each code works once."
               testID="invite-code"
             />
-            {status.state === 'failed' ? (
-              <Text color="alert" accessibilityLiveRegion="polite" testID="pubky-setup-error">
-                {pubkyStatusText(status)}
-              </Text>
-            ) : null}
+            <ProblemText testID="pubky-setup-error">{status.state === 'failed' ? pubkyStatusText(status) : undefined}</ProblemText>
             <Button
               label="Create my pubky"
               onPress={() => void paykitService.setUp({ code: code.trim() })}

@@ -29,6 +29,7 @@ import {
   isPubkyKey,
   parseQueryParams,
   payeeOfEthereumUri,
+  pubkyFrom,
 } from '../../../wallet/addressFormat';
 
 export type ScannedCode =
@@ -80,8 +81,8 @@ export function parseScannedCode(raw: string): ScannedCode {
     return unsupported('That link is not a payment link.');
   }
 
-  // The key is the last 52 characters. Do not cut the prefix off: a key can start with "pubky" too.
-  if (isPubkyKey(text)) return { kind: 'contact', pubky: text.toLowerCase().slice(-52) };
+  const pubky = pubkyFrom(text);
+  if (pubky) return { kind: 'contact', pubky };
 
   const ethereum = /^ethereum:(.*)$/i.exec(text);
   if (ethereum) return parseEthereumUri(ethereum[1] ?? '');

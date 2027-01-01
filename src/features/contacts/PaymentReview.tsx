@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import type { PaymentReview as Review } from '../../paykit/service';
-import { AssetAmount, Button, DetailRow, Divider, KeyText, Text, space } from '../../ui';
+import { AssetAmount, Button, DetailRow, Divider, KeyText, ProblemText, Text, space } from '../../ui';
 import { checkAffordable, formatAssetAmount, formatFee, useSend, useWalletBalances, type FeeQuote } from '../../wallet';
 import { confirmationText } from './paymentText';
 
@@ -54,11 +54,7 @@ export function PaymentReview({ review, name, changed, paying, onPay }: PaymentR
       {confirmations.map((confirmation) => (
         <Text key={confirmation.kind}>{confirmationText(confirmation)}</Text>
       ))}
-      {problem ? (
-        <Text color="alert" testID="payment-problem">
-          {asset === 'btc' ? 'Not enough BTC for this payment and its network fee.' : problem.message}
-        </Text>
-      ) : null}
+      <ProblemText testID="payment-problem">{problem?.message}</ProblemText>
       <Button
         label={paying ? 'Paying…' : `Pay ${formatAssetAmount(amount, asset, { withSymbol: true })}`}
         onPress={onPay}

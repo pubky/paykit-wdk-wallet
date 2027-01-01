@@ -428,8 +428,8 @@ Four rules keep this safe:
 
 - **Review what you send.** Tapping Review freezes the asset, recipient and
   amount with the quote. Send uses that frozen copy, never the live inputs.
-- **No double sends.** A ref guards every handler, so a second tap before
-  React renders does nothing.
+- **No double sends.** `useExclusive` (`src/ui`) runs one handler at a time, so a
+  second tap before React renders does nothing.
 - **Unknown is not failed.** A send can time out after it was broadcast.
   `sendFailureFor` treats every error it does not recognize as "may have
   been sent". The screen then offers Activity, not a retry.

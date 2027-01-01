@@ -43,7 +43,7 @@ export function checkAffordable(input: { asset: AssetId; amount: bigint; balance
     if (fee !== undefined && balance !== undefined && amount + fee > balance) {
       return {
         kind: 'balance',
-        message: `Not enough ${symbol} for this amount plus the ${formatFee(fee, asset)} network fee. You have ${have(balance, asset)}. Try Max.`,
+        message: `Not enough ${symbol} for this amount plus the ${formatFee(fee, asset)} network fee. You have ${have(balance, asset)}.`,
       };
     }
     return undefined;

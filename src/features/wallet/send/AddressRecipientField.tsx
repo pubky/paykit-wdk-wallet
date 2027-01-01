@@ -5,13 +5,11 @@
 //
 // The error shows once the person is done with the field (blur or paste),
 // not on every keystroke of a half-typed address.
-import * as Clipboard from 'expo-clipboard';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable } from 'react-native';
 
 import { BTC_CHAIN } from '../../../config/btcChain';
 import { EVM_CHAIN } from '../../../config/evmChain';
-import { Input, Text } from '../../../ui';
+import { Input, PasteButton } from '../../../ui';
 import { ASSETS, checkRecipientAddress } from '../../../wallet';
 import { addressRecipient, type RecipientFieldProps } from './recipient';
 
@@ -25,10 +23,8 @@ export function AddressRecipientField({ asset, initialText, onChange }: Recipien
     onChange(check.ok ? addressRecipient(check.address, asset) : undefined);
   }, [check, asset, onChange]);
 
-  const onPaste = async () => {
-    const pasted = await Clipboard.getStringAsync();
-    if (!pasted) return;
-    setText(pasted.trim());
+  const onPaste = (pasted: string) => {
+    setText(pasted);
     setTouched(true);
   };
 
@@ -45,13 +41,7 @@ export function AddressRecipientField({ asset, initialText, onChange }: Recipien
       returnKeyType="done"
       error={touched && !check.ok && check.reason !== 'empty' ? check.message : undefined}
       hint={chain === 'ethereum' ? EVM_CHAIN.addressHint : `A ${BTC_CHAIN.displayName} address (${BTC_CHAIN.bech32Prefix}…).`}
-      accessory={
-        <Pressable accessibilityRole="button" accessibilityLabel="Paste" onPress={onPaste} hitSlop={8} testID="paste-address">
-          <Text variant="bodyStrong" color="seal">
-            Paste
-          </Text>
-        </Pressable>
-      }
+      accessory={<PasteButton onPaste={onPaste} testID="paste-address" />}
       testID="send-to"
     />
   );

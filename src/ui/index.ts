@@ -9,6 +9,8 @@ export { ExplorerButton, type ExplorerButtonProps } from './ExplorerButton';
 export { Row, type RowProps } from './Row';
 export { Divider } from './Divider';
 export { Input, type InputProps } from './Input';
+export { PasteButton } from './PasteButton';
+export { ProblemText } from './ProblemText';
 export { Chip, TestnetChip, type ChipTone } from './Chip';
 export { Screen, type ScreenProps } from './Screen';
 export { Card, SheetScreen, type SheetScreenProps } from './Sheet';
@@ -24,5 +26,6 @@ export { SegmentedControl, type SegmentOption, type SegmentedControlProps } from
 export { DetailRow, type DetailRowProps } from './DetailRow';
 export { formatDateTime } from './format';
 export { RecoveryWords } from './RecoveryWords';
+export { useExclusive } from './useExclusive';
 export { useForegroundSecret } from './useForegroundSecret';
 export { useScreenCaptureBlock } from './useScreenCaptureBlock';

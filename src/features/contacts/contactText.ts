@@ -1,12 +1,6 @@
-// Words for the contact screens, and the check of a typed pubky. Pure, unit
-// tested.
+// Words for the contact screens. Pure, unit tested.
 import type { AddContactResult, Contact, PaykitStatus } from '../../paykit/service';
 import { middleEllipsis } from '../../ui/format';
-// Not from ../../wallet: that loads WDK, which unit tests do not have.
-import { isPubkyKey } from '../../wallet/addressFormat';
-
-/** A pubky without its prefix. */
-const BARE_LENGTH = 52;
 
 const REFUSED_TEXT: Record<Exclude<AddContactResult, 'added'>, string> = {
   'not-a-pubky': 'That is not a pubky. Ask them to share theirs again.',
@@ -19,11 +13,6 @@ export function pubkyNeededText({ state, publicKey }: PaykitStatus): { title: st
   return publicKey || state === 'working'
     ? { title: 'Your contacts show once Pubky is connected.', action: 'Check the connection' }
     : { title: 'Set up Pubky to add contacts.', action: 'Set up Pubky' };
-}
-
-/** The bare pubky in what someone typed or pasted, or undefined if it is not one. */
-export function pubkyFrom(text: string): string | undefined {
-  return isPubkyKey(text) ? text.trim().toLowerCase().slice(-BARE_LENGTH) : undefined;
 }
 
 /** Why a contact was not added, as a sentence. Undefined when it was. */

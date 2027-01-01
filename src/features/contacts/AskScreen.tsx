@@ -1,10 +1,10 @@
 // Ask (modal): send a contact a request for Bitcoin or USD₮.
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import type { RootScreenProps } from '../../navigation/types';
 import { paykitService, usePeople, type PaymentAsset } from '../../paykit/service';
-import { Button, EmptyState, Input, SheetScreen, Text, space } from '../../ui';
+import { Button, EmptyState, Input, ProblemText, SheetScreen, space, useExclusive } from '../../ui';
 import { parseTypedAmount } from '../../wallet';
 import { AssetPicker } from '../wallet/AssetPicker';
 import { AMOUNT_ERRORS, AmountField } from '../wallet/send/AmountField';
@@ -17,32 +17,27 @@ export function AskScreen({ navigation, route }: RootScreenProps<'Ask'>) {
   const [asset, setAsset] = useState<PaymentAsset>('btc');
   const [amountText, setAmountText] = useState('');
   const [note, setNote] = useState('');
-  const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string>();
-  /** Stops a second tap before React renders again: it would send a second request. */
-  const inFlight = useRef(false);
+  const { running, exclusive } = useExclusive<'ask'>();
+  const asking = running !== null;
 
   const parsed = parseTypedAmount(amountText, asset);
   const amount = parsed.ok ? parsed.value : 0n;
   const close = () => navigation.goBack();
 
-  const ask = async () => {
-    const { people } = paykitService;
-    if (!people || inFlight.current) return;
-    inFlight.current = true;
-    setAsking(true);
-    setProblem(undefined);
-    try {
-      await people.ask({ payer, asset, amount, note: note.trim() });
-      // The user may have closed this screen meanwhile.
-      if (navigation.isFocused()) close();
-    } catch {
-      setProblem("Couldn't send this request. Check your connection, then try again.");
-    } finally {
-      inFlight.current = false;
-      setAsking(false);
-    }
-  };
+  const ask = () =>
+    exclusive('ask', async () => {
+      const { people } = paykitService;
+      if (!people) return;
+      setProblem(undefined);
+      try {
+        await people.ask({ payer, asset, amount, note: note.trim() });
+        // The user may have closed this screen meanwhile.
+        if (navigation.isFocused()) close();
+      } catch {
+        setProblem("Couldn't send this request. Check your connection, then try again.");
+      }
+    });
 
   return (
     <SheetScreen
@@ -70,11 +65,7 @@ export function AskScreen({ navigation, route }: RootScreenProps<'Ask'>) {
             hint="They see this with your request."
             testID="ask-note"
           />
-          {problem ? (
-            <Text color="alert" accessibilityLiveRegion="polite" testID="ask-problem">
-              {problem}
-            </Text>
-          ) : null}
+          <ProblemText testID="ask-problem">{problem}</ProblemText>
         </View>
       ) : (
         <EmptyState title="Contact not available" message="It was removed, or Pubky is not connected right now." />

@@ -1,4 +1,4 @@
-import type { PaymentAsset, PeopleSnapshot } from '../../../paykit/service';
+import type { PaymentAsset, PeopleSnapshot, SentRequest } from '../../../paykit/service';
 import {
   INCOMING_PAYMENT_TEXT,
   OUTGOING_PAYMENT_TEXT,
@@ -7,6 +7,7 @@ import {
   SENT_REQUEST_TEXT,
   confirmationText,
   historyWith,
+  separateBitcoinText,
 } from '../paymentText';
 
 const BEN = '5fpe1iozempar1row5gyyn51y4i1sir7r7eu9krab1x3i5oen1gy';
@@ -39,6 +40,19 @@ describe('confirmationText', () => {
     const asked = { asset: 'usd', amount: '10' };
     expect(confirmationText({ kind: 'priced-by-rate', asked })).toMatch(/asked for 10 USD\..*exchange rate/);
     expect(confirmationText({ kind: 'other-amount', asked })).toMatch(/asked for 10 USD\..*instead/);
+  });
+});
+
+describe('separateBitcoinText', () => {
+  const states = Object.keys(SENT_REQUEST_TEXT) as SentRequest['state'][];
+
+  it('says where the Bitcoin is in every state in which it has arrived', () => {
+    const withText = states.filter((state) => separateBitcoinText({ asset: 'btc', state }));
+    expect(withText).toEqual(['paid', 'not-confirmed', 'paid-too-late']);
+  });
+
+  it('says nothing about USD₮, which the balance shows', () => {
+    for (const state of states) expect(separateBitcoinText({ asset: 'usdt', state })).toBeUndefined();
   });
 });
 

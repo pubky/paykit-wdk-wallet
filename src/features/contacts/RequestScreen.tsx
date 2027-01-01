@@ -4,13 +4,10 @@ import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import type { RootScreenProps } from '../../navigation/types';
-import { paykitService, usePeople, type SentRequest } from '../../paykit/service';
-import { AssetAmount, Button, DetailRow, Divider, EmptyState, KeyText, PushedScreen, Text, confirm, formatDateTime, space } from '../../ui';
+import { paykitService, usePeople } from '../../paykit/service';
+import { AssetAmount, Button, DetailRow, Divider, EmptyState, KeyText, ProblemText, PushedScreen, Text, confirm, formatDateTime, space } from '../../ui';
 import { nameOf } from './contactText';
-import { RECEIVED_REQUEST_TEXT, SENT_REQUEST_TEXT } from './paymentText';
-
-/** The states of a sent request in which its money has arrived. */
-const MONEY_IS_HERE: SentRequest['state'][] = ['paid', 'not-confirmed', 'paid-too-late'];
+import { RECEIVED_REQUEST_TEXT, SENT_REQUEST_TEXT, separateBitcoinText } from './paymentText';
 
 export function RequestScreen({ navigation, route }: RootScreenProps<'Request'>) {
   const { id, direction } = route.params;
@@ -56,6 +53,7 @@ export function RequestScreen({ navigation, route }: RootScreenProps<'Request'>)
   }
 
   const person = 'payer' in request ? request.payer : request.payee;
+  const separateBitcoin = sent && separateBitcoinText(sent);
   const personLabel = received ? 'Asked by' : sent?.state === 'paid' ? 'Paid by' : 'Asked';
   return (
     <PushedScreen title={title} onBack={back} testID="request-screen">
@@ -63,9 +61,7 @@ export function RequestScreen({ navigation, route }: RootScreenProps<'Request'>)
         <View style={styles.headline}>
           <AssetAmount value={request.amount} asset={request.asset} size="hero" />
           <Text testID="request-state">{'payer' in request ? SENT_REQUEST_TEXT[request.state] : RECEIVED_REQUEST_TEXT[request.state]}</Text>
-          {sent?.asset === 'btc' && MONEY_IS_HERE.includes(sent.state) ? (
-            <Text color="graphite">This Bitcoin is on its own address. This wallet does not show it in the balance yet.</Text>
-          ) : null}
+          {separateBitcoin ? <Text color="graphite">{separateBitcoin}</Text> : null}
         </View>
 
         <View>
@@ -94,11 +90,7 @@ export function RequestScreen({ navigation, route }: RootScreenProps<'Request'>)
           <DetailRow label="Asked on" value={formatDateTime(request.createdAtMs)} />
         </View>
 
-        {problem ? (
-          <Text color="alert" accessibilityLiveRegion="polite" testID="request-problem">
-            {problem}
-          </Text>
-        ) : null}
+        <ProblemText testID="request-problem">{problem}</ProblemText>
         {sent?.state === 'waiting' ? (
           <Button label="Cancel request" variant="destructive" loading={stopping} onPress={() => void cancel()} testID="request-cancel" />
         ) : null}

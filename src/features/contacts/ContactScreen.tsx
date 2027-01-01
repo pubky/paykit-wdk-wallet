@@ -5,7 +5,8 @@ import { StyleSheet, View } from 'react-native';
 
 import type { RootScreenProps } from '../../navigation/types';
 import { paykitService, usePeople, type Contact } from '../../paykit/service';
-import { Button, Divider, EmptyState, Input, KeyText, PushedScreen, Seal, Text, confirm, space } from '../../ui';
+import { Button, Divider, EmptyState, KeyText, ProblemText, PushedScreen, Seal, Text, confirm, space } from '../../ui';
+import { ContactNameField } from './ContactNameField';
 import { linkText, removeContactText } from './contactText';
 import { historyWith } from './paymentText';
 import { RequestRow } from './RequestRow';
@@ -97,7 +98,7 @@ function ContactDetails({ contact, onRemoved, children }: { contact: Contact; on
       {children}
 
       <View style={styles.name}>
-        <Input label="Name" value={name} onChangeText={setName} autoCapitalize="words" maxLength={50} returnKeyType="done" testID="contact-name" />
+        <ContactNameField value={name} onChangeText={setName} />
         <Button
           label="Save name"
           variant="secondary"
@@ -108,11 +109,7 @@ function ContactDetails({ contact, onRemoved, children }: { contact: Contact; on
         />
       </View>
 
-      {problem ? (
-        <Text color="alert" accessibilityLiveRegion="polite" testID="contact-problem">
-          {problem}
-        </Text>
-      ) : null}
+      <ProblemText testID="contact-problem">{problem}</ProblemText>
       <Button label="Remove contact" variant="destructive" compact loading={removing} onPress={() => void remove()} testID="contact-remove" />
     </View>
   );

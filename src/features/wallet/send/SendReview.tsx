@@ -13,7 +13,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { BTC_CHAIN } from '../../../config/btcChain';
 import { EVM_CHAIN } from '../../../config/evmChain';
-import { AssetAmount, Button, DetailRow, Divider, KeyText, Text, space } from '../../../ui';
+import { AssetAmount, Button, DetailRow, Divider, KeyText, ProblemText, Text, space } from '../../../ui';
 import { CONFIRMATION_TIME, formatAssetAmount, formatFee, sentFeeLabel, type FeeQuote, type SendProblem } from '../../../wallet';
 import type { PayableAsset } from '../AssetPicker';
 
@@ -39,6 +39,7 @@ const NETWORK: Record<PayableAsset, string> = {
 
 export function SendReview({ asset, amount, address, quote, problem, sending, outcomeUnknown, error, onSend, onEdit, onClose }: SendReviewProps) {
   const amountText = formatAssetAmount(amount, asset, { withSymbol: true });
+  const canTryMax = asset === 'btc' && problem?.kind === 'balance';
   return (
     <View style={styles.root} testID="send-review">
       <View>
@@ -76,16 +77,8 @@ export function SendReview({ asset, amount, address, quote, problem, sending, ou
         <DetailRow label="Network" value={NETWORK[asset]} />
       </View>
 
-      {problem ? (
-        <Text color="alert" testID="send-problem">
-          {problem.message}
-        </Text>
-      ) : null}
-      {error ? (
-        <Text color="alert" testID="send-error">
-          {error}
-        </Text>
-      ) : null}
+      <ProblemText testID="send-problem">{canTryMax ? `${problem.message} Try Max.` : problem?.message}</ProblemText>
+      <ProblemText testID="send-error">{error}</ProblemText>
 
       <View style={styles.actions}>
         {outcomeUnknown ? (

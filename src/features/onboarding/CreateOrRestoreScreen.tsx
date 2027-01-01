@@ -25,7 +25,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { demoPrefill } from '../../config/demo';
 import type { OnboardingScreenProps } from '../../navigation/types';
 import { paykitService } from '../../paykit/service';
-import { Button, Divider, Input, Screen, Text, confirm, space, useScreenCaptureBlock } from '../../ui';
+import { Button, Divider, Input, ProblemText, Screen, Text, confirm, space, useScreenCaptureBlock } from '../../ui';
 import { normalizeMnemonic, recoveryPhraseProblem, useWalletLifecycle } from '../../wallet';
 import { RecoveryPhraseSection } from '../you/RecoveryPhraseSection';
 
@@ -132,7 +132,7 @@ export function CreateOrRestoreScreen({ navigation }: OnboardingScreenProps<'Cre
               Dev build: restores this device’s demo phrase from demo.local.ts. It is not shown on screen.
             </Text>
             <Button label="Type a different phrase" variant="secondary" compact onPress={() => setUseDemoPhrase(false)} />
-            {error ? <Text color="alert">{error}</Text> : null}
+            <ProblemText>{error}</ProblemText>
           </>
         ) : (
           <Input

@@ -3,22 +3,19 @@
 import { StyleSheet, View } from 'react-native';
 
 import type { MainTabScreenProps } from '../../navigation/types';
-import { usePaykitStatus, usePeople } from '../../paykit/service';
+import { usePeople } from '../../paykit/service';
 import { Button, Divider, EmptyState, Row, Screen, Seal, Text, space } from '../../ui';
-import { linkText, nameOf, pubkyNeededText } from './contactText';
+import { linkText, nameOf } from './contactText';
+import { PubkyNeeded } from './PubkyNeeded';
 import { RequestRow } from './RequestRow';
 
 export function ContactsScreen({ navigation }: MainTabScreenProps<'Contacts'>) {
   const people = usePeople();
-  const pubkyNeeded = pubkyNeededText(usePaykitStatus());
 
   if (!people) {
     return (
       <Screen scroll title="Contacts" edges={['top']} testID="contacts-screen">
-        <EmptyState
-          title={pubkyNeeded.title}
-          action={{ label: pubkyNeeded.action, onPress: () => navigation.navigate('PubkySetup') }}
-        />
+        <PubkyNeeded onSetUp={() => navigation.navigate('PubkySetup')} />
       </Screen>
     );
   }

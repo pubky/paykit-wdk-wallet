@@ -12,15 +12,14 @@
 // Everything scanned is untrusted and never logged. Nothing is paid from
 // here: Send opens with the recipient filled in, and the person still
 // chooses the amount and reviews the fee.
-import * as Clipboard from 'expo-clipboard';
 import { CameraView, scanFromURLAsync, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { useRef, useState } from 'react';
-import { Linking, Pressable, StyleSheet, View } from 'react-native';
+import { Linking, StyleSheet, View } from 'react-native';
 
 import { BTC_CHAIN } from '../../../config/btcChain';
 import type { RootScreenProps } from '../../../navigation/types';
-import { Button, Input, SheetScreen, Text, colors, radii, space } from '../../../ui';
+import { Button, Input, PasteButton, ProblemText, SheetScreen, Text, colors, radii, space } from '../../../ui';
 import { parseScannedCode } from './parseScannedCode';
 
 export function ScanQrScreen({ navigation }: RootScreenProps<'ScanQr'>) {
@@ -50,9 +49,8 @@ export function ScanQrScreen({ navigation }: RootScreenProps<'ScanQr'>) {
     }
   };
 
-  const onPaste = async () => {
-    const text = await Clipboard.getStringAsync();
-    setPasted(text.trim());
+  const changePasted = (text: string) => {
+    setPasted(text);
     setError(undefined);
   };
 
@@ -75,33 +73,20 @@ export function ScanQrScreen({ navigation }: RootScreenProps<'ScanQr'>) {
       <View style={styles.body}>
         <CameraArea permission={permission} onRequest={requestPermission} onScanned={onScanned} />
 
-        {error ? (
-          <Text color="alert" testID="scan-error">
-            {error}
-          </Text>
-        ) : null}
+        <ProblemText testID="scan-error">{error}</ProblemText>
 
         <Button label="Choose a photo of a code" variant="secondary" onPress={onPhoto} testID="scan-photo" />
 
         <Input
           label="Or paste a code"
           value={pasted}
-          onChangeText={(text) => {
-            setPasted(text);
-            setError(undefined);
-          }}
+          onChangeText={changePasted}
           placeholder={`${BTC_CHAIN.bech32Prefix}…, 0x… or a pubky`}
           mono
           multiline
           blurOnSubmit
           returnKeyType="done"
-          accessory={
-            <Pressable accessibilityRole="button" accessibilityLabel="Paste" onPress={onPaste} hitSlop={8} testID="scan-paste">
-              <Text variant="bodyStrong" color="seal">
-                Paste
-              </Text>
-            </Pressable>
-          }
+          accessory={<PasteButton onPaste={changePasted} testID="scan-paste" />}
           testID="scan-text"
         />
         <Button label="Continue" onPress={() => handle(pasted)} disabled={!pasted.trim()} testID="scan-continue" />

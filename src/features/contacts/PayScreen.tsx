@@ -7,7 +7,7 @@
 // Paykit can ask for a confirmation before it can show a review. If the
 // payment is no longer what the review showed, nothing is paid and a new review
 // opens. This screen never pays again by itself.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, Keyboard, StyleSheet, View } from 'react-native';
 
 import type { RootScreenProps } from '../../navigation/types';
@@ -19,7 +19,7 @@ import {
   type PaymentPreview,
   type PaymentReview as Review,
 } from '../../paykit/service';
-import { Button, EmptyState, SheetScreen, Text, colors, space } from '../../ui';
+import { Button, EmptyState, SheetScreen, Text, colors, space, useExclusive } from '../../ui';
 import { ASSETS, checkAffordable, formatUnits, parseTypedAmount, useWalletBalances } from '../../wallet';
 import { AMOUNT_ERRORS, AmountField } from '../wallet/send/AmountField';
 import { nameOf } from './contactText';
@@ -30,7 +30,7 @@ type Step =
   | { step: 'compose' }
   | { step: 'checking' }
   | { step: 'warning'; warning: PaymentConfirmation }
-  | { step: 'review'; review: Review; changed: boolean; paying: boolean }
+  | { step: 'review'; review: Review; changed: boolean }
   | { step: 'done'; answer: PayAnswer };
 
 export function PayScreen({ navigation, route }: RootScreenProps<'Pay'>) {
@@ -50,53 +50,35 @@ function Payment({ target, onClose }: { target: RootScreenProps<'Pay'>['route'][
   const requestId = 'requestId' in target ? target.requestId : undefined;
   const contacts = usePeople()?.contacts ?? [];
   const [current, setCurrent] = useState<Step>({ step: requestId ? 'checking' : 'compose' });
-  /** Stops a second tap before React renders again. */
-  const inFlight = useRef(false);
+  const { running, exclusive } = useExclusive<'check' | 'pay'>();
+  const paying = running === 'pay';
 
   useEffect(() => {
     if (requestId) void paykitService.people?.previewRequest(requestId).then((preview) => setCurrent(stepFrom(preview)));
   }, [requestId]);
 
-  const once = async (task: () => Promise<Step | undefined>) => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    try {
-      const next = await task();
-      if (next) setCurrent(next);
-    } finally {
-      inFlight.current = false;
-    }
-  };
-
-  const check = (pubky: string, amount: bigint) =>
-    once(async () => {
+  /** Shows what `ask` answers. */
+  const check = (ask: () => Promise<PaymentPreview> | undefined) =>
+    exclusive('check', async () => {
       setCurrent({ step: 'checking' });
-      const preview = await paykitService.people?.previewContact(pubky, amount);
-      return preview && stepFrom(preview);
-    });
-
-  const acceptWarning = (warning: PaymentConfirmation) =>
-    once(async () => {
-      setCurrent({ step: 'checking' });
-      const preview = await paykitService.people?.confirmWarning(warning);
-      return preview && stepFrom(preview);
+      const preview = await ask();
+      if (preview) setCurrent(stepFrom(preview));
     });
 
   const pay = (review: Review) =>
-    once(async () => {
+    exclusive('pay', async () => {
       const { people } = paykitService;
-      if (!people) return undefined;
-      setCurrent({ step: 'review', review, changed: false, paying: true });
+      if (!people) return;
       const answer = await people.pay(review);
-      if (answer !== 'changed') return { step: 'done', answer };
+      if (answer !== 'changed') return setCurrent({ step: 'done', answer });
       setCurrent({ step: 'checking' });
-      return stepFrom(await (requestId ? people.previewRequest(requestId) : people.previewContact(review.payee, review.amount)), true);
+      setCurrent(stepFrom(await people.previewAgain(review), true));
     });
 
   switch (current.step) {
     case 'compose':
       return 'pubky' in target ? (
-        <Compose name={nameOf(contacts, target.pubky)} onReview={(amount) => void check(target.pubky, amount)} />
+        <Compose name={nameOf(contacts, target.pubky)} onReview={(amount) => void check(() => paykitService.people?.previewContact(target.pubky, amount))} />
       ) : null;
     case 'checking':
       return <ActivityIndicator color={colors.seal} accessibilityLabel="Checking the payment" />;
@@ -104,7 +86,12 @@ function Payment({ target, onClose }: { target: RootScreenProps<'Pay'>['route'][
       return (
         <View style={styles.body} testID="payment-warning">
           <Text>{confirmationText(current.warning)}</Text>
-          <Button label="Go on to the review" variant="secondary" onPress={() => void acceptWarning(current.warning)} testID="payment-accept-warning" />
+          <Button
+            label="Go on to the review"
+            variant="secondary"
+            onPress={() => void check(() => paykitService.people?.confirmWarning(current.warning))}
+            testID="payment-accept-warning"
+          />
         </View>
       );
     case 'review':
@@ -112,8 +99,8 @@ function Payment({ target, onClose }: { target: RootScreenProps<'Pay'>['route'][
         <PaymentReview
           review={current.review}
           name={nameOf(contacts, current.review.payee)}
-          changed={current.changed}
-          paying={current.paying}
+          changed={current.changed && !paying}
+          paying={paying}
           onPay={() => void pay(current.review)}
         />
       );
@@ -133,7 +120,7 @@ function Payment({ target, onClose }: { target: RootScreenProps<'Pay'>['route'][
 function stepFrom(preview: PaymentPreview, changed = false): Step {
   switch (preview.step) {
     case 'review':
-      return { step: 'review', review: preview.review, changed, paying: false };
+      return { step: 'review', review: preview.review, changed };
     case 'warning':
       return preview;
     case 'failed':

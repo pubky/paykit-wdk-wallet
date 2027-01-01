@@ -160,6 +160,12 @@ export function isPubkyKey(text: string): boolean {
   return PUBKY_KEY.test(text.trim().toLowerCase());
 }
 
+/** The bare pubky in scanned, typed or pasted text. Undefined if it is not one. */
+export function pubkyFrom(text: string): string | undefined {
+  // The last 52 characters. Do not cut the prefix off: a key can itself start with "pubky".
+  return isPubkyKey(text) ? text.trim().toLowerCase().slice(-52) : undefined;
+}
+
 /**
  * Is `text` an address this wallet can pay on `chain`? The message follows
  * docs/DESIGN.md: it says what is wrong and what to do. Mainnet addresses
