@@ -22,22 +22,22 @@ const ROWS: AppRows = {
   contacts: [{ pubky: 'ana', name: 'Ana', linked: 1 }],
   orders: [{ reference: 'order-1', payer: 'ana', asset: 'btc', amount: '1', note: '', state: 'sent', created_at: 1 }],
   credits: [{ record: '01', payer: 'ana', reference: null, asset: 'btc', amount: '1', credited_at: 1 }],
-  payments: [{ attempt_id: '01', payee: 'ben', request_hash: null, asset: 'btc', amount: '1', state: 'paid', created_at: 1 }],
+  payments: [{ attempt_id: '01', payee: 'ben', request_hash: null, asset: 'btc', amount: '1', state: 'paid', created_at: 1, called_not_paid: 0 }],
   payment_attempts: [ATTEMPT],
   issued_addresses: [{ account_index: 1, script: '00', address: 'address-1', payer: 'ana', purpose: 'list', issued_at: 1 }],
 };
 const UNUSABLE = expect.objectContaining({ failure: 'backup-unusable' });
 const BACKUP: Backup = {
   appId: '0a'.repeat(16),
-  signerId: '0b'.repeat(16),
+  signer: { id: '0b'.repeat(16), sinceMs: 5 },
   paykitBackup: new Uint8Array(new TextEncoder().encode('{"paykit":"Zoë 🍜"}')).buffer,
   highestIssuedAddress: 7,
   rows: ROWS,
 };
 
-it('reads back what it wrote, also without a signer ID', () => {
+it('reads back what it wrote, also without a signer', () => {
   expect(readBackup(writeBackup(BACKUP))).toEqual(BACKUP);
-  const withoutSigner = { ...BACKUP, signerId: undefined };
+  const withoutSigner = { ...BACKUP, signer: undefined };
   expect(readBackup(writeBackup(withoutSigner))).toEqual(withoutSigner);
 });
 
@@ -53,7 +53,9 @@ it.each<[string, unknown]>([
   ['appId', undefined],
   ['appId', '0A'.repeat(16)],
   ['appId', '0a'.repeat(15)],
-  ['signerId', null],
+  ['signer', null],
+  ['signer', { id: '0b'.repeat(16) }],
+  ['signer', { id: '0b'.repeat(15), sinceMs: 5 }],
   ['paykitBackup', undefined],
   ['highestIssuedAddress', -1],
   ['highestIssuedAddress', 1.5],
@@ -71,6 +73,8 @@ it.each<[keyof AppRows, Record<string, unknown>]>([
   ['orders', { state: 'paid' }],
   ['credits', { reference: 1 }],
   ['payments', { created_at: '1' }],
+  ['payments', { called_not_paid: 2 }],
+  ['payments', { called_not_paid: 1, state: 'unsure' }],
   ['payment_attempts', { amount: '1.5' }],
   ['payment_attempts', { state: 'unknown' }],
   ['payment_attempts', { raw_tx: null }],

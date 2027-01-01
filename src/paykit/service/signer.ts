@@ -12,11 +12,11 @@ import type { PubkyIdentity } from '../../pubky/identity';
 import { toBuffer, toHex } from './bytes';
 import { grantApprover } from './grantApprover';
 import { PaykitError } from './paykitErrors';
-import type { loadSignerId, saveSignerId } from './signerIdStorage';
+import type { loadSigner, saveSignerId } from './signerIdStorage';
 
 export type SignerSetup = {
   host: Pick<WalletHostInterface, 'restoreOwnSigner' | 'takeOverSigning' | 'resumeAppApprovals'>;
-  loadSignerId: typeof loadSignerId;
+  loadSigner: typeof loadSigner;
   saveSignerId: typeof saveSignerId;
 };
 
@@ -39,10 +39,10 @@ export async function withSignerRestore<Result>(
   }
 }
 
-async function restoreSigner({ host, loadSignerId, saveSignerId }: SignerSetup, identity: PubkyIdentity): Promise<void> {
-  const savedId = await loadSignerId(identity.publicKey);
-  if (!savedId) throw new PaykitError('signer-elsewhere');
-  const { signerId } = await host.restoreOwnSigner(secretOf(identity), toBuffer(savedId));
+async function restoreSigner({ host, loadSigner, saveSignerId }: SignerSetup, identity: PubkyIdentity): Promise<void> {
+  const saved = await loadSigner(identity.publicKey);
+  if (!saved) throw new PaykitError('signer-elsewhere');
+  const { signerId } = await host.restoreOwnSigner(secretOf(identity), toBuffer(saved.id));
   await saveSignerId(identity.publicKey, toHex(signerId));
 }
 
@@ -67,7 +67,8 @@ export async function resumeAppApprovals(setup: SignerSetup, identity: PubkyIden
   });
 
   const signerId = toHex(result.signerId);
-  if (signerId !== (await setup.loadSignerId(identity.publicKey))) await setup.saveSignerId(identity.publicKey, signerId);
+  const saved = await setup.loadSigner(identity.publicKey);
+  if (signerId !== saved?.id) await setup.saveSignerId(identity.publicKey, signerId);
   return !result.periodicWorkError && result.approvals.every(({ outcome }) => outcome !== AppApprovalOutcome.Pending);
 }
 

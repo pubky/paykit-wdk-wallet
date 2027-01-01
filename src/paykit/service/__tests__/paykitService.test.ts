@@ -2,7 +2,9 @@
 // SQLite database, so that what stays on the phone can be checked.
 import {
   AppApprovalOutcome,
+  EndpointSource,
   FeedWake,
+  PaidFor,
   PayeeStatus,
   StorageError,
   WalletError,
@@ -16,17 +18,21 @@ import { BTC_CHAIN } from '../../../config/btcChain';
 import { EVM_CHAIN } from '../../../config/evmChain';
 import { clearSetUpPubky, getSetUpPubky, saveSetUpPubky } from '../../../settings/appSettings';
 import { pubkyError, serverError } from '../../homeserver/__tests__/fakePubkyClient';
+import { AttemptJournal } from '../../method/attemptJournal';
 import { openNodeDatabase } from '../../store/__tests__/nodeDatabase';
 import type { SqlDatabase } from '../../store';
 import { ContactRecords } from '../contactRecords';
 import { CreditRecords } from '../creditRecords';
 import { EnrolmentRecords } from '../enrolmentRecord';
+import { PaymentRecords } from '../paymentRecords';
 import { PaykitService } from '../paykitService';
-import { loadSignerId } from '../signerIdStorage';
+import { loadSigner } from '../signerIdStorage';
 import { FakePaykit, idBytes } from './fakePaykit';
 import { bytes32, failure, FakeWallet, report } from './fakeWallet';
 
 const { err } = jest.requireActual('@synonymdev/result');
+
+const loadSignerId = async (publicKey: string) => (await loadSigner(publicKey))?.id;
 
 /** The pubkys of the phrases "ana" and "ben". Ana's key is 32 zero bytes. */
 const mockPubkys: Record<string, string> = { ana: 'y'.repeat(52), ben: 'b'.repeat(51) + 'y' };
@@ -125,6 +131,11 @@ jest.mock('expo-crypto', () => ({
 
 // The wallet's accounts. No test here pays.
 jest.mock('@tetherto/wdk-react-native-core', () => ({ BaseAsset: class {} }));
+// No address was ever used.
+jest.mock('../../method/bitcoin/bitcoinChain', () => ({
+  ...jest.requireActual('../../method/bitcoin/bitcoinChain'),
+  hasTransactions: async () => false,
+}));
 jest.mock('../../method/wdkAccounts', () => ({ addressAt: async () => '0x52908400098527886E0F7030069857D2E4169EE7' }));
 
 jest.mock('../../store', () => ({
@@ -813,7 +824,7 @@ describe('signing out', () => {
     const { service, wallet } = await setUpReady();
     const signerId = await loadSignerId(ANA);
     wallet().calls.length = 0;
-    expect(await service.signOut()).toBe(true);
+    expect(await service.signOut()).toBeUndefined();
     expect(wallet().calls).toEqual(['backup', 'shutdown', 'uniffiDestroy']);
     expect(mockFiles.size).toBe(1);
     expect(mockLog).toEqual(['close database', 'pubky.signOut', 'delete database']);
@@ -846,16 +857,24 @@ describe('signing out', () => {
   it('does nothing when the last backup fails, until the user wants to go without', async () => {
     const { service, wallet } = await setUpReady();
     mockPubkyAnswers.sessionPutBytes = [OFFLINE_PUT];
-    expect(await service.signOut()).toBe(false);
+    expect(await service.signOut()).toBe('failed');
     expect(service.getSnapshot()).toMatchObject({ state: 'ready', publicKey: ANA });
     expect(wallet().isWaiting).toBe(true);
     expect(mockLog).toEqual([]);
 
     mockPubkyAnswers['pubky.signOut'] = [err(OFFLINE)];
-    expect(await service.signOut({ withoutBackup: true })).toBe(true);
+    expect(await service.signOut({ withoutBackup: true })).toBeUndefined();
     expect(service.getSnapshot()).toMatchObject({ state: 'not-set-up' });
     expect(mockDatabase).toBeUndefined();
     expect(mockFiles.size).toBe(0);
+  });
+
+  it('asks the user when the backup belongs to another app', async () => {
+    const { service } = await setUpReady();
+    mockFiles.set(PATH, 'AQID');
+    expect(await service.signOut()).toBe('other-app');
+    expect(mockFiles.get(PATH)).toBe('AQID');
+    expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
   });
 
   it('does not wait for ever for the last backup', async () => {
@@ -863,7 +882,7 @@ describe('signing out', () => {
     wallet().backup.mockReturnValueOnce(new Promise(() => {}));
     const signedOut = service.signOut();
     await jest.advanceTimersByTimeAsync(15_000);
-    expect(await signedOut).toBe(false);
+    expect(await signedOut).toBe('failed');
   });
 
   it('asks the user when no wallet is open to make a backup', async () => {
@@ -871,14 +890,18 @@ describe('signing out', () => {
     await service.start(readPhrase);
     mockPubkyAnswers.sessionGetBytes = [OFFLINE_PUT];
     await service.setUp({ signIn: true });
-    expect(await service.signOut()).toBe(false);
+    expect(await service.signOut()).toBe('failed');
     expect(service.getSnapshot()).toMatchObject({ state: 'failed', publicKey: ANA });
   });
 
-  it('goes on when another phone took over, whose backup is the newest', async () => {
+  it('asks the user when another phone took over, because nothing was saved', async () => {
     const { service, wallet } = await setUpReady();
-    wallet().backup.mockRejectedValueOnce(new WalletError.Recovery(failure('paused')));
-    expect(await service.signOut()).toBe(true);
+    wallet().backup.mockRejectedValue(new WalletError.Recovery(failure('paused')));
+    expect(await service.signOut()).toBe('paused');
+    expect(mockLog).toEqual([]);
+    expect(service.getSnapshot()).toMatchObject({ publicKey: ANA });
+
+    expect(await service.signOut({ withoutBackup: true })).toBeUndefined();
     expect(mockFiles.size).toBe(0);
     expect(service.getSnapshot()).toMatchObject({ state: 'not-set-up' });
   });
@@ -914,7 +937,7 @@ describe('signing out', () => {
     await service.setUp({ signIn: true });
     expect(service.getSnapshot()).toMatchObject({ state: 'failed' });
 
-    expect(await service.signOut()).toBe(true);
+    expect(await service.signOut()).toBeUndefined();
     expect(service.getSnapshot()).toEqual({ state: 'not-set-up', publicKey: undefined });
     expect(wallet().count('backup')).toBe(1);
   });
@@ -1081,6 +1104,23 @@ describe('the backup', () => {
     await service.retry();
     expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
     expect(paykit.joinedApps).toHaveLength(2);
+    expect(mockFiles.get(PATH)).toBe('AQID');
+
+    // The choice is still known after a restart before the first backup.
+    paykit.restart();
+    const next = new PaykitService();
+    await next.start(async () => 'ana');
+    expect(await next.signOut()).toBeUndefined();
+    expect(mockFiles.get(PATH)).not.toBe('AQID');
+  });
+
+  it('is made after a request was rejected, which only Paykit knows', async () => {
+    const { service, wallet } = await setUpReady();
+    await jest.advanceTimersByTimeAsync(10_000);
+    const before = wallet().count('backup');
+    await service.people!.rejectRequest('00').catch(() => {});
+    await jest.advanceTimersByTimeAsync(3_000);
+    expect(wallet().count('backup')).toBe(before + 1);
   });
 
   it('does not bring the old app back when the user wanted a new one and a later step failed', async () => {
@@ -1099,6 +1139,23 @@ describe('the backup', () => {
     expect(paykit.joinedApps).toHaveLength(2);
     expect(paykit.calls).not.toContain('restore');
   });
+});
+
+it('tells the payment method which payment the user called not paid', async () => {
+  await setUpReady();
+  const { connection } = mockDatabase!;
+  const address = 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx';
+  const endpoint = BTC_CHAIN.endpointId;
+  new AttemptJournal(connection).start({ attemptId: '1', endpoint, payer: ANA, payee: BEN, address, amount: 1n });
+  const payments = new PaymentRecords(connection);
+  payments.save({ attemptId: '1', payee: BEN, requestHash: '02', asset: 'btc', amount: '1', state: 'unsure' });
+
+  const method = jest.mocked(WalletHost).mock.lastCall![2];
+  const candidate = { id: 1, identifier: endpoint, payload: address, source: EndpointSource.Request, paidFor: PaidFor.Request };
+  const payable = () => method.selectEndpoints([candidate], undefined).payable;
+  expect(payable()).toEqual([]);
+  payments.callNotPaid('1');
+  expect(payable()).toEqual([1]);
 });
 
 describe('using this phone again', () => {

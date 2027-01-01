@@ -387,7 +387,8 @@ phrase, so you need nothing else to open it.
 
 - **Sign out of Pubky** makes a last backup, then deletes the Pubky and Paykit
   data on this phone. Signing in again brings it back. If the backup fails, you
-  stay signed in, and can choose **Sign out anyway**.
+  stay signed in, and can choose **Sign out anyway**. A paused phone cannot make
+  one, so it asks too.
 - **One phone at a time.** When you sign in on a second phone with the same
   phrase, that one goes on and the first one pauses. **Use this phone** on the
   first one takes it back.

@@ -88,7 +88,7 @@ export class Payer {
   private sendInTurn(payment: Payment, rail: PaymentRail, timeLeft: () => number): Promise<SignedTransaction> {
     return new Promise((resolve, reject) => {
       const send = async () => {
-        if (rail.waitsForEarlier) await this.requireNoOpenPayment(rail);
+        if (rail.waitsForEarlier) await this.requireNoOpenPayment(rail, payment.address);
         // An older open transaction is not sent again, so the new one may take its place.
         const earlier = this.journal.lastSent(rail.identifier, Date.now() - LONGEST_COMPLETION_MS);
         const signed = await withTimeLimit(timeLeft(), () => rail.sign(payment, earlier));
@@ -122,10 +122,15 @@ export class Payer {
     return outcomeFrom(progress);
   }
 
-  private async requireNoOpenPayment(rail: PaymentRail): Promise<void> {
+  private async requireNoOpenPayment(rail: PaymentRail, address: string): Promise<void> {
     for (const earlier of this.journal.signed(rail.identifier)) {
       // Its `pay` may still wait for the result, so this asks the network and not `outcomeOf`.
-      if ((await this.progressOf(earlier, rail)).state === 'waiting') throw notSubmitted('an earlier payment is not settled yet');
+      const { state } = await this.progressOf(earlier, rail);
+      if (state === 'waiting' && !this.journal.isCalledNotPaid(earlier.payment.attemptId)) {
+        throw notSubmitted('an earlier payment is not settled yet');
+      }
+      // The user can have called it not paid, and the network shows only now that it was.
+      if (state === 'paid' && earlier.payment.address === address) throw notSubmitted('this address was already paid');
     }
   }
 

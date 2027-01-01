@@ -19,11 +19,15 @@ export type AuthValues = {
 };
 
 /** `publicKey` is the identity that enrols. `reference` names the enrolment in Paykit. */
-export type EnrolmentRecord =
+export type EnrolmentRecord = (
   | { step: 'started'; publicKey: string; reference: string }
   | { step: 'prepared'; publicKey: string; reference: string; auth: AuthValues }
   | { step: 'accepted'; publicKey: string; reference: string }
-  | { step: 'joined'; publicKey: string; appId: string };
+  | { step: 'joined'; publicKey: string; appId: string }
+) & {
+  /** The user chose this app over the one in the backup. Gone once this app has made its first backup, which replaces that. */
+  startedOver?: true;
+};
 
 export type EnrolmentRecordAt<Step extends EnrolmentRecord['step']> = Extract<EnrolmentRecord, { step: Step }>;
 

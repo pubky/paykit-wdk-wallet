@@ -59,7 +59,14 @@ const LAST_SENT = 20;
 export class AttemptJournal {
   private readonly listeners = new Set<() => void>();
 
-  constructor(private readonly database: SqlDatabase) {
+  /**
+   * `isCalledNotPaid` says that the user called an attempt not paid. Its row stays
+   * as it is, because the transaction can still run. If it does, `paid` counts.
+   */
+  constructor(
+    private readonly database: SqlDatabase,
+    readonly isCalledNotPaid: (attemptId: string) => boolean = () => false,
+  ) {
     outsideTransaction(database, () => database.exec(CREATE_TABLE));
   }
 
@@ -101,9 +108,11 @@ export class AttemptJournal {
     );
   }
 
-  /** Whether a payment to this address was made or may still be. */
+  /** Whether a payment to this address was made or may still be, as far as the user knows. */
   hasPaidTo(endpoint: string, address: string): boolean {
-    return this.read(`WHERE state != 'failed' AND endpoint = ? AND address = ? LIMIT 1`, [endpoint, address]).length > 0;
+    return this.read(`WHERE state != 'failed' AND endpoint = ? AND address = ?`, [endpoint, address]).some(
+      ({ state, payment }) => state === 'paid' || !this.isCalledNotPaid(payment.attemptId),
+    );
   }
 
   /** Throws if the attempt is already known. */

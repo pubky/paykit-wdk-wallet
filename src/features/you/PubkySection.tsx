@@ -7,16 +7,13 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { paykitService, useBackupStatus, usePaykitStatus, type PaykitStatus } from '../../paykit/service';
 import { Button, KeyText, ProblemText, Text, colors, confirm, space, useExclusive } from '../../ui';
-import { backupText, isPubkyProblem, needsSetupForm, pubkyStatusText, takeBackProblem } from './pubkyText';
+import { backupText, isPubkyProblem, needsSetupForm, pubkyStatusText, signOutWarning, takeBackProblem } from './pubkyText';
 
 async function signOut() {
-  if (await paykitService.signOut()) return;
-  const confirmed = await confirm(
-    "Couldn't save a backup",
-    'If you sign out now, you lose what changed since your last backup. To keep it, cancel, and try again once Pubky is connected.',
-    'Sign out anyway',
-  );
-  if (confirmed) await paykitService.signOut({ withoutBackup: true });
+  const failure = await paykitService.signOut();
+  if (!failure) return;
+  const { title, message } = signOutWarning(failure);
+  if (await confirm(title, message, 'Sign out anyway')) await paykitService.signOut({ withoutBackup: true });
 }
 
 function confirmSignOut(): Promise<boolean> {

@@ -7,7 +7,7 @@ import type { SqlDatabase } from '../../store';
 import { ContactRecords } from '../contactRecords';
 import { CreditRecords } from '../creditRecords';
 import { OrderRecords } from '../orderRecords';
-import { PaymentRecords } from '../paymentRecords';
+import { CREATE_TABLE as CREATE_PAYMENTS, PaymentRecords } from '../paymentRecords';
 
 const NOW = 1_790_000_000_000;
 
@@ -155,6 +155,32 @@ describe('payments', () => {
     payments.save({ ...PAYMENT, state: 'paid' });
     payments.save({ ...PAYMENT, state });
     expect(payments.all()).toMatchObject([{ state: 'paid' }]);
+  });
+
+  it('stay failed once the user called them not paid, until they are paid', () => {
+    const payments = newPayments();
+    payments.save({ ...PAYMENT, state: 'unsure' });
+    payments.callNotPaid('01');
+    for (const state of ['on-its-way', 'unsure'] as const) {
+      payments.save({ ...PAYMENT, state });
+      expect(payments.all()).toMatchObject([{ state: 'failed' }]);
+      expect(payments.isCalledNotPaid('01')).toBe(true);
+    }
+    payments.save({ ...PAYMENT, state: 'paid' });
+    payments.callNotPaid('01');
+    expect(payments.all()).toMatchObject([{ state: 'paid' }]);
+    expect(payments.isCalledNotPaid('01')).toBe(false);
+  });
+
+  it('can be called not paid in a table that an earlier version made', () => {
+    const database = openNodeDatabase(':memory:');
+    database.exec(CREATE_PAYMENTS);
+    database.run(`INSERT INTO payments VALUES ('01', 'ben', '02', 'usdt', '2.5', 'unsure', 1)`);
+    new PaymentRecords(database).callNotPaid('01');
+    // Opening it again changes nothing.
+    const payments = new PaymentRecords(database);
+    expect(payments.all()).toMatchObject([{ attemptId: '01', state: 'failed', createdAtMs: 1 }]);
+    expect(payments.isCalledNotPaid('01')).toBe(true);
   });
 });
 

@@ -241,8 +241,10 @@ is easy to get wrong:
   accepts.
 - **Some doubts only the user can end.** Paykit can refuse a request with
   `may_be_paid_reconcile`. The request page then asks whether the user paid it,
-  and passes the answer on with `reconcile` and `resolveConfirmedAttempt`. A wrong
-  "I did not pay this" can lead to a second payment.
+  and passes the answer on with `reconcile` and `resolveConfirmedAttempt`. It also
+  saves "I did not pay this" in its own table, so that the request can be paid
+  again and nothing warns about the old payment. A wrong answer can lead to a
+  second payment.
 - **Removing a contact hides what is still open.** They can still pay an open
   request, but the app does not see or credit it. A payment to them may still go
   out, and the contacts do not show it. The dialog warns about both. Adding the
@@ -263,7 +265,7 @@ device yet.
 | What | Why |
 |---|---|
 | The app ID | `host.restore` needs it. |
-| The signer ID, if this app signs for the identity | The restored phone goes on as the signer with `restoreOwnSigner`, and can renew the app's certificate. |
+| The signer ID, if this app signs for the identity, and since when | The restored phone goes on as the signer with `restoreOwnSigner`, and can renew the app's certificate. |
 | Your payment method's journal | It holds the signed transactions and proofs. Without it, nobody can tell how an open payment ended. |
 | Who got which Bitcoin address, and the highest number given out | Only the address says who paid. Giving one out twice mixes up two payers. |
 | Your orders and credits | Paykit knows neither what your app sold nor what it has saved about a payment. |
@@ -281,19 +283,29 @@ secret, so the recovery phrase is all that the user needs.
   payment method about them at once.
 - **Save that the restore is done last.** After a crash, do all of it again:
   Paykit takes the same backup twice, and your own writes must allow it too.
+- **Look for a backup also when an enrolment was not finished.** Another phone can
+  have enrolled and made a backup since. What the unfinished one leaves in Paykit's
+  store does not disturb `host.restore`: it is in a namespace of its own. If it was
+  approved already, the identity's list can show an app that never joined.
 - **Skip some addresses.** You do not know which ones were given out after the
   backup. This app skips 10.
 - **Share the Private Payment Lists again** after a restore.
 - **Enrol a new app only when there is no backup for sure.** A lost connection is
   not an answer, and [a 404 can be about the session](#homeserver). The first
   backup of the new app would replace the good one.
+- **Never replace another app's backup.** Two phones that set up at the same time
+  are two apps. Open the file before each write, and check its app ID. This app
+  replaces another one's backup only once, after the user chose to start over. It
+  saves that choice with the enrolment. Two writes at the same moment can still
+  cross, because the homeserver has no conditional write.
 
 ### When to back up
 
 - After each whole read, if the report's `generation` or `sequence` has changed.
   A read without events can move them too. Do not ask for one before the first
   read, or a slow launch makes two.
-- After each change of your own, and each time a payment moves on.
+- After each thing that the user does, and each time a payment moves on. A cancel
+  or a rejection changes only Paykit's state, so your own tables do not show it.
 - When the app goes to the background, if one is due.
 - Before a sign-out. Wait for that one, with a time limit.
 
@@ -319,7 +331,8 @@ A restore makes a second copy of the same app, and the newest one wins. The othe
 one pauses once it finds that out: reading the feed, paying, sending and backing
 up then answer `paused`.
 
-- Treat `paused` from `backup()` as "nothing to do", not as a failure.
+- Treat `paused` from `backup()` as "nothing to do" while the app runs. Before a
+  sign-out it is not: nothing was saved.
 - A phone that has not noticed yet that another one took over can replace the
   newer backup once. The other phone's next backup puts that right.
 - Offer a way back as a button, never by itself. Fetch the newest backup, check
@@ -371,8 +384,10 @@ cannot be used.
 ## Signer ID
 
 Paykit returns a signer ID when this app signs for the identity. Save it
-outside the database, next to the identity key, and in the backup. On a restore
-the ID of the backup wins: iOS can keep an older one after a reinstall.
+outside the database, next to the identity key, and in the backup, each time with
+the time when it was made or taken over. On a restore the newer one wins: iOS can
+keep an older one after a reinstall, and a phone can have taken over after the
+backup was made.
 
 - `SignerRestoreRequired`, or `NotSigner` while you have a saved ID: call
   `restoreOwnSigner` with that ID, save the new one, and repeat the refused call
@@ -386,7 +401,8 @@ the ID of the backup wins: iOS can keep an older one after a reinstall.
 The order matters:
 
 1. Make a last backup, while the session still works. If it fails, stop here and
-   ask the user. `paused` is fine: the other copy has the newest state.
+   ask the user. `paused` means that nothing was saved: what was done here after
+   the other copy was made is in no backup, so ask the user then too.
 2. Stop the feed loop, and wait for a running `resumeAppApprovals`.
 3. `shutdown`, then `uniffiDestroy`. Wait for the first before you touch the
    store.

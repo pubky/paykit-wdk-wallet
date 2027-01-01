@@ -1,13 +1,14 @@
 // What a backup holds, and its form as JSON text.
 import { PaykitError } from '../service/paykitErrors';
+import type { SavedSigner } from '../service/signerIdStorage';
 import { copyToBuffer } from '../store/copyToBuffer';
 import { isAppRows, type AppRows } from './appRows';
 
 export type Backup = {
   /** Paykit's app ID, 16 bytes as hex. */
   appId: string;
-  /** The ID under which this phone signs for the identity, 16 bytes as hex. Undefined when it does not sign. */
-  signerId?: string;
+  /** Under which ID this phone signs for the identity. Undefined when it does not sign. */
+  signer?: SavedSigner;
   /** What `wallet.backup()` gave. Take it before the rows, so that they hold every payment that it knows. */
   paykitBackup: ArrayBuffer;
   /** The highest Bitcoin account index whose address was given out. 0 when there is none. */
@@ -31,10 +32,10 @@ export function writeBackup({ paykitBackup, ...rest }: Backup): string {
 export function readBackup(text: string): Backup {
   const json = parse(text);
   if (!isBackupJson(json)) throw new PaykitError('backup-unusable');
-  const { appId, signerId, paykitBackup, highestIssuedAddress, rows } = json;
+  const { appId, signer, paykitBackup, highestIssuedAddress, rows } = json;
   return {
     appId,
-    signerId,
+    signer,
     paykitBackup: copyToBuffer(new TextEncoder().encode(paykitBackup)),
     highestIssuedAddress,
     rows,
@@ -55,12 +56,21 @@ function isBackupJson(value: unknown): value is BackupJson {
   const json = value as Record<keyof BackupJson, unknown>;
   return (
     isId(json.appId) &&
-    (json.signerId === undefined || isId(json.signerId)) &&
+    (json.signer === undefined || isSigner(json.signer)) &&
     typeof json.paykitBackup === 'string' &&
-    Number.isSafeInteger(json.highestIssuedAddress) &&
-    (json.highestIssuedAddress as number) >= 0 &&
+    isCount(json.highestIssuedAddress) &&
     isAppRows(json.rows)
   );
+}
+
+function isSigner(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  const { id, sinceMs } = value as Record<keyof SavedSigner, unknown>;
+  return isId(id) && isCount(sinceMs);
+}
+
+function isCount(value: unknown): boolean {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
 }
 
 function isId(value: unknown): boolean {

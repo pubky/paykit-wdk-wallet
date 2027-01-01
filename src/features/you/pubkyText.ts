@@ -1,6 +1,6 @@
 // Words for the state of the wallet's pubky, shared by the You tab and the
 // setup screen. Pure, unit tested.
-import type { BackupStatus, ConnectFailure, PaykitState, PaykitStatus, StopReason } from '../../paykit/service';
+import type { BackupFailure, BackupStatus, ConnectFailure, PaykitState, PaykitStatus, StopReason } from '../../paykit/service';
 import { relativeTime } from '../../ui/format';
 
 type Failure = Extract<PaykitState, { state: 'failed' }>['failure'];
@@ -62,8 +62,33 @@ export function pubkyStatusText(status: PaykitState): string {
 
 /** How the backup stands, as a sentence. */
 export function backupText({ failing, lastBackupAtMs }: BackupStatus, nowMs: number): string {
+  if (failing === 'other-app') return 'Not backed up. Your homeserver has a backup of another app, and we do not replace it.';
   if (failing) return "Can't back up right now. We'll keep trying.";
   return lastBackupAtMs === undefined ? 'Not backed up yet.' : `Backed up ${relativeTime(lastBackupAtMs, nowMs)}.`;
+}
+
+/** What a sign-out without a last backup loses. */
+export function signOutWarning(failure: BackupFailure): { title: string; message: string } {
+  switch (failure) {
+    case 'paused':
+      return {
+        title: 'Sign out without a backup?',
+        message:
+          'Another copy of this wallet took over, so this phone makes no backups. If you sign out, you lose what you did here after that copy was made.',
+      };
+    case 'other-app':
+      return {
+        title: 'Sign out without a backup?',
+        message:
+          'The backup on your homeserver belongs to another app of your pubky, so we did not replace it. If you sign out, you lose the contacts and requests on this phone.',
+      };
+    case 'failed':
+      return {
+        title: "Couldn't save a backup",
+        message:
+          'If you sign out now, you lose what changed since your last backup. To keep it, cancel, and try again once Pubky is connected.',
+      };
+  }
 }
 
 /** Why this phone could not take over from the other copy. It stays paused then. */

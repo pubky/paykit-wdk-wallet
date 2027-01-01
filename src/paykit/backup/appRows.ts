@@ -8,7 +8,7 @@ import { CREATE_TABLE as CREATE_ISSUED_ADDRESSES } from '../method/issuedAddress
 import { CREATE_TABLE as CREATE_CONTACTS } from '../service/contactRecords';
 import { CREATE_TABLE as CREATE_CREDITS } from '../service/creditRecords';
 import { CREATE_TABLE as CREATE_ORDERS } from '../service/orderRecords';
-import { CREATE_TABLE as CREATE_PAYMENTS } from '../service/paymentRecords';
+import { addNotPaidColumn, CREATE_TABLE as CREATE_PAYMENTS } from '../service/paymentRecords';
 import type { SqlDatabase, SqlValue } from '../store';
 // Not from ../store: that loads expo-sqlite, which unit tests do not have.
 import { inTransaction, outsideTransaction } from '../store/transaction';
@@ -18,6 +18,8 @@ export type Row = Record<string, string | number | null>;
 
 type Table = {
   create: string;
+  /** Adds what the table of an earlier version does not have. */
+  upgrade?: (database: SqlDatabase) => void;
   /** The columns in the backup, each with the check of its values. */
   columns: Record<string, (value: unknown) => boolean>;
   /** What happens to a row that the database has already. */
@@ -74,6 +76,7 @@ const TABLES = {
   },
   payments: {
     create: CREATE_PAYMENTS,
+    upgrade: addNotPaidColumn,
     columns: {
       attempt_id: isText,
       payee: isText,
@@ -82,8 +85,13 @@ const TABLES = {
       amount: isText,
       state: isOneOf('on-its-way', 'unsure', 'paid', 'failed'),
       created_at: isInteger,
+      called_not_paid: isOneOf(0, 1),
     },
-    onConflict: `ON CONFLICT (attempt_id) DO UPDATE SET state = excluded.state WHERE state != 'paid'`,
+    // The user's answer stays, whoever has it. Only "paid" is stronger.
+    onConflict: `ON CONFLICT (attempt_id) DO UPDATE SET
+        state = excluded.state, called_not_paid = excluded.called_not_paid
+      WHERE state != 'paid' AND (called_not_paid = 0 OR excluded.state = 'paid')`,
+    isValidRow: ({ state, called_not_paid }) => called_not_paid === 0 || state === 'failed' || state === 'paid',
   },
   payment_attempts: {
     create: CREATE_ATTEMPTS,
@@ -148,8 +156,9 @@ export function readAppRows(database: SqlDatabase): AppRows {
 /** Writes the rows of a backup, all or none. Writing the same ones again changes nothing. */
 export function writeAppRows(database: SqlDatabase, rows: AppRows): void {
   inTransaction(database, () => {
-    for (const [name, { create, columns, onConflict = '', replacesAll, isRestored = () => true }] of tables) {
+    for (const [name, { create, upgrade, columns, onConflict = '', replacesAll, isRestored = () => true }] of tables) {
       database.exec(create);
+      upgrade?.(database);
       if (replacesAll) database.run(`DELETE FROM ${name}`);
       const names = Object.keys(columns);
       const insert = `INSERT INTO ${name} (${names.join(', ')}) VALUES (${names.map(() => '?').join(', ')}) ${onConflict}`;

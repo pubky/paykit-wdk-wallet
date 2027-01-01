@@ -5,7 +5,7 @@ import { openNodeDatabase } from '../../store/__tests__/nodeDatabase';
 import { enrol, startNewApp, type EnrolmentSetup } from '../enrol';
 import { EnrolmentRecords } from '../enrolmentRecord';
 import { takeOverSigning } from '../signer';
-import { deleteSignerId, loadSignerId, saveSignerId } from '../signerIdStorage';
+import { deleteSignerId, loadSigner, saveSignerId } from '../signerIdStorage';
 import { FakePaykit } from './fakePaykit';
 
 const mockItems = new Map<string, string>();
@@ -16,6 +16,8 @@ jest.mock('expo-secure-store', () => ({
   setItemAsync: jest.fn(async (name: string, value: string) => void mockItems.set(name, value)),
   deleteItemAsync: jest.fn(async (name: string) => void mockItems.delete(name)),
 }));
+
+const loadSignerId = async (publicKey: string) => (await loadSigner(publicKey))?.id;
 
 const ANA = { publicKey: 'ana', secret: new Uint8Array(32).fill(7) };
 
@@ -54,7 +56,7 @@ function setUp(onStep: (step: string) => void = () => {}) {
     enrollment: paykit.enrollment,
     host: paykit.host,
     records: newRecords(),
-    loadSignerId,
+    loadSigner,
     saveSignerId: async (publicKey, signerId) => {
       await saveSignerId(publicKey, signerId);
       phone.onStep('save signer ID');
@@ -235,10 +237,35 @@ it('keeps a refused enrolment until the user starts a new one', async () => {
   expect(paykit.joinedApps).toHaveLength(1);
 });
 
+it('remembers at every step that the user started over, and only then', async () => {
+  const { setup } = setUp();
+  const save = jest.spyOn(setup.records, 'save');
+  startNewApp(setup, 'ana');
+  await (await enrol(setup, ANA)).shutdown();
+  expect(save.mock.calls.map(([{ step, startedOver }]) => [step, startedOver])).toEqual([
+    ['started', true],
+    ['prepared', true],
+    ['accepted', true],
+    ['joined', true],
+  ]);
+
+  const other = setUp();
+  await enrol(other.setup, ANA);
+  expect(other.setup.records.load('ana')?.startedOver).toBeUndefined();
+});
+
 it("keeps the signer ID on this device and never answers another identity's", async () => {
   await saveSignerId('ana', '01');
   expect(SecureStore.setItemAsync).toHaveBeenCalledWith('paykit-signer-id', expect.any(String), {
     keychainAccessible: 'after first unlock, this device',
   });
-  expect(await loadSignerId('ben')).toBeUndefined();
+  expect(await loadSigner('ben')).toBeUndefined();
+});
+
+it('knows since when it signs, and takes one that an earlier version saved for the oldest', async () => {
+  jest.spyOn(Date, 'now').mockReturnValue(1_000);
+  await saveSignerId('ana', '01');
+  expect(await loadSigner('ana')).toEqual({ id: '01', sinceMs: 1_000 });
+  mockItems.set('paykit-signer-id', JSON.stringify({ publicKey: 'ana', signerId: '02' }));
+  expect(await loadSigner('ana')).toEqual({ id: '02', sinceMs: 0 });
 });

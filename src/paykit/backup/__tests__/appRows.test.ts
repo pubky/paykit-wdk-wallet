@@ -4,7 +4,7 @@ import { paymentFor } from '../../method/__tests__/fakeRail';
 import { ContactRecords } from '../../service/contactRecords';
 import { CreditRecords } from '../../service/creditRecords';
 import { OrderRecords, type Order } from '../../service/orderRecords';
-import { PaymentRecords, type PaymentRecord } from '../../service/paymentRecords';
+import { CREATE_TABLE as CREATE_PAYMENTS, PaymentRecords, type PaymentRecord } from '../../service/paymentRecords';
 import { openNodeDatabase } from '../../store/__tests__/nodeDatabase';
 import { isAppRows, readAppRows, writeAppRows } from '../appRows';
 
@@ -157,6 +157,36 @@ it.each<[PaymentRecord['state'], PaymentRecord['state'], PaymentRecord['state']]
   second.payments.save({ ...PAYMENT, attemptId: '1', state: local });
   restore(first, second);
   expect(second.payments.all()).toMatchObject([{ state: expected }]);
+});
+
+/** What the phone knows of the payment '1'. */
+function addPayment({ payments }: Phone, state: PaymentRecord['state'] | 'called-not-paid') {
+  payments.save({ ...PAYMENT, attemptId: '1', state: state === 'called-not-paid' ? 'unsure' : state });
+  if (state === 'called-not-paid') payments.callNotPaid('1');
+}
+
+it.each([
+  ['called-not-paid', 'unsure', 'failed', true],
+  ['unsure', 'called-not-paid', 'failed', true],
+  ['called-not-paid', 'paid', 'paid', false],
+  ['paid', 'called-not-paid', 'paid', false],
+] as const)('keeps the answer "not paid" unless it was paid: %s here, %s in the backup', (local, inBackup, state, isCalledNotPaid) => {
+  const [first, second] = [newPhone(), newPhone()];
+  addPayment(first, inBackup);
+  addPayment(second, local);
+  expect(isAppRows(readAppRows(first.database))).toBe(true);
+  restore(first, second);
+  expect(second.payments.all()).toMatchObject([{ state }]);
+  expect(second.payments.isCalledNotPaid('1')).toBe(isCalledNotPaid);
+});
+
+it('writes into a table of payments that an earlier version made', () => {
+  const first = newPhone();
+  addPayment(first, 'called-not-paid');
+  const database = openNodeDatabase(':memory:');
+  database.exec(CREATE_PAYMENTS);
+  writeAppRows(database, readAppRows(first.database));
+  expect(new PaymentRecords(database).isCalledNotPaid('1')).toBe(true);
 });
 
 it.each<[Order['state'], Order['state'], Order['state']]>([

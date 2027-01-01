@@ -79,11 +79,12 @@ export class IssuedAddresses {
     return this.highestIndex(await this.addressAt(0));
   }
 
-  /** Call it on every restore, with the highest index in the backup. */
+  /** Call it on every restore, with the highest index in the backup. If it throws, the restore can be tried again. */
   skipAfterRestore(highestInBackup: number): Promise<void> {
     return this.inTurn(async () => {
       const spendingAddress = await this.addressAt(0);
-      const highest = Math.max(this.highestIndex(spendingAddress), highestInBackup);
+      // Without any record, ask the chain now: after this, `issue` has a number and does not ask it any more.
+      const highest = Math.max(this.highestIndex(spendingAddress), highestInBackup) || (await this.highestUsedIndex());
       saveHighestIssuedAddress(spendingAddress, highest + RESTORE_SKIP);
     });
   }

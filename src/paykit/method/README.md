@@ -4,7 +4,7 @@ Gives Paykit its `PaymentMethod` on top of Tether WDK. It pays and checks
 payments in Bitcoin and in USD₮ on an EVM chain.
 
 ```ts
-const { method, addresses, journal, ownUsdtAddress } = createPaymentMethod(database);
+const { method, addresses, journal, ownUsdtAddress } = createPaymentMethod(database, isCalledNotPaid);
 const host = new WalletHost(store, homeserver, method, method.declaration, method.endpoints);
 
 // For a Payment Request, or for one version of a contact's Private Payment List:
@@ -20,6 +20,11 @@ const stop = journal.onChange(() => refreshSoon());
 
 `database` is the same encrypted database that holds Paykit's own state. The
 journal of payments and Paykit's state must be kept or lost together.
+
+`isCalledNotPaid(attemptId)` says whether the user called a payment not paid. Such
+a payment holds up no other one, and its address can be paid again. The journal
+keeps it as it is, because its transaction could still run. If it does, it counts
+as paid. Leave the argument out if your app never asks the user.
 
 This app issues addresses for requests only. Its lists hold no Bitcoin, because
 a Bitcoin payment without a request cannot be credited.
@@ -161,7 +166,9 @@ a Bitcoin address that this wallet has already paid. It never answers
 - **One open Bitcoin payment.** The next one is refused until the earlier one is
   settled: an old transaction with a higher fee could replace a newer one that
   spends the same coins. A payment that no node took within 24 hours is not sent
-  again, and stays open until another transaction spends its coins.
+  again, and stays open until another transaction spends its coins, or until the
+  user says "I did not pay this" about its request. Both can then still be paid,
+  which the user is told.
 - **Bitcoin pays with confirmed coins only.** After a payment the change has to
   confirm first. An unconfirmed coin can vanish, and the payment that spends it
   would stay open for ever.
@@ -175,8 +182,9 @@ a Bitcoin address that this wallet has already paid. It never answers
   refuses a second payment without a request to the same contact for 24 hours,
   while the saved bytes may still be sent again. After that it asks first
   (`paying.ts`).
-- **A Bitcoin address is paid once.** That includes a public one, so a second
-  payment without a request to the same public address is refused.
+- **A Bitcoin address is paid once**, unless the user called that payment not
+  paid. That includes a public one, so a second payment without a request to the
+  same public address is refused.
 - **No fee bump.** A Bitcoin transaction with a fee that is too low stays
   pending.
 - **A cap on fees.** 500 sats per vbyte for Bitcoin, and 0.01 ETH for USD₮.
@@ -189,7 +197,11 @@ a Bitcoin address that this wallet has already paid. It never answers
 - **A payment to a list's address needs the record of `addresses`.** The backup
   holds it. An address that was given out after the last backup is unknown after
   a restore, so a payment to it cannot be credited. A restore skips 10
-  addresses, so that nobody else gets it.
+  addresses, so that nobody else gets it. With no address on record, neither here
+  nor in the backup, it counts from the highest used one on the chain.
+- **Restores in a row make a gap.** Each one without a new address in between
+  skips 10 more. A later search of the chain, after a loss of every record, looks
+  past gaps of fewer than 40, so it can miss what comes after four such restores.
 - **After a reinstall without a backup, an unpaid address can be given out
   again.** The phone then has no record, so it looks at the chain: it starts
   after the highest used address, and stops looking after 40 unused ones in a

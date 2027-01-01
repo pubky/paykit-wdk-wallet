@@ -53,9 +53,13 @@ export type JournalView = Pick<AttemptJournal, 'stateOf' | 'startedAtMs' | 'onCh
 
 /**
  * Give `method` to Paykit. `addresses` gives out the addresses for being paid in
- * Bitcoin. In USD₮, every payment goes to `ownUsdtAddress`.
+ * Bitcoin. In USD₮, every payment goes to `ownUsdtAddress`. `isCalledNotPaid`
+ * says whether the user called a payment not paid, so that it holds up no other.
  */
-export function createPaymentMethod(database: SqlDatabase): {
+export function createPaymentMethod(
+  database: SqlDatabase,
+  isCalledNotPaid?: (attemptId: string) => boolean,
+): {
   method: WdkPaymentMethod;
   addresses: IssuedAddresses;
   journal: JournalView;
@@ -67,7 +71,7 @@ export function createPaymentMethod(database: SqlDatabase): {
     scriptOf,
   });
   const bitcoin = new BitcoinRail((payer, script) => addresses.wasGivenInList(payer, script));
-  const journal = new AttemptJournal(database);
+  const journal = new AttemptJournal(database, isCalledNotPaid);
   return {
     method: new WdkPaymentMethod(journal, [bitcoin, new UsdtRail()]),
     addresses,

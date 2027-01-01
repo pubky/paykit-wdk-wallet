@@ -1,15 +1,16 @@
 import { HomeserverError, WalletError } from '@synonymdev/react-native-paykit';
 
 import { withIdentitySecret } from '../../../pubky/identity';
-import { readBackup } from '../../backup/backupFormat';
-import { openBackup } from '../../backup/sealedFile';
+import { readBackup, writeBackup, type Backup } from '../../backup/backupFormat';
+import { openBackup, sealBackup } from '../../backup/sealedFile';
 import { AttemptJournal } from '../../method/attemptJournal';
 import { identityToPubky } from '../../homeserver/z32';
 import { CREATE_TABLE as CREATE_ADDRESSES } from '../../method/issuedAddresses';
 import { openNodeDatabase } from '../../store/__tests__/nodeDatabase';
-import { BackupKeeper, type BackupStatus } from '../backupKeeper';
+import { backupFailureFrom, BackupKeeper, type BackupStatus } from '../backupKeeper';
 import { ContactRecords } from '../contactRecords';
 import { CreditRecords } from '../creditRecords';
+import { EnrolmentRecords } from '../enrolmentRecord';
 import { OrderRecords } from '../orderRecords';
 import { PaymentRecords } from '../paymentRecords';
 import { bytes32, failure, FakeWallet } from './fakeWallet';
@@ -23,7 +24,7 @@ jest.mock('../../../pubky/identity', () => ({ withIdentitySecret: jest.fn() }));
 const ANA = identityToPubky(bytes32(1));
 const SECRET = new Uint8Array(32).fill(5);
 const APP_ID = '0a'.repeat(16);
-const SIGNER_ID = '0b'.repeat(16);
+const SIGNER = { id: '0b'.repeat(16), sinceMs: 5 };
 
 function setUp() {
   const wallet = Object.assign(new FakeWallet(), { appId: async () => new Uint8Array(16).fill(10).buffer });
@@ -35,21 +36,25 @@ function setUp() {
   new PaymentRecords(database);
   database.exec(CREATE_ADDRESSES);
   const files: Uint8Array[] = [];
+  const get = jest.fn(async (): Promise<ArrayBuffer | undefined> => files.at(-1)?.slice().buffer as ArrayBuffer | undefined);
   const put = jest.fn(async (_identity: ArrayBuffer, _path: string, file: ArrayBuffer) => void files.push(new Uint8Array(file)));
   const statuses: BackupStatus[] = [];
-  const phone = { signerId: SIGNER_ID };
+  const phone = { signer: SIGNER };
+  const records = new EnrolmentRecords(database);
+  records.save({ step: 'joined', publicKey: ANA, appId: APP_ID });
   const keeper = new BackupKeeper({
     wallet,
     database,
-    homeserver: { put },
+    homeserver: { get, put },
+    records,
     addresses: { highest: async () => 4 },
     publicKey: ANA,
-    loadSignerId: async () => phone.signerId,
+    loadSigner: async () => phone.signer,
     readPhrase: async () => 'phrase',
     onStatus: (status) => statuses.push(status),
   });
   const read = (file = files.at(-1)!) => readBackup(openBackup(SECRET, ANA, file));
-  return { wallet, contacts, journal, files, put, statuses, phone, keeper, read };
+  return { wallet, contacts, journal, files, get, put, statuses, phone, records, keeper, read };
 }
 
 const wait = (ms: number) => jest.advanceTimersByTimeAsync(ms);
@@ -76,7 +81,7 @@ it('gathers changes, and makes one backup of all that the phone has', async () =
   expect(files).toHaveLength(1);
   expect(read()).toMatchObject({
     appId: APP_ID,
-    signerId: SIGNER_ID,
+    signer: SIGNER,
     highestIssuedAddress: 4,
     rows: { contacts: [{ pubky: 'ben' }] },
   });
@@ -110,7 +115,7 @@ it('does nothing when the feed and the rows are as they were', async () => {
   expect(await runs('1:2')).toBe(2);
   contacts.add('ben', 'Ben');
   expect(await runs()).toBe(3);
-  phone.signerId = '0c'.repeat(16);
+  phone.signer = { id: '0c'.repeat(16), sinceMs: 6 };
   expect(await runs()).toBe(4);
 });
 
@@ -147,7 +152,7 @@ it('tries a failed one again with growing pauses, and says so without any conten
   put.mockRejectedValueOnce(new HomeserverError.Unavailable()).mockRejectedValueOnce(new Error('private text'));
   keeper.soon();
   await wait(3_000);
-  expect(statuses).toEqual([{ failing: true }]);
+  expect(statuses).toEqual([{ failing: 'failed' }]);
   // A change does not make the pause shorter.
   keeper.soon();
   await wait(9_999);
@@ -158,7 +163,7 @@ it('tries a failed one again with growing pauses, and says so without any conten
   expect(files).toHaveLength(0);
   await wait(1);
   expect(files).toHaveLength(1);
-  expect(statuses).toEqual([{ failing: true }, { failing: false, lastBackupAtMs: expect.any(Number) }]);
+  expect(statuses).toEqual([{ failing: 'failed' }, { failing: false, lastBackupAtMs: expect.any(Number) }]);
   expect(warn.mock.calls.join()).not.toContain('private text');
 });
 
@@ -178,10 +183,88 @@ it('leaves the backup to the other phone when that took over', async () => {
   wallet.backup.mockRejectedValue(new WalletError.Recovery(failure('paused')));
   keeper.soon();
   await wait(60_000);
-  await keeper.now();
+  const failed = await keeper.now().catch(backupFailureFrom);
+  // Nothing was saved, so a sign-out must not take it for done.
+  expect(failed).toBe('paused');
   expect(wallet.backup).toHaveBeenCalledTimes(2);
   expect(put).not.toHaveBeenCalled();
   expect(statuses).toEqual([]);
+});
+
+it('makes one after a change that only Paykit knows of, also when that fails first', async () => {
+  const { keeper, files, put } = setUp();
+  keeper.soon();
+  await wait(3_000);
+  put.mockRejectedValueOnce(new HomeserverError.Unavailable());
+  keeper.changed();
+  await wait(3_000);
+  expect(files).toHaveLength(1);
+  await wait(10_000);
+  expect(files).toHaveLength(2);
+  keeper.soon();
+  await wait(3_000);
+  expect(files).toHaveLength(2);
+});
+
+it('sees a change of Paykit that comes while a backup is made', async () => {
+  const { keeper, wallet, files } = setUp();
+  const backup = wallet.backup.getMockImplementation()!;
+  wallet.backup.mockImplementationOnce(async () => {
+    const bytes = await backup();
+    keeper.changed();
+    return bytes;
+  });
+  keeper.soon();
+  await wait(6_000);
+  expect(files).toHaveLength(2);
+});
+
+describe('the backup of another app', () => {
+  const OTHER_APP = '0d'.repeat(16);
+  const sealed = (fields: Partial<Backup>) =>
+    sealBackup(SECRET, ANA, writeBackup({
+      appId: APP_ID,
+      paykitBackup: new ArrayBuffer(0),
+      highestIssuedAddress: 0,
+      rows: { contacts: [], orders: [], credits: [], payments: [], payment_attempts: [], issued_addresses: [] },
+      ...fields,
+    }));
+
+  it.each([
+    ['is of another app', () => sealed({ appId: OTHER_APP })],
+    ['does not open', () => new Uint8Array([1, 2, 3])],
+  ])('stays when it %s, and the status says so', async (_name, file) => {
+    const { keeper, files, put, statuses } = setUp();
+    files.push(file());
+    keeper.soon();
+    await wait(3_000);
+    expect(statuses).toEqual([{ failing: 'other-app' }]);
+    expect(await keeper.now().catch(backupFailureFrom)).toBe('other-app');
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('is not replaced either when nobody can say whose it is', async () => {
+    const { keeper, get, put } = setUp();
+    get.mockRejectedValueOnce(new HomeserverError.Unavailable());
+    expect(await keeper.now().catch(backupFailureFrom)).toBe('failed');
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('gives way once after the user started over, also when the first try fails', async () => {
+    const { keeper, files, put, records, read } = setUp();
+    records.save({ step: 'joined', publicKey: ANA, appId: APP_ID, startedOver: true });
+    files.push(sealed({ appId: OTHER_APP }));
+    put.mockRejectedValueOnce(new HomeserverError.Unavailable());
+    await expect(keeper.now()).rejects.toBeDefined();
+    expect(records.load(ANA)?.startedOver).toBe(true);
+
+    await keeper.now();
+    expect(read().appId).toBe(APP_ID);
+    expect(records.load(ANA)).toEqual({ step: 'joined', publicKey: ANA, appId: APP_ID });
+
+    files.push(sealed({ appId: OTHER_APP }));
+    expect(await keeper.now().catch(backupFailureFrom)).toBe('other-app');
+  });
 });
 
 describe('now', () => {

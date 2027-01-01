@@ -1,5 +1,5 @@
-import type { PaykitState } from '../../../paykit/service';
-import { backupText, isPubkyProblem, needsSetupForm, pubkyStatusText, takeBackProblem } from '../pubkyText';
+import type { BackupStatus, PaykitState } from '../../../paykit/service';
+import { backupText, isPubkyProblem, needsSetupForm, pubkyStatusText, signOutWarning, takeBackProblem } from '../pubkyText';
 
 const failed = (failure: Extract<PaykitState, { state: 'failed' }>['failure']): PaykitState => ({ state: 'failed', failure });
 
@@ -22,16 +22,27 @@ describe('pubkyStatusText', () => {
 
 describe('backupText', () => {
   const now = 10 * 60_000;
-  it.each([
+  it.each<[BackupStatus, string]>([
     [{ failing: false }, 'Not backed up yet.'],
     [{ failing: false, lastBackupAtMs: now }, 'Backed up just now.'],
     [{ failing: false, lastBackupAtMs: now - 5 * 60_000 }, 'Backed up 5m ago.'],
     // Newer than the screen's clock, which moves once a minute.
     [{ failing: false, lastBackupAtMs: now + 30_000 }, 'Backed up just now.'],
-    [{ failing: true }, "Can't back up right now. We'll keep trying."],
-    [{ failing: true, lastBackupAtMs: now }, "Can't back up right now. We'll keep trying."],
+    [{ failing: 'failed' }, "Can't back up right now. We'll keep trying."],
+    [{ failing: 'failed', lastBackupAtMs: now }, "Can't back up right now. We'll keep trying."],
+    [{ failing: 'other-app' }, 'Not backed up. Your homeserver has a backup of another app, and we do not replace it.'],
   ])('describes %j', (status, text) => {
     expect(backupText(status, now)).toBe(text);
+  });
+});
+
+describe('signOutWarning', () => {
+  it.each([
+    ['failed', /try again once Pubky is connected/],
+    ['other-app', /belongs to another app of your pubky/],
+    ['paused', /you lose what you did here after that copy was made/],
+  ] as const)('says what is lost when the backup is missing: %s', (failure, text) => {
+    expect(signOutWarning(failure).message).toMatch(text);
   });
 });
 

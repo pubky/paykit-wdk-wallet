@@ -12,7 +12,7 @@ import { deleteSession, loadSession } from '../../pubky/sessionStorage';
 import { createSerialQueue } from '../../serialQueue';
 import { clearSetUpPubky, getSetUpPubky, saveSetUpPubky } from '../../settings/appSettings';
 import { deleteWalletDatabase } from '../store';
-import type { BackupStatus } from './backupKeeper';
+import { backupFailureFrom, type BackupFailure, type BackupStatus } from './backupKeeper';
 import type { FeedState, StopReason } from './hostLoop';
 import { OpenWallet, type PendingRequests } from './openWallet';
 import { failureFrom, logPaykitError, withPaykitErrors, type PaykitFailure } from './paykitErrors';
@@ -161,15 +161,18 @@ export class PaykitService {
    * Makes a last backup, then deletes what Paykit and Pubky keep on this phone.
    * Signing in again brings it back from the backup.
    *
-   * Answers false, and does nothing, when that backup fails or no wallet is open
-   * to make it. Ask the user then whether to sign out all the same. That also
-   * works offline, but loses what is new since the backup before.
+   * Answers why there is no such backup, and then does nothing. Ask the user
+   * then whether to sign out all the same. That also works offline, but loses
+   * what is new since the backup before.
    */
-  signOut({ withoutBackup = false } = {}): Promise<boolean> {
+  signOut({ withoutBackup = false } = {}): Promise<BackupFailure | undefined> {
     return this.inTurn(async () => {
       const publicKey = this.publicKey();
       // A sign-out that has not finished has made its backup.
-      if (publicKey && !this.signingOut && !withoutBackup && !(await this.makeLastBackup())) return false;
+      if (publicKey && !this.signingOut && !withoutBackup) {
+        const failure = await this.makeLastBackup();
+        if (failure) return failure;
+      }
       await this.attempt(async () => {
         // First, so that a launch after a crash in here does not connect again.
         // That launch deletes the session. The next set-up can use the database.
@@ -182,7 +185,7 @@ export class PaykitService {
         this.signingOut = undefined;
         this.setState({ state: 'not-set-up' });
       });
-      return true;
+      return undefined;
     });
   }
 
@@ -278,15 +281,15 @@ export class PaykitService {
     await open?.close();
   }
 
-  /** False if it failed, or if no wallet is open. */
-  private async makeLastBackup(): Promise<boolean> {
-    if (!this.open) return false;
+  /** Answers why it failed. Without an open wallet there is nobody to make it. */
+  private async makeLastBackup(): Promise<BackupFailure | undefined> {
+    if (!this.open) return 'failed';
     try {
       await this.open.makeLastBackup();
-      return true;
+      return undefined;
     } catch (error) {
       logPaykitError(error);
-      return false;
+      return backupFailureFrom(error);
     }
   }
 

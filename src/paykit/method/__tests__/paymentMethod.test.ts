@@ -125,6 +125,24 @@ it('shows how a payment of the method stands', async () => {
   expect(journal.stateOf('1')).toBe('failed');
 });
 
+it('pays an address again once the user called the payment to it not paid', () => {
+  const calledNotPaid = new Set<string>();
+  const { method: real } = createPaymentMethod(database, (attemptId) => calledNotPaid.has(attemptId));
+  const address = 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx';
+  const endpoint = BTC_CHAIN.endpointId;
+  new AttemptJournal(database).start({ ...paymentFor('1', endpoint), address });
+  const candidate = EndpointCandidate.create({
+    id: 1,
+    identifier: endpoint,
+    payload: address,
+    source: EndpointSource.Request,
+    paidFor: PaidFor.Request,
+  });
+  expect(real.selectEndpoints([candidate], BTC).payable).toEqual([]);
+  calledNotPaid.add('1');
+  expect(real.selectEndpoints([candidate], BTC).payable).toEqual([1]);
+});
+
 describe('selectEndpoints', () => {
   const candidate = (id: number, identifier: string, fields: Partial<EndpointCandidate> = {}) =>
     EndpointCandidate.create({

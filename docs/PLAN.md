@@ -37,6 +37,7 @@ There is no migration from the Paykit 0.1 version.
 | Paykit's state | One encrypted database. Its key is in the Keychain or Keystore. | The state holds payment evidence. |
 | Backup | One encrypted file in the user's homeserver. Its key comes from the recovery phrase. It holds Paykit's backup and the app's own tables. | The phrase alone brings everything back, and the homeserver cannot read it. |
 | A backup that cannot be read | Never enrols a new app. Only "there is none" does, or the person's choice to start over. | The first backup of a new app would replace it. |
+| Another app's backup | Never replaced, except when the person chose to start over. | It holds what only that app knows. |
 | Two phones with one phrase | They are two copies of one app, and only one is active. A paused phone takes over only when the person asks. | Two phones that took over by themselves would do it in turns. |
 | Missing or damaged state | A missing key starts empty. A key that cannot be read, or a file that does not open, is an error and deletes nothing. | The file can hold the only evidence of a payment. |
 | `/pub/` files | Always read publicly, never with the session. | Paykit's contract allows it, and it needs no fallback. |

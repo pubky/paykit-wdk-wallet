@@ -21,6 +21,10 @@ in the Paykit notes explains the order of the steps, and why.
 
 - **Never log** the text, the key or Paykit's backup. They hold the app's
   signing key.
+- **Never replace the backup of another app.** `BackupKeeper` opens the file
+  before each write. If it holds another app ID or does not open, the keeper
+  writes nothing and reports `other-app`. Only the first backup after the user
+  started over as a new app replaces it.
 - **Only a sure "nothing there" may enrol a new app**
   ([why](../../../docs/PAYKIT-NOTES.md#the-order)). `readBackupFile` answers
   undefined then. Any other failure throws a `HomeserverError`.
@@ -36,9 +40,12 @@ that another one took over from.
 |---|---|
 | `contacts` | The backup's replace all. They have no list message, so each contact gets the list again. |
 | `orders` | `sent`, then `not-sent`, then `saved`. |
-| `payments` | `paid` stays. Otherwise the backup's. |
+| `payments` | `paid`, then the user's answer "I did not pay this", from either side. Otherwise the backup's. |
 | `payment_attempts` | `paid`, then `failed`, then `signed`, then `started`. |
 | `credits`, `issued_addresses` | The row that is there. New ones are added. |
+
+The signer ID is not in a table. The newer one wins, by the time when it was made
+or taken over.
 
 A `started` attempt of a backup is never written, because that [could pay
 twice](../../../docs/PAYKIT-NOTES.md#a-started-payment-in-a-backup).

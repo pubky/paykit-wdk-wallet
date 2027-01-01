@@ -303,6 +303,8 @@ export class Paying {
         const payment = mine.find(({ attemptId }) => attemptId === attempt.attemptId());
         if (payment && answer === 'paid') this.records.save({ ...payment, state: 'paid' });
       }
+      // The answer is about the request, so it holds for each payment of it, also one that Paykit has no doubt about.
+      if (answer === 'not-paid') mine.forEach(({ attemptId }) => this.records.callNotPaid(attemptId));
       this.resumeSoon();
       return 'done';
     } catch (error) {
@@ -469,7 +471,7 @@ export class Paying {
       case PaymentStage.Finished:
       case PaymentStage.Abandoned:
         // Another app of the user can end a payment whose transaction is still out there.
-        return attempt === 'signed' ? 'unsure' : 'failed';
+        return attempt === 'signed' && !this.records.isCalledNotPaid(attemptId) ? 'unsure' : 'failed';
       default:
         return 'unsure';
     }

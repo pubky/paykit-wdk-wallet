@@ -16,7 +16,7 @@ import { toBuffer } from './bytes';
 import { saveJoined, type EnrolmentSetup } from './enrol';
 import { codeOf, logPaykitError, PaykitError, withPaykitErrors } from './paykitErrors';
 
-export type RestoreSetup = Pick<EnrolmentSetup, 'records' | 'saveSignerId'> & {
+export type RestoreSetup = Pick<EnrolmentSetup, 'records' | 'loadSigner' | 'saveSignerId'> & {
   host: Pick<WalletHostInterface, 'restore'>;
   homeserver: Pick<WalletHomeserver, 'get'>;
   database: SqlDatabase;
@@ -26,15 +26,17 @@ export type RestoreSetup = Pick<EnrolmentSetup, 'records' | 'saveSignerId'> & {
 };
 
 /**
- * Restores the identity's app, and returns its open wallet. Undefined when this
- * phone has an enrolment on record, or when there is no backup for sure. Only
- * then may a new app be enrolled: its first backup replaces the old one.
+ * Restores the identity's app, and returns its open wallet. Undefined when
+ * `enrol` has to go on: with the app on record, with the new one that the user
+ * asked for, or because there is no backup for sure.
  */
 export function restoreApp(setup: RestoreSetup, identity: PubkyIdentity): Promise<NativeWalletInterface | undefined> {
   return withPaykitErrors(async () => {
     const { publicKey } = identity;
-    if (setup.records.load(publicKey)) return undefined;
-    const backup = await fetchBackup(setup, identity);
+    const record = setup.records.load(publicKey);
+    if (record?.startedOver || record?.step === 'accepted' || record?.step === 'joined') return undefined;
+    // Also with an unfinished enrolment: another phone can have enrolled and made a backup since.
+    const backup = await fetchBackup(setup.homeserver, identity);
     return backup && restore(setup, publicKey, backup);
   });
 }
@@ -47,29 +49,34 @@ export function takeAppBack(setup: RestoreSetup, identity: PubkyIdentity): Promi
   return withPaykitErrors(async () => {
     const { publicKey } = identity;
     const record = setup.records.load(publicKey);
-    const backup = await fetchBackup(setup, identity);
+    const backup = await fetchBackup(setup.homeserver, identity);
     // Another app's backup would leave this one behind, with what only it knows.
     if (record?.step !== 'joined' || backup?.appId !== record.appId) throw new PaykitError('backup-unusable');
     return restore(setup, publicKey, backup);
   });
 }
 
-async function fetchBackup({ homeserver }: RestoreSetup, { publicKey, secret }: PubkyIdentity): Promise<Backup | undefined> {
+/** Undefined when there is no backup for sure. Throws the PaykitError `backup-unusable` for one that does not open. */
+export async function fetchBackup(
+  homeserver: Pick<WalletHomeserver, 'get'>,
+  { publicKey, secret }: PubkyIdentity,
+): Promise<Backup | undefined> {
   const file = await readBackupFile(homeserver, publicKey);
   return file && readBackup(openBackup(secret, publicKey, file));
 }
 
 async function restore(
-  { host, records, saveSignerId, database, addresses, onRestoring }: RestoreSetup,
+  { host, records, loadSigner, saveSignerId, database, addresses, onRestoring }: RestoreSetup,
   publicKey: string,
-  { appId, signerId, paykitBackup, highestIssuedAddress, rows }: Backup,
+  { appId, signer, paykitBackup, highestIssuedAddress, rows }: Backup,
 ): Promise<NativeWalletInterface> {
   onRestoring();
   // Before Paykit, because it can ask the payment method about them at once.
   writeAppRows(database, rows);
   await addresses.skipAfterRestore(highestIssuedAddress);
-  // Also over the one on this phone: iOS can keep an old one after a reinstall.
-  if (signerId) await saveSignerId(publicKey, signerId);
+  // The newer one signs. iOS can keep an old one after a reinstall, and this phone can have taken over since the backup.
+  const local = await loadSigner(publicKey);
+  if (signer && (!local || signer.sinceMs > local.sinceMs)) await saveSignerId(publicKey, signer.id, signer.sinceMs);
   let wallet: NativeWalletInterface;
   try {
     wallet = await host.restore(toBuffer(appId), paykitBackup);

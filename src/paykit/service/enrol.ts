@@ -36,7 +36,7 @@ export type EnrolmentSetup = SignerSetup & {
  */
 export function enrol(setup: EnrolmentSetup, identity: PubkyIdentity): Promise<NativeWalletInterface> {
   return withPaykitErrors(async () => {
-    let record = setup.records.load(identity.publicKey) ?? startNewApp(setup, identity.publicKey);
+    let record = setup.records.load(identity.publicKey) ?? startRecord(setup, identity.publicKey);
     if (record.step === 'started') record = await prepare(setup, record);
     if (record.step === 'prepared') record = await approve(setup, record, identity);
     if (record.step === 'joined') return setup.host.load(toBuffer(record.appId));
@@ -44,16 +44,24 @@ export function enrol(setup: EnrolmentSetup, identity: PubkyIdentity): Promise<N
   });
 }
 
-/** Replaces any enrolment on record. Call it for an identity that has one only when the user asks for a new app. */
-export function startNewApp({ records, randomBytes }: EnrolmentSetup, publicKey: string): EnrolmentRecordAt<'started'> {
-  const record = { step: 'started', publicKey, reference: bytesToHex(randomBytes(16)) } as const;
+/** Replaces any enrolment on record, and later the backup too. Call it only when the user asks for a new app. */
+export function startNewApp(setup: EnrolmentSetup, publicKey: string): void {
+  startRecord(setup, publicKey, true);
+}
+
+function startRecord(
+  { records, randomBytes }: EnrolmentSetup,
+  publicKey: string,
+  startedOver?: true,
+): EnrolmentRecordAt<'started'> {
+  const record = { step: 'started', publicKey, reference: bytesToHex(randomBytes(16)), startedOver } as const;
   records.save(record);
   return record;
 }
 
 async function prepare(
   { enrollment, records, randomBytes }: EnrolmentSetup,
-  { publicKey, reference }: EnrolmentRecordAt<'started'>,
+  { publicKey, reference, startedOver }: EnrolmentRecordAt<'started'>,
 ): Promise<EnrolmentRecordAt<'prepared'>> {
   const { capabilities } = await enrollment.beginEnrollment(toBuffer(reference), SCOPES);
   const auth = {
@@ -65,7 +73,7 @@ async function prepare(
     authSecret: bytesToHex(randomBytes(32)),
     scopes: SCOPES,
   };
-  const record = { step: 'prepared', publicKey, reference, auth } as const;
+  const record = { step: 'prepared', publicKey, reference, auth, startedOver } as const;
   records.save(record);
   return record;
 }
@@ -73,7 +81,7 @@ async function prepare(
 /** Every call in here can be repeated with the same values. */
 async function approve(
   setup: EnrolmentSetup,
-  { publicKey, reference, auth }: EnrolmentRecordAt<'prepared'>,
+  { publicKey, reference, auth, startedOver }: EnrolmentRecordAt<'prepared'>,
   identity: PubkyIdentity,
 ): Promise<EnrolmentRecordAt<'accepted'>> {
   const { enrollment, host, records, saveSignerId } = setup;
@@ -103,16 +111,16 @@ async function approve(
   await enrollment.acceptApproval(toBuffer(reference), approval.identity, approval.claim);
 
   // Saved before the app joins, because prepareEnrollment refuses a joined one.
-  const record = { step: 'accepted', publicKey, reference } as const;
+  const record = { step: 'accepted', publicKey, reference, startedOver } as const;
   records.save(record);
   return record;
 }
 
 async function complete(
   { host, records }: EnrolmentSetup,
-  { publicKey, reference }: EnrolmentRecordAt<'accepted'>,
+  { publicKey, reference, startedOver }: EnrolmentRecordAt<'accepted'>,
 ): Promise<NativeWalletInterface> {
-  return saveJoined(records, publicKey, await host.completeEnrollment(toBuffer(reference)));
+  return saveJoined(records, publicKey, await host.completeEnrollment(toBuffer(reference)), startedOver);
 }
 
 /** Puts the app of the open wallet on record, so that the next launch loads it. */
@@ -120,9 +128,10 @@ export async function saveJoined(
   records: EnrolmentRecords,
   publicKey: string,
   wallet: NativeWalletInterface,
+  startedOver?: true,
 ): Promise<NativeWalletInterface> {
   try {
-    records.save({ step: 'joined', publicKey, appId: toHex(await wallet.appId()) });
+    records.save({ step: 'joined', publicKey, appId: toHex(await wallet.appId()), startedOver });
   } catch (error) {
     // The caller gets no wallet to close, and an open one would block the retry.
     await wallet.shutdown();

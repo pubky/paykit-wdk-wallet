@@ -164,6 +164,20 @@ describe('after a restore', () => {
     await addresses.skipAfterRestore(0);
     expect(await addresses.issue('ben', 'request')).toBe('address-11');
   });
+
+  it('looks for the used ones on the chain when nobody has a record', async () => {
+    used = new Set(['address-30']);
+    await addresses.skipAfterRestore(0);
+    expect(await addresses.issue('ben', 'request')).toBe('address-41');
+  });
+
+  it('fails when the chain cannot be asked then, and can be tried again', async () => {
+    used = new Set(['address-30']);
+    jest.spyOn(source, 'hasTransactions').mockRejectedValueOnce(new Error('offline'));
+    await expect(addresses.skipAfterRestore(0)).rejects.toThrow('offline');
+    await addresses.skipAfterRestore(0);
+    expect(await addresses.issue('ben', 'request')).toBe('address-41');
+  });
 });
 
 it('tells the highest index that was given out', async () => {

@@ -4,7 +4,7 @@
 // The backup holds the app's signing key, so nothing of it goes to a log.
 import type { NativeWalletInterface, WalletHomeserver } from '@synonymdev/react-native-paykit';
 
-import { withIdentitySecret } from '../../pubky/identity';
+import { withIdentitySecret, type PubkyIdentity } from '../../pubky/identity';
 import { createSerialQueue } from '../../serialQueue';
 import { readAppRows } from '../backup/appRows';
 import { replaceBackupFile } from '../backup/backupFile';
@@ -13,8 +13,10 @@ import { sealBackup } from '../backup/sealedFile';
 import type { IssuedAddresses } from '../method/issuedAddresses';
 import type { SqlDatabase } from '../store';
 import { toHex } from './bytes';
-import { codeOf, logPaykitError } from './paykitErrors';
-import type { loadSignerId } from './signerIdStorage';
+import type { EnrolmentRecords } from './enrolmentRecord';
+import { codeOf, logPaykitError, PaykitError } from './paykitErrors';
+import { fetchBackup } from './restore';
+import type { loadSigner } from './signerIdStorage';
 
 /** Changes often come together, and one backup is enough for them. */
 const GATHER_MS = 3_000;
@@ -23,21 +25,30 @@ const GATHER_MS = 3_000;
 const FIRST_RETRY_PAUSE_MS = 10_000;
 const LONGEST_RETRY_PAUSE_MS = 5 * 60_000;
 
+export type BackupFailure =
+  /** The backup on the homeserver is of another app, or does not open. It stays as it is. */
+  | 'other-app'
+  /** Another copy of this app took over, so this one makes no backups. */
+  | 'paused'
+  /** Any other reason. It can work later. */
+  | 'failed';
+
 export type BackupStatus = {
   /** Undefined before the first one. */
   lastBackupAtMs?: number;
-  /** Whether the last try failed. */
-  failing: boolean;
+  /** Why the last try failed, if it did. */
+  failing: false | Exclude<BackupFailure, 'paused'>;
 };
 
 export type BackupKeeperOptions = {
   wallet: Pick<NativeWalletInterface, 'appId' | 'backup'>;
   database: SqlDatabase;
-  homeserver: Pick<WalletHomeserver, 'put'>;
+  homeserver: Pick<WalletHomeserver, 'get' | 'put'>;
+  records: Pick<EnrolmentRecords, 'load' | 'save'>;
   addresses: Pick<IssuedAddresses, 'highest'>;
   /** Bare z-base-32. */
   publicKey: string;
-  loadSignerId: typeof loadSignerId;
+  loadSigner: typeof loadSigner;
   readPhrase: () => Promise<string>;
   /** Runs when the status changes, with only the fields that are new. */
   onStatus: (status: BackupStatus) => void;
@@ -48,9 +59,11 @@ export class BackupKeeper {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private retryPauseMs = FIRST_RETRY_PAUSE_MS;
   private feedPosition: string | undefined;
+  /** Counts the changes that only Paykit may know of. */
+  private changes = 0;
   /** What the last backup was made of. */
   private backedUp: string | undefined;
-  private failing = false;
+  private failing: BackupStatus['failing'] = false;
   private stopped = false;
 
   constructor(private readonly options: BackupKeeperOptions) {}
@@ -64,12 +77,18 @@ export class BackupKeeper {
     if (this.timer === undefined) this.startTimer(GATHER_MS);
   }
 
+  /** As `soon`, for a change that the app's rows need not show, such as a rejected request. */
+  changed(): void {
+    this.changes += 1;
+    this.soon();
+  }
+
   /** Makes the backup that is due at once, because timers stop in the background. */
   enterBackground(): void {
     if (this.timer !== undefined) void this.run();
   }
 
-  /** Makes a backup now, also when nothing seems to have changed. Throws if it fails. */
+  /** Makes a backup now, also when nothing seems to have changed. If it throws, `backupFailureFrom` says why. */
   now(): Promise<void> {
     return this.inTurn(async () => {
       this.backedUp = undefined;
@@ -96,9 +115,11 @@ export class BackupKeeper {
       this.retryPauseMs = FIRST_RETRY_PAUSE_MS;
       if (this.failing) this.report({ failing: false });
     } catch (error) {
-      if (this.stopped) return;
+      const failing = backupFailureFrom(error);
+      // The newest backup is then the other copy's.
+      if (this.stopped || failing === 'paused') return;
       logPaykitError(error);
-      if (!this.failing) this.report({ failing: true });
+      if (this.failing !== failing) this.report({ failing });
       this.startTimer(this.retryPauseMs);
       this.retryPauseMs = Math.min(this.retryPauseMs * 2, LONGEST_RETRY_PAUSE_MS);
     }
@@ -106,43 +127,48 @@ export class BackupKeeper {
 
   private async backUp(): Promise<void> {
     if (this.stopped) return;
-    const { wallet, homeserver, publicKey } = this.options;
+    const { wallet, homeserver, records, publicKey } = this.options;
     // Read before Paykit's backup, so that the next run sees what changes from here on.
-    const state = JSON.stringify([this.feedPosition, await this.readApp()]);
+    const state = JSON.stringify([this.changes, this.feedPosition, await this.readApp()]);
     if (state === this.backedUp) return;
 
-    let paykitBackup: ArrayBuffer;
-    try {
-      paykitBackup = await wallet.backup();
-    } catch (error) {
-      // Another copy of this app took over, so the newest backup is its own.
-      if (codeOf(error) === 'paused') return;
-      throw error;
-    }
+    const paykitBackup = await wallet.backup();
     const appId = toHex(await wallet.appId());
     // After Paykit's backup, so that it knows no payment that is missing here.
     const app = await this.readApp();
-    const file = await this.seal(writeBackup({ appId, paykitBackup, ...app }));
+    const text = writeBackup({ appId, paykitBackup, ...app });
+    const record = records.load(publicKey);
+    const file = await this.withIdentity(async (identity) => {
+      if (!record?.startedOver) await this.requireNoOtherApp(identity, appId);
+      return sealBackup(identity.secret, publicKey, text);
+    });
     if (this.stopped) return;
     await replaceBackupFile(homeserver, publicKey, file);
+    if (record?.startedOver && !this.stopped) records.save({ ...record, startedOver: undefined });
     this.backedUp = state;
     this.report({ failing: false, lastBackupAtMs: Date.now() });
   }
 
   /** The app's own part. The rows come last, and in one go. */
   private async readApp() {
-    const { database, addresses, publicKey, loadSignerId } = this.options;
-    const signerId = await loadSignerId(publicKey);
+    const { database, addresses, publicKey, loadSigner } = this.options;
+    const signer = await loadSigner(publicKey);
     const highestIssuedAddress = await addresses.highest();
-    return { signerId, highestIssuedAddress, rows: readAppRows(database) };
+    return { signer, highestIssuedAddress, rows: readAppRows(database) };
   }
 
-  private seal(text: string): Promise<Uint8Array> {
+  /** One app never replaces the backup of another one: what only that one knows would be lost. */
+  private async requireNoOtherApp(identity: PubkyIdentity, appId: string): Promise<void> {
+    const existing = await fetchBackup(this.options.homeserver, identity);
+    if (existing && existing.appId !== appId) throw new PaykitError('backup-unusable');
+  }
+
+  private withIdentity(action: (identity: PubkyIdentity) => Promise<Uint8Array>): Promise<Uint8Array> {
     const { readPhrase, publicKey } = this.options;
     return withIdentitySecret(readPhrase, async (identity) => {
       // With another phrase's key, nobody could open it.
       if (identity.publicKey !== publicKey) throw new Error('The recovery phrase has changed');
-      return sealBackup(identity.secret, publicKey, text);
+      return action(identity);
     });
   }
 
@@ -150,4 +176,10 @@ export class BackupKeeper {
     this.failing = status.failing;
     if (!this.stopped) this.options.onStatus(status);
   }
+}
+
+/** Why `now` threw. */
+export function backupFailureFrom(error: unknown): BackupFailure {
+  if (codeOf(error) === 'paused') return 'paused';
+  return error instanceof PaykitError && error.failure === 'backup-unusable' ? 'other-app' : 'failed';
 }

@@ -317,7 +317,9 @@ most 5 payments, because each check can take 10 seconds.
 - **Unclear is not failed.** An answer that does not rule out a payment shows as
   "on its way" or "unsure", and the loop finds out. For a request that may be
   paid and that nobody can look up, such as one from before a restore, the user
-  can say "I paid this" or "I did not pay this" (`resolveDoubt`).
+  can say "I paid this" or "I did not pay this" (`resolveDoubt`). After the second
+  answer the payment counts as failed everywhere, unless its transaction runs after
+  all. Before 24 hours are over, the app does not take that answer.
 
 The screen shows "Paid" as soon as the payment journal says so. Paykit's own
 answer also waits until its record is written. Only requests and Private Payment
@@ -342,8 +344,8 @@ own, `inSessionQueue`.
 
 1. **Account.** Sign up with an invite code, or sign in. The person chooses
    which; a failed sign-in never turns into a sign-up.
-2. **Restore.** Without an enrolment on record, `restore.ts` looks for a backup
-   and brings that app back. Only a sure "there is none" goes on to step 3
+2. **Restore.** Without a finished enrolment on record, `restore.ts` looks for a
+   backup and brings that app back. Only a sure "there is none" goes on to step 3
    ([why](PAYKIT-NOTES.md#the-order)). If the homeserver cannot say, the set-up
    stops with "try again".
 3. **Enrolment.** `enrol.ts` adds this app to the identity as a new one. The app
@@ -356,7 +358,9 @@ flag is saved after step 1, so a launch finishes an interrupted step 2 or 3
 without asking for the code again.
 
 A backup that does not open, or that Paykit refuses for good, stops the set-up
-too. **Start over** then sets up a new app, after a confirmation.
+too. **Start over** then sets up a new app, after a confirmation. The enrolment
+record keeps that choice until the first backup of the new app has replaced the
+old one.
 
 ### While it runs
 
@@ -420,14 +424,15 @@ file is made. In this app:
 - **When.** `BackupKeeper` waits 3 seconds to gather changes, then makes one
   backup. It is asked after each whole read, when a quiet wait ends and something
   has changed, when a payment moves on or the signer ID changes, and after
-  everything that the user does with contacts. It does nothing when the feed
-  position and the app's rows are as in the last backup. A failed one is tried
-  again after 10 seconds, then after pauses that double up to 5 minutes. When the
+  everything that the user does with contacts. It does nothing when the user did
+  nothing, and the feed position and the app's rows are as in the last backup. It
+  never replaces [another app's backup](../src/paykit/backup/README.md#rules). A
+  failed one is tried again after 10 seconds, then after pauses that double up to 5 minutes. When the
   app goes to the background, one that is due is made at once. Nothing waits for a
   backup, except a sign-out and a replacement of the wallet.
 - **Restoring.** The order is: open the file, write the rows, skip addresses, save
-  the signer ID, restore Paykit, and put the app on record. After a crash in
-  between, the next launch does it all again. The notes say [why in this
+  the signer ID if it is newer, restore Paykit, and put the app on record. After a
+  crash in between, the next launch does it all again. The notes say [why in this
   order](PAYKIT-NOTES.md#the-order).
 - **Use this phone.** A phone that another one took over from shows this button.
   It restores the newest backup over its own state, and the other phone pauses.
@@ -440,8 +445,9 @@ file is made. In this app:
   homeserver session, and deletes the session and the database. The signer ID
   stays. Signing in again brings the same app back from the backup. If the
   backup fails or takes more than 15 seconds, or if no wallet is open to make it,
-  nothing happens, and the user can choose **Sign out anyway**. A paused phone
-  needs no backup, because the other one has the newest state. The app stays
+  nothing happens, and the user can choose **Sign out anyway**. The question
+  says what would be lost: a paused phone, or one whose backup belongs to another
+  app, can save nothing. The app stays
   listed in the identity, and contacts keep the lists that they have. If the app
   ends in the middle, the next launch does not connect. It deletes the session,
   and the next set-up uses or replaces the database.
@@ -528,7 +534,7 @@ Scanned content is never logged. The URI rules live in
 | Pubky secret | Not stored | Derived from the recovery phrase when needed. |
 | Pubky session | Keychain or Keystore, `pubky-session` | Its grant secret gives full access to the user's homeserver. Treat it like a password. |
 | Paykit's database key | Keychain or Keystore, `paykit-wallet-database-key` | 32 random bytes, with the public key that the database belongs to. |
-| Signer ID | Keychain or Keystore, `paykit-signer-id`, and in the backup | Not secret. Lets a reinstalled or restored app sign again without taking the role from another device. |
+| Signer ID | Keychain or Keystore, `paykit-signer-id`, and in the backup | Not secret. Saved with the time since when. Lets a reinstalled or restored app sign again without taking the role from another device. |
 | Paykit's state | SQLCipher database, `SQLite/paykit-wallet.db` | |
 | Paykit's payments, with their signed transactions, and who got which Bitcoin address | The same database, two tables of their own | Never deleted one by one. A signed transaction can be sent by anyone who has it. |
 | Contacts, sent requests (orders), credits and payments to contacts | The same database, tables `contacts`, `orders`, `credits` and `payments` | Private: who the person knows, and what they paid. A sign-out deletes them from the phone. They stay in the backup. |

@@ -7,8 +7,9 @@ import { identityToPubky } from '../../homeserver/z32';
 import { openNodeDatabase } from '../../store/__tests__/nodeDatabase';
 import { copyToBuffer } from '../../store/copyToBuffer';
 import { toHex } from '../bytes';
-import { EnrolmentRecords } from '../enrolmentRecord';
+import { EnrolmentRecords, type AuthValues, type EnrolmentRecord } from '../enrolmentRecord';
 import { restoreApp, takeAppBack } from '../restore';
+import type { SavedSigner } from '../signerIdStorage';
 import { bytes32 } from './fakeWallet';
 
 jest.mock('expo-crypto', () => ({
@@ -18,18 +19,22 @@ jest.mock('react-native-nitro-modules', () => ({}));
 
 const ANA = { publicKey: identityToPubky(bytes32(1)), secret: new Uint8Array(32).fill(5) };
 const APP_ID = '0a'.repeat(16);
-const BACKUP_SIGNER = '0b'.repeat(16);
-const LOCAL_SIGNER = '0c'.repeat(16);
+const BACKUP_SIGNER = { id: '0b'.repeat(16), sinceMs: 2_000 };
+const OLDER_SIGNER = { id: '0c'.repeat(16), sinceMs: 1_999 };
+const NEWER_SIGNER = { id: '0c'.repeat(16), sinceMs: 2_001 };
 
 const NO_ROWS: AppRows = { contacts: [], orders: [], credits: [], payments: [], payment_attempts: [], issued_addresses: [] };
 const ROWS: AppRows = { ...NO_ROWS, contacts: [{ pubky: 'ben', name: 'Ben', linked: 1 }] };
 
+type Options = { signer?: SavedSigner; joined?: string; record?: EnrolmentRecord; backup?: Partial<Backup> | null };
+
 /** A phone, and what it does in order. `steps.failAt` ends the app right after that step. */
-function setUp({ signerId, joined, backup = {} }: { signerId?: string; joined?: string; backup?: Partial<Backup> | null } = {}) {
+function setUp({ signer, joined, record, backup = {} }: Options = {}) {
   const database = openNodeDatabase(':memory:');
   const records = new EnrolmentRecords(database);
   if (joined) records.save({ step: 'joined', publicKey: ANA.publicKey, appId: joined });
-  const phone = { signerId, failAt: '', steps: [] as string[], shutdowns: 0 };
+  if (record) records.save(record);
+  const phone = { signer, failAt: '', steps: [] as string[], shutdowns: 0 };
   const step = (name: string) => {
     phone.steps.push(name);
     if (phone.failAt === name) throw new Error('crash');
@@ -42,7 +47,7 @@ function setUp({ signerId, joined, backup = {} }: { signerId?: string; joined?: 
 
   const text = writeBackup({
     appId: APP_ID,
-    signerId: BACKUP_SIGNER,
+    signer: BACKUP_SIGNER,
     paykitBackup: new Uint8Array([123, 125]).buffer,
     highestIssuedAddress: 7,
     rows: ROWS,
@@ -60,9 +65,10 @@ function setUp({ signerId, joined, backup = {} }: { signerId?: string; joined?: 
     database,
     onRestoring: () => step('say so'),
     addresses: { skipAfterRestore: jest.fn(async (highest: number) => step(`skip after ${highest}`)) },
-    saveSignerId: async (_publicKey: string, id: string) => {
+    loadSigner: async () => phone.signer,
+    saveSignerId: async (_publicKey: string, id: string, sinceMs = Date.now()) => {
       step('save signer ID');
-      phone.signerId = id;
+      phone.signer = { id, sinceMs };
     },
   };
   return { setup, phone, database, records, restore };
@@ -80,7 +86,7 @@ describe('restoreApp', () => {
     expect(toHex(await wallet!.appId())).toBe(APP_ID);
     expect(phone.steps).toEqual(STEPS);
     expect(restore.mock.calls[0]![1]).toEqual(new Uint8Array([123, 125]).buffer);
-    expect(phone.signerId).toBe(BACKUP_SIGNER);
+    expect(phone.signer).toEqual(BACKUP_SIGNER);
     expect(records.load(ANA.publicKey)).toEqual({ step: 'joined', publicKey: ANA.publicKey, appId: APP_ID });
   });
 
@@ -99,25 +105,58 @@ describe('restoreApp', () => {
   });
 
   it('replaces an older signer ID on this phone', async () => {
-    const { setup, phone } = setUp({ signerId: LOCAL_SIGNER });
+    const { setup, phone } = setUp({ signer: OLDER_SIGNER });
     await restoreApp(setup, ANA);
-    expect(phone.signerId).toBe(BACKUP_SIGNER);
+    expect(phone.signer).toEqual(BACKUP_SIGNER);
+  });
+
+  it('keeps a newer signer ID on this phone', async () => {
+    const { setup, phone } = setUp({ signer: NEWER_SIGNER });
+    await restoreApp(setup, ANA);
+    expect(phone.signer).toEqual(NEWER_SIGNER);
   });
 
   it('keeps the signer ID of this phone when the backup has none', async () => {
-    const { setup, phone } = setUp({ signerId: LOCAL_SIGNER, backup: { signerId: undefined } });
+    const { setup, phone } = setUp({ signer: OLDER_SIGNER, backup: { signer: undefined } });
     await restoreApp(setup, ANA);
-    expect(phone.signerId).toBe(LOCAL_SIGNER);
+    expect(phone.signer).toEqual(OLDER_SIGNER);
     expect(phone.steps).not.toContain('save signer ID');
   });
 
-  it('does nothing without a backup, and does not look for one when an enrolment is on record', async () => {
-    const without = setUp({ backup: null });
-    expect(await restoreApp(without.setup, ANA)).toBeUndefined();
-    const joined = setUp({ joined: APP_ID });
-    expect(await restoreApp(joined.setup, ANA)).toBeUndefined();
-    expect(joined.setup.homeserver.get).not.toHaveBeenCalled();
-    expect([...without.phone.steps, ...joined.phone.steps]).toEqual([]);
+  it('does nothing without a backup', async () => {
+    const { setup, phone } = setUp({ backup: null });
+    expect(await restoreApp(setup, ANA)).toBeUndefined();
+    expect(phone.steps).toEqual([]);
+  });
+
+  const { publicKey } = ANA;
+  const PREPARED = { step: 'prepared', publicKey, reference: '01', auth: {} as AuthValues } as const;
+
+  it.each<EnrolmentRecord>([
+    { step: 'accepted', publicKey, reference: '01' },
+    { step: 'joined', publicKey, appId: APP_ID },
+    { step: 'started', publicKey, reference: '01', startedOver: true },
+    { ...PREPARED, startedOver: true },
+  ])('does not look for a backup with this on record: %j', async (record) => {
+    const { setup, phone } = setUp({ record });
+    expect(await restoreApp(setup, ANA)).toBeUndefined();
+    expect(setup.homeserver.get).not.toHaveBeenCalled();
+    expect(phone.steps).toEqual([]);
+  });
+
+  it.each<EnrolmentRecord>([{ step: 'started', publicKey, reference: '01' }, PREPARED])(
+    'takes the backup that another phone made over an unfinished enrolment: %j',
+    async (record) => {
+      const { setup, records } = setUp({ record });
+      expect(await restoreApp(setup, ANA)).toBeDefined();
+      expect(records.load(publicKey)).toEqual({ step: 'joined', publicKey, appId: APP_ID });
+    },
+  );
+
+  it('goes on with an unfinished enrolment when there is no backup', async () => {
+    const { setup, records } = setUp({ record: PREPARED, backup: null });
+    expect(await restoreApp(setup, ANA)).toBeUndefined();
+    expect(records.load(publicKey)).toEqual(PREPARED);
   });
 
   it('refuses a file that does not open, and changes nothing', async () => {
@@ -136,12 +175,18 @@ describe('restoreApp', () => {
 
 describe('takeAppBack', () => {
   it('merges the rows, skips addresses and takes the newer signer ID', async () => {
-    const { setup, phone, database } = setUp({ joined: APP_ID, signerId: LOCAL_SIGNER });
+    const { setup, phone, database } = setUp({ joined: APP_ID, signer: OLDER_SIGNER });
     writeAppRows(database, { ...NO_ROWS, contacts: [{ pubky: 'cleo', name: 'Cleo', linked: 0 }] });
     await takeAppBack(setup, ANA);
     expect(phone.steps).toEqual(STEPS);
-    expect(phone.signerId).toBe(BACKUP_SIGNER);
+    expect(phone.signer).toEqual(BACKUP_SIGNER);
     expect(readAppRows(database).contacts).toEqual(ROWS.contacts);
+  });
+
+  it('keeps a newer signer ID on this phone', async () => {
+    const { setup, phone } = setUp({ joined: APP_ID, signer: NEWER_SIGNER });
+    await takeAppBack(setup, ANA);
+    expect(phone.signer).toEqual(NEWER_SIGNER);
   });
 
   it.each([

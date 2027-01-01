@@ -18,10 +18,11 @@ import { enrol, startNewApp, type EnrolmentSetup } from './enrol';
 import { EnrolmentRecords } from './enrolmentRecord';
 import { HostLoop, type FeedState } from './hostLoop';
 import { failureFrom } from './paykitErrors';
+import { PaymentRecords } from './paymentRecords';
 import { People, type PeopleOptions } from './people';
 import { restoreApp, takeAppBack, type RestoreSetup } from './restore';
 import { resumeAppApprovals, takeOverSigning } from './signer';
-import { loadSignerId, saveSignerId } from './signerIdStorage';
+import { loadSigner, saveSignerId } from './signerIdStorage';
 
 /** The user waits for the backup of a sign-out. */
 const LAST_BACKUP_LIMIT_MS = 15_000;
@@ -71,7 +72,7 @@ export class OpenWallet {
     this.people = new People(wallet, {
       ...peopleOptions,
       resumeSoon: () => this.loop.resumeSoon(),
-      backUpSoon: () => this.backups.soon(),
+      backUpSoon: () => this.backups.changed(),
     });
     this.loop = new HostLoop(wallet, this.people.duties, onFeedState, (feedPosition) => this.backups.soon(feedPosition));
   }
@@ -91,12 +92,15 @@ export class OpenWallet {
         sessionIsCurrent,
         onSessionRejected: options.onSessionRejected,
       });
-      const { method, addresses, journal, ownUsdtAddress } = createPaymentMethod(database);
+      const payments = new PaymentRecords(database);
+      const { method, addresses, journal, ownUsdtAddress } = createPaymentMethod(database, (attemptId) =>
+        payments.isCalledNotPaid(attemptId),
+      );
       const setup: EnrolmentSetup & RestoreSetup = {
         enrollment: new WalletEnrollment(store),
         host: new WalletHost(store, homeserver, method, method.declaration, method.endpoints),
         records: new EnrolmentRecords(database),
-        loadSignerId,
+        loadSigner,
         saveSignerId,
         randomBytes,
         homeserver,
@@ -126,8 +130,9 @@ export class OpenWallet {
         database,
         homeserver,
         addresses,
+        records: setup.records,
         publicKey,
-        loadSignerId,
+        loadSigner,
         readPhrase,
         onStatus: options.onBackupStatus,
       });
@@ -171,7 +176,7 @@ export class OpenWallet {
     this.backups.enterBackground();
   }
 
-  /** Throws when it fails or takes too long. */
+  /** Throws when it fails or takes too long. `backupFailureFrom` says why. */
   makeLastBackup(): Promise<void> {
     return withTimeLimit(LAST_BACKUP_LIMIT_MS, () => this.backups.now());
   }

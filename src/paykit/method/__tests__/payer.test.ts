@@ -177,6 +177,28 @@ describe('pay', () => {
     expect(journal.find('1')?.state).toBe('paid');
   });
 
+  describe('after the user called an earlier payment not paid', () => {
+    beforeEach(async () => {
+      await leaveSigned('1');
+      payer = new Payer(new AttemptJournal(database, (attemptId) => attemptId === '1'), [rail]);
+    });
+    /** To the address of the first one, as for the same request. */
+    const payAgain = () => resultOf(payer.pay('2', () => ({ ...paymentFor('2'), address: 'address-1' })));
+
+    it('pays again', async () => {
+      rail.network = async ({ id }) => (id === 'tx-2' ? PAID : WAITING);
+      expect(await payAgain()).toBe('Paid');
+      expect(journal.stateOf('1')).toBe('signed');
+    });
+
+    it('does not pay again when the network shows that it was paid', async () => {
+      rail.network = async () => PAID;
+      expect(await payAgain()).toBe('NotSubmitted');
+      expect(rail.countOf('sign 2')).toBe(0);
+      expect(journal.stateOf('1')).toBe('paid');
+    });
+  });
+
   it('pays while an earlier payment is open when the rail allows it', async () => {
     rail = new FakeRail('usdt-test');
     payer = new Payer(journal, [rail]);

@@ -106,7 +106,7 @@ Tabs
     test funds        "Get test USD₮", faucets, your Ethereum address
     pubky             "Set up Pubky"; then your pubky, its connection, "Backed up
                       2m ago", and "Sign out of Pubky" after a confirmation
-                      (a second one if the last backup failed)
+                      (a second one if there is no last backup)
                       "Use this phone" when another copy of the wallet took over
                       "Start over" when the backup cannot be restored
     recovery phrase   shown after a confirmation
