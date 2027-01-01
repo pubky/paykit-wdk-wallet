@@ -25,15 +25,14 @@ import { Alert, Pressable, StyleSheet, View } from 'react-native';
 import { demoPrefill } from '../../config/demo';
 import type { OnboardingScreenProps } from '../../navigation/types';
 import { Button, Divider, Input, Screen, Text, space, useScreenCaptureBlock } from '../../ui';
-import { normalizeMnemonic, useWalletLifecycle } from '../../wallet';
+import { normalizeMnemonic, recoveryPhraseProblem, useWalletLifecycle } from '../../wallet';
 import { RecoveryPhraseSection } from '../you/RecoveryPhraseSection';
 
 /** "7 of 12 words", or a hint when the words do not form a phrase. */
-function phraseHint(text: string, valid: boolean): string | undefined {
+function phraseHint(text: string): string | undefined {
   const count = normalizeMnemonic(text).split(' ').filter(Boolean).length;
   if (count === 0) return undefined;
-  if (valid) return `${count} words. Looks right.`;
-  if (count === 12 || count === 24) return 'These words do not form a valid phrase. Check the spelling and the order.';
+  if (count === 12 || count === 24) return recoveryPhraseProblem(text) ?? `${count} words. Looks right.`;
   return `${count} of ${count > 12 ? 24 : 12} words`;
 }
 
@@ -149,7 +148,7 @@ export function CreateOrRestoreScreen({ navigation }: OnboardingScreenProps<'Cre
             secret
             error={error}
             hint={
-              [phraseHint(typedPhrase, wallet.isValidMnemonic(typedPhrase)), clipboardCleared ? 'Removed from the clipboard.' : undefined]
+              [phraseHint(typedPhrase), clipboardCleared ? 'Removed from the clipboard.' : undefined]
                 .filter(Boolean)
                 .join(' ') || undefined
             }
@@ -174,7 +173,7 @@ export function CreateOrRestoreScreen({ navigation }: OnboardingScreenProps<'Cre
           variant="secondary"
           onPress={onRestore}
           loading={busy === 'restore'}
-          disabled={busy !== null || !wallet.isValidMnemonic(phrase)}
+          disabled={busy !== null || recoveryPhraseProblem(phrase) !== undefined}
           testID="restore-wallet"
         />
       </View>

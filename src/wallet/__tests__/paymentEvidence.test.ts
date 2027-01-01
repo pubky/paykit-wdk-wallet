@@ -57,6 +57,13 @@ describe('evmTransactionFrom', () => {
     });
   });
 
+  it('reads the fee paid, for a reverted transaction too', () => {
+    const mined = { finality: 'confirmed', confirmations: 1, receipt: { logs: [] } };
+    expect(evmTransactionFrom({ ...mined, success: true, fee: '129966' })).toMatchObject({ state: 'succeeded', fee: 129_966n });
+    expect(evmTransactionFrom({ ...mined, success: false, fee: '129966' })).toMatchObject({ state: 'failed', fee: 129_966n });
+    expect(evmTransactionFrom({ ...mined, success: true, fee: 'junk' })).toMatchObject({ state: 'succeeded', fee: undefined });
+  });
+
   it('reads the block hash, to look the block time up by', () => {
     const blockHash = `0x${'AB'.repeat(32)}`;
     const mined = (overrides: object) => ({ finality: 'confirmed', success: true, confirmations: 1, ...overrides });

@@ -74,7 +74,7 @@ export function formatFee(fee: bigint, asset: AssetId): string {
   return text;
 }
 
-/** The label for a sent transaction's fee: a maximum is never shown as the fee paid. */
+/** The label for a quoted or sent transaction's fee: a maximum is never shown as the fee paid. */
 export function sentFeeLabel(feeIsMaximum: boolean | undefined): string {
   return feeIsMaximum ? 'Maximum network fee' : 'Network fee';
 }

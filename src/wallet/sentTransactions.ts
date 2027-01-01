@@ -26,11 +26,14 @@ export function recordSentTransaction(item: ActivityItem): void {
   for (const listener of listeners) listener();
 }
 
-/** Set the status of a recorded send, once WDK has its receipt. */
-export function markSentTransaction(id: string, status: ActivityItem['status']): void {
+/**
+ * Set the status of a recorded send, once WDK has its receipt. `feePaid`, if
+ * known, replaces the maximum fee recorded when it was sent.
+ */
+export function markSentTransaction(id: string, status: ActivityItem['status'], feePaid?: bigint): void {
   const record = records.find((r) => r.id === id);
   if (!record || record.status === status) return;
-  records = records.map((r) => (r.id === id ? { ...r, status } : r));
+  records = records.map((r) => (r.id === id ? { ...r, status, ...(feePaid !== undefined ? { fee: feePaid, feeIsMaximum: false } : {}) } : r));
   for (const listener of listeners) listener();
 }
 

@@ -20,7 +20,8 @@ export { addressUrl, transactionUrl } from './explorers';
 export { type ActivityItem, type ActivityStatus } from './activity';
 export { DEFAULT_FAUCET_MINT_UNITS } from './faucet';
 
-export { normalizeMnemonic, useWalletLifecycle, type WalletLifecycle, type WalletStatus } from './useWalletLifecycle';
+export { normalizeMnemonic, recoveryPhraseProblem } from './recoveryPhrase';
+export { useWalletLifecycle, type WalletLifecycle, type WalletStatus } from './useWalletLifecycle';
 export { useWalletAddresses, type WalletAddresses } from './useWalletAddresses';
 export { useWalletBalances, type WalletBalances } from './useWalletBalances';
 export { useSend, type FeeQuote, type SendRequest, type SendResult } from './useSend';

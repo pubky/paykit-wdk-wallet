@@ -14,7 +14,7 @@ import { StyleSheet, View } from 'react-native';
 import { BTC_CHAIN } from '../../../config/btcChain';
 import { EVM_CHAIN } from '../../../config/evmChain';
 import { AssetAmount, Button, DetailRow, Divider, KeyText, Text, space } from '../../../ui';
-import { CONFIRMATION_TIME, formatAssetAmount, formatFee, type FeeQuote, type SendProblem } from '../../../wallet';
+import { CONFIRMATION_TIME, formatAssetAmount, formatFee, sentFeeLabel, type FeeQuote, type SendProblem } from '../../../wallet';
 import type { PayableAsset } from '../AssetPicker';
 
 export type SendReviewProps = {
@@ -55,7 +55,7 @@ export function SendReview({ asset, amount, address, quote, problem, sending, ou
         />
         <Divider />
         <DetailRow
-          label="Network fee"
+          label={sentFeeLabel(quote.feeIsMaximum)}
           value={formatFee(quote.fee, quote.feeAsset)}
           hint={
             quote.feeRate !== undefined

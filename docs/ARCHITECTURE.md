@@ -91,7 +91,7 @@ and parses them.
 
 | Hook | What it gives |
 |---|---|
-| `useWalletLifecycle` | Status, create, restore, unlock, and reading the phrase. Restoring deletes the wallet already on the device, so callers must ask first. |
+| `useWalletLifecycle` | Status, create, restore, unlock, and reading the phrase. Restoring checks the phrase's words and checksum (`recoveryPhrase.ts`), then deletes the wallet already on the device, so callers must ask first. |
 | `useWalletAddresses` | Account 0's Bitcoin and Ethereum addresses. |
 | `useWalletBalances` | BTC, USD₮ and ETH, polled every 15 seconds while the app is active. |
 | `useSend` | `quote`, `send` and `maxBtcAmount`. |
@@ -183,8 +183,9 @@ Four rules keep this safe:
 **Fees.** For Bitcoin, `quote` reads the recommended rate from esplora and
 passes it to WDK, and `send` uses the same rate. If that read fails, WDK
 picks a rate and the review shows none. For USD₮ and ETH, WDK returns the
-*most* a sent transaction can cost, so the app labels it as a maximum until
-Blockscout reports the fee paid.
+*most* a transaction can cost, both in the quote and after sending, so the
+app labels it as a maximum. Activity shows the exact fee once WDK returns the
+receipt or Blockscout reports it.
 
 ## Scanning
 

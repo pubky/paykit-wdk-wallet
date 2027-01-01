@@ -44,6 +44,8 @@ export type FeeQuote = {
   /** Base units of `feeAsset`. */
   fee: bigint;
   feeAsset: AssetId;
+  /** True for USD₮ and ETH: estimated gas × fee cap, so the network usually charges less. */
+  feeIsMaximum: boolean;
   /** BTC only: the sats/vB rate the fee was quoted at. Pass it on to send(). */
   feeRate?: bigint;
 };
@@ -53,8 +55,9 @@ export type SendResult = {
   fee?: bigint;
   /**
    * True for USD₮ and ETH: WDK returns the most the signed transaction can
-   * cost (gas limit × fee cap). The network usually charges less, and the
-   * exact fee is known only once an indexer reports the transaction.
+   * cost (gas limit × fee cap). The network usually charges less. The
+   * exact fee is known once the transaction is mined: useActivity reads it
+   * from the receipt, or an indexer reports it.
    */
   feeIsMaximum: boolean;
   /** Undefined where the network has no explorer (the local Arbitrum fork). */
@@ -105,7 +108,7 @@ export function useSend() {
           });
           const fee = parseBaseUnits(String(result?.fee));
           if (fee === undefined) throw new Error('Could not estimate the network fee.');
-          return { fee, feeAsset: 'btc', feeRate };
+          return { fee, feeAsset: 'btc', feeIsMaximum: false, feeRate };
         }
       }
       const result = await accountFor(request.asset).estimateFee({
@@ -115,7 +118,7 @@ export function useSend() {
       });
       const fee = parseBaseUnits(String(result.fee));
       if (!result.success || fee === undefined) throw new Error(result.error ?? 'Could not estimate the network fee.');
-      return { fee, feeAsset: feeAssetFor(request.asset) };
+      return { fee, feeAsset: feeAssetFor(request.asset), feeIsMaximum: ASSETS[request.asset].chain === 'ethereum' };
     },
     [accountFor, btcAccount],
   );

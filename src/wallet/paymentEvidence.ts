@@ -21,6 +21,7 @@
 // For now only useActivity reads it (evmTransactionFrom, sendOutcomeOf);
 // the Paykit payment method will reuse the rest.
 import type { ActivityItem } from './activity';
+import { parseBaseUnits } from './amounts';
 import { isEvmHash32 } from './txid';
 
 /**
@@ -82,10 +83,12 @@ export type EvmTransaction =
   | { state: 'unknown' }
   | { state: 'pending' }
   | { state: 'dropped' }
-  | { state: 'failed'; confirmations: number }
+  | { state: 'failed'; confirmations: number; /** As for 'succeeded': a reverted transaction pays too. */ fee?: bigint }
   | {
       state: 'succeeded';
       confirmations: number;
+      /** The exact network fee paid, in wei, if WDK reported it. */
+      fee?: bigint;
       logs: EvmLog[];
       /** The receipt's `blockHash` (lowercase), to read the block's time by. */
       blockHash?: string;
@@ -103,19 +106,22 @@ export function evmTransactionFrom(result: unknown): EvmTransaction {
     finality?: unknown;
     success?: unknown;
     confirmations?: unknown;
+    fee?: unknown;
     receipt?: { logs?: unknown; status?: unknown; blockHash?: unknown } | null;
   } | null;
   if (!tx || typeof tx !== 'object') return { state: 'unknown' };
   if (tx.finality === 'dropped') return { state: 'dropped' };
   if (tx.finality === 'pending' || !tx.receipt) return { state: 'pending' };
   const confirmations = typeof tx.confirmations === 'number' ? tx.confirmations : 1;
+  const fee = parseBaseUnits(String(tx.fee));
   const success = tx.success === true || tx.receipt.status === 1 || tx.receipt.status === '1';
-  if (!success) return { state: 'failed', confirmations };
+  if (!success) return { state: 'failed', confirmations, fee };
   const logs = Array.isArray(tx.receipt.logs) ? tx.receipt.logs : [];
   const blockHash = tx.receipt.blockHash;
   return {
     state: 'succeeded',
     confirmations,
+    fee,
     blockHash: isEvmHash32(blockHash) ? blockHash.toLowerCase() : undefined,
     logs: logs.map((log: { address?: unknown; topics?: unknown; data?: unknown }) => ({
       address: typeof log?.address === 'string' ? log.address : '',
