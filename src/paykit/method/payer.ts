@@ -13,6 +13,7 @@ import { ASSETS } from '../../wallet/assets';
 import { recordSentTransaction } from '../../wallet/sentTransactions';
 import { inSpendingTurn } from '../../wallet/spendingQueue';
 import type { Attempt, AttemptJournal } from './attemptJournal';
+import { notSubmitted } from './notSubmitted';
 import type { Payment, PaymentRail, SignedTransaction } from './rail';
 import { withTimeLimit } from './timeLimit';
 
@@ -207,8 +208,4 @@ function paid(proof: Record<string, string>, paidAtMs: number | undefined): Meth
 
 function isPending(outcome: MethodOutcome): boolean {
   return MethodOutcome.Pending.instanceOf(outcome);
-}
-
-function notSubmitted(reason: string): MethodError {
-  return new MethodError.NotSubmitted({ reason });
 }

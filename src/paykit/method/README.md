@@ -25,6 +25,7 @@ journal of payments and Paykit's state must be kept or lost together.
 | `rail.ts` | The interface of one way to pay. |
 | `bitcoin/`, `usdt/` | The two rails: addresses, transactions and proofs. |
 | `wdkAccounts.ts` | Every call to WDK. |
+| `notSubmitted.ts` | The error that promises Paykit that nothing was sent. |
 
 To add another way to pay, write a `PaymentRail` and pass it to
 `WdkPaymentMethod`.

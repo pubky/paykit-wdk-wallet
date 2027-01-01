@@ -6,8 +6,6 @@
 // A payment counts as soon as its block is on the chain that the node reports.
 // A reorganization can still take it back; waiting for `finalized` would rule
 // that out, but takes about 15 minutes. That is fine for test money.
-import { MethodError } from '@synonymdev/react-native-paykit';
-
 import { EVM_CHAIN } from '../../../config/evmChain';
 import { EVM_NETWORK } from '../../../config/wdk';
 import { parseUnits } from '../../../wallet/amounts';
@@ -17,6 +15,7 @@ import {
   type Erc20Transfer,
   type EvmLog,
 } from '../../../wallet/paymentEvidence';
+import { notSubmitted } from '../notSubmitted';
 import type { Payment, PaymentRail, Progress, ProofToCheck, SignedTransaction } from '../rail';
 import { withTimeLimit } from '../timeLimit';
 import { addressAt, signEvmContractCall, signPaymentProof } from '../wdkAccounts';
@@ -207,8 +206,4 @@ function isRevert(error: unknown): boolean {
 /** The node has these bytes already. Each kind of node says it in its own words. */
 function isAlreadyKnown(error: unknown): boolean {
   return error instanceof RpcError && /already ?(known|imported)/i.test(error.message);
-}
-
-function notSubmitted(reason: string): MethodError {
-  return new MethodError.NotSubmitted({ reason });
 }

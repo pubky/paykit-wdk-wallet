@@ -30,6 +30,7 @@ import { hasTransactions } from './bitcoin/bitcoinChain';
 import { createBitcoinRail } from './bitcoin/bitcoinRail';
 import { scriptOf } from './bitcoin/script';
 import { IssuedAddresses } from './issuedAddresses';
+import { notSubmitted } from './notSubmitted';
 import { Payer } from './payer';
 import type { Payment, PaymentRail, ProofToCheck } from './rail';
 import { withTimeLimit } from './timeLimit';
@@ -226,8 +227,4 @@ function withMethodErrors<T>(answer: () => T): T {
 /** Any other error may hold an address or an amount, so it goes no further. */
 function methodErrorFrom(error: unknown): MethodError {
   return MethodError.instanceOf(error) ? error : new MethodError.Unknown({ reason: 'the payment method cannot say now' });
-}
-
-function notSubmitted(reason: string): MethodError {
-  return new MethodError.NotSubmitted({ reason });
 }

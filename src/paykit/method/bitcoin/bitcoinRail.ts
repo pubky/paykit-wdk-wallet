@@ -2,11 +2,11 @@
 // network (BTC_CHAIN).
 import { hex } from '@scure/base';
 import { Transaction } from '@scure/btc-signer';
-import { MethodError } from '@synonymdev/react-native-paykit';
 
 import { BTC_CHAIN } from '../../../config/btcChain';
 import { fromPaykitDecimal } from '../../../wallet/amounts';
 import { fetchBtcFeeRate } from '../../../wallet/esplora';
+import { notSubmitted } from '../notSubmitted';
 import type { Payment, PaymentRail, Progress, ProofToCheck, SignedTransaction } from '../rail';
 import { sendBitcoinTransaction, signBitcoinTransaction } from '../wdkAccounts';
 import { isSpentByAnother, isTransactionKnown, timeReceived, type Outpoint } from './bitcoinChain';
@@ -100,8 +100,4 @@ function inputsOf(transaction: Transaction): Outpoint[] {
     if (txid === undefined || index === undefined) throw new Error('The transaction has an input without an outpoint');
     return { txid: hex.encode(txid), vout: index };
   });
-}
-
-function notSubmitted(reason: string): MethodError {
-  return new MethodError.NotSubmitted({ reason });
 }
