@@ -11,9 +11,9 @@ other people for money and pay them.
 > for developers. Keys are stored with simple demo-grade protection. Never
 > put real funds on a phrase from this app.
 
-> **Paying people is new, and not checked on a phone yet.** Contacts, payment
-> requests and payments to people pass their unit tests, which use a stand-in
-> for Paykit. See [Status](#status).
+> **Paying people is new.** Contacts, payment requests and payments to people
+> were checked on an Android emulator, not on iOS or a physical phone. See
+> [Status](#status).
 
 ## Status
 
@@ -34,8 +34,26 @@ Checks of this version, on 1 January 2027:
 | Typecheck, lint and the unit tests | Pass |
 | The test vectors of Paykit's two payment-proof specs (part of the unit tests) | Pass |
 | Two scripted wallets that ask and pay each other (part of the unit tests). This checks the app's code, not Paykit: Paykit's package cannot run in Jest | Pass |
-| Contacts, requests and payments between two phones or simulators | Not run |
-| A build for iOS or Android | Not run |
+| A Release build for Android | Pass |
+| A Debug build for iOS, before the last fixes | Pass |
+| Contacts, requests and payments on iOS, and on a physical phone | Not run |
+
+Two wallets then ran in Release builds on an Android API 36 emulator (arm64),
+one for each Android user, against the staging homeserver and Dispatch. They
+paid on Mutinynet and Sepolia:
+
+| Check on Android | Result |
+|---|---|
+| Add each other by typing the pubky, and from a photo of its code | Pass |
+| Ask for Bitcoin and for USD₮; pay; the payment is credited | Pass |
+| Reject a request; cancel one while the other person has the payment review open | Pass |
+| Pay in USD₮ without a request | Pass |
+| Tap **Pay** twice; stop the app during or just after a payment | Paid once |
+| Lose the network during a payment | Before the payment is signed: not paid, and the app says so. After: "on its way", and settled once online again |
+| Remove a contact, who then cannot pay without a request; add them again | Pass |
+
+Only the unit tests cover the warnings about a payment without a clear end, and
+several apps on one pubky.
 
 The unit tests run on Node with stand-ins for the native modules. They do not
 prove that the native parts work on a phone.
@@ -76,7 +94,7 @@ day: create, unlock and replace a wallet, balances, addresses, Bitcoin activity,
 refused scan inputs, and sends as far as the review screen.
 
 **Not checked on any of these versions:** sending from the Send screen, minting
-test USD₮ in the app, scanning with the camera or from a photo, and running on a physical phone.
+test USD₮ in the app, scanning with the camera, and running on a physical phone.
 An earlier version, on Expo SDK 55 and older WDK packages, moved real
 testnet money in both assets in October 2026. That does not prove that
 these versions do.
