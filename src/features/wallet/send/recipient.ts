@@ -1,13 +1,11 @@
 // Who a send goes to, separate from how the person chose them.
 //
-// The Send screen only needs, per asset, the address to pay and a label to
-// show once it is sent. AddressRecipientField reports a SendRecipient for a
+// The Send screen only needs, per asset, the address to pay.
+// AddressRecipientField reports a SendRecipient for a
 // pasted or typed address, or undefined while the input is not usable.
 import type { AssetId } from '../../../wallet';
 
 export type SendRecipient = {
-  /** What success shows in "To": the address. */
-  label: string;
   /** Where each asset this recipient accepts should be paid; a missing asset cannot be sent. */
   addresses: Partial<Record<AssetId, string>>;
 };
@@ -22,5 +20,5 @@ export type RecipientFieldProps = {
 };
 
 export function addressRecipient(address: string, asset: AssetId): SendRecipient {
-  return { label: address, addresses: { [asset]: address } };
+  return { addresses: { [asset]: address } };
 }

@@ -7,13 +7,13 @@ import { StyleSheet, View } from 'react-native';
 import { BTC_CHAIN } from '../../../config/btcChain';
 import { EVM_CHAIN } from '../../../config/evmChain';
 import { AssetAmount, Button, DetailRow, ExplorerButton, Divider, KeyText, Text, space } from '../../../ui';
-import { formatFee, sentFeeLabel, type SendResult } from '../../../wallet';
+import { feeAssetFor, formatFee, sentFeeLabel, type SendResult } from '../../../wallet';
 import type { PayableAsset } from '../AssetPicker';
 
 export type SendSuccessProps = {
   asset: PayableAsset;
   amount: bigint;
-  toLabel: string;
+  address: string;
   result: SendResult;
   onDone: () => void;
 };
@@ -23,7 +23,7 @@ const PENDING: Record<PayableAsset, string> = {
   usdt: `It shows as pending in Activity until ${EVM_CHAIN.pendingUntil}.`,
 };
 
-export function SendSuccess({ asset, amount, toLabel, result, onDone }: SendSuccessProps) {
+export function SendSuccess({ asset, amount, address, result, onDone }: SendSuccessProps) {
   const { explorerUrl } = result;
   return (
     <View style={styles.root} testID="send-success">
@@ -35,11 +35,11 @@ export function SendSuccess({ asset, amount, toLabel, result, onDone }: SendSucc
         </Text>
       </View>
       <View>
-        <DetailRow label="To" value={<KeyText value={toLabel} full small copyable={false} />} />
+        <DetailRow label="To" value={<KeyText value={address} full small copyable={false} />} />
         {result.fee !== undefined ? (
           <>
             <Divider />
-            <DetailRow label={sentFeeLabel(result.feeIsMaximum)} value={formatFee(result.fee, asset === 'btc' ? 'btc' : 'eth')} />
+            <DetailRow label={sentFeeLabel(result.feeIsMaximum)} value={formatFee(result.fee, feeAssetFor(asset))} />
           </>
         ) : null}
         <Divider />

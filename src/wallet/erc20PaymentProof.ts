@@ -27,7 +27,7 @@
 // It is checked against the spec's own test vectors and against ethers in
 // src/wallet/__tests__/erc20PaymentProof.test.ts. Pure: no native imports.
 //
-// Unused for now; PR 3 reuses it, and must put `signTypedData` back in
+// Unused for now; the Paykit payment method will reuse it, and must put `signTypedData` back in
 // wdk.config.js together with the guard.
 import { keccak_256 } from '@noble/hashes/sha3';
 import { Signature } from '@noble/secp256k1';
@@ -201,6 +201,3 @@ export function erc20PaymentSigner(typedData: Erc20PaymentTypedData, signature: 
     return undefined;
   }
 }
-
-/** keccak256("Transfer(address,address,uint256)"): topic 0 of every ERC-20 Transfer log. */
-export const ERC20_TRANSFER_TOPIC = bytesToHex(keccak(utf8('Transfer(address,address,uint256)')));

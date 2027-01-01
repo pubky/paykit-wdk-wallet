@@ -12,7 +12,7 @@ import { StyleSheet, View } from 'react-native';
 
 import type { RootScreenProps } from '../../navigation/types';
 import { AssetAmount, Chip, DetailRow, ExplorerButton, Divider, EmptyState, KeyText, PushedScreen, Text, formatDateTime, relativeTime, space } from '../../ui';
-import { fetchBtcTransactionStatus, formatFee, sentFeeLabel, transactionUrl, useActivity, type ActivityItem } from '../../wallet';
+import { feeAssetFor, fetchBtcTransactionStatus, formatFee, sentFeeLabel, transactionUrl, useActivity, type ActivityItem } from '../../wallet';
 import { activityStatusWords, activityTitle, faucetMintSource, networkName } from './activity/activityText';
 
 /** Block time for a confirmed BTC item (WDK only reports the height). */
@@ -52,7 +52,7 @@ export function ActivityDetailScreen({ navigation, route }: RootScreenProps<'Act
 
   const time = item.timestamp ?? blockTime;
   const counterpartyLabel = item.direction === 'in' ? 'From' : 'To';
-  const feeAsset = item.chain === 'bitcoin' ? 'btc' : 'eth';
+  const feeAsset = feeAssetFor(item.asset);
   // None on the local Arbitrum fork: it has no explorer.
   const explorerUrl = transactionUrl(item.chain, item.hash);
   const faucetSource = faucetMintSource(item);

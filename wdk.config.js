@@ -42,7 +42,7 @@ module.exports = {
         'getTransaction',
         // 'signTypedData' is left out on purpose: nothing calls it now, and
         // an EIP-712 signature can authorize spending off chain (an ERC-20
-        // permit, for one). PR 3 must restore it together with its guard:
+        // permit, for one). Payment proofs must restore it together with its guard:
         // every call behind isErc20PaymentTypedData
         // (src/wallet/erc20PaymentProof.ts).
       ],

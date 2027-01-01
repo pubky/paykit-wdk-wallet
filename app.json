@@ -40,9 +40,6 @@
             "buildArchs": [
               "arm64-v8a"
             ]
-          },
-          "ios": {
-            "deploymentTarget": "16.4"
           }
         }
       ],

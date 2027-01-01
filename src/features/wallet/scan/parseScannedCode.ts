@@ -26,6 +26,7 @@ import {
   isPayableBtcAddress,
   isEvmAddress,
   isKnownContract,
+  isPubkyKey,
   parseQueryParams,
   payeeOfEthereumUri,
 } from '../../../wallet/addressFormat';
@@ -45,18 +46,12 @@ function unsupported(message = NOT_SUPPORTED): ScannedCode {
   return { kind: 'unsupported', message };
 }
 
-/** A Pubky key, with or without the "pubky" or "pk:" prefix. */
-function isPubky(text: string): boolean {
-  const check = checkRecipientAddress(text.replace(/^pk:/i, ''), 'bitcoin');
-  return !check.ok && check.reason === 'pubky';
-}
-
 /** A paykitwdk://send link: `to` must be one of our addresses. */
 function parseSendLink(query: string): ScannedCode {
   const params = parseQueryParams(query);
   const to = params.get('to')?.trim() ?? '';
   const asset = params.get('asset');
-  if (isPubky(to)) return unsupported(PERSON_NOT_SUPPORTED);
+  if (isPubkyKey(to)) return unsupported(PERSON_NOT_SUPPORTED);
   if (isPayableBtcAddress(to)) return asset === 'usdt' ? unsupported('That link asks for USD₮ but holds a Bitcoin address.') : { kind: 'pay', to, asset: 'btc' };
   if (isEvmAddress(to) && isKnownContract(to)) return unsupported("That link pays a token contract, not someone's wallet.");
   if (isEvmAddress(to)) return asset === 'btc' ? unsupported('That link asks for Bitcoin but holds an Ethereum address.') : { kind: 'pay', to, asset: 'usdt' };
@@ -84,7 +79,7 @@ export function parseScannedCode(raw: string): ScannedCode {
     return unsupported('That link is not a payment link.');
   }
 
-  if (isPubky(text)) return unsupported(PERSON_NOT_SUPPORTED);
+  if (isPubkyKey(text)) return unsupported(PERSON_NOT_SUPPORTED);
 
   const ethereum = /^ethereum:(.*)$/i.exec(text);
   if (ethereum) return parseEthereumUri(ethereum[1] ?? '');

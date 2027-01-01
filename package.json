@@ -66,7 +66,7 @@
     "@tetherto/wdk-worklet-bundler": "1.0.0-beta.15",
     "@types/jest": "29.5.14",
     "@types/node": "22.7.5",
-    "@types/react": "19.2.2",
+    "@types/react": "19.2.14",
     "eslint": "9.39.4",
     "eslint-config-expo": "56.0.4",
     "ethers": "6.17.0",

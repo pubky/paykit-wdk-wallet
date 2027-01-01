@@ -12,7 +12,7 @@ const ONBOARDING_COMPLETE = 'onboarding-complete-v1';
  * Wallet ready: set once the user finishes onboarding with a wallet on this
  * device. The navigator shows the tabs only after this.
  *
- * It says nothing about a Paykit identity. PR 2, which brings Paykit back,
+ * It says nothing about a Paykit identity. The change that brings Paykit back
  * must use a separate enrolment flag: this one is already set on phones
  * that never enrolled.
  */

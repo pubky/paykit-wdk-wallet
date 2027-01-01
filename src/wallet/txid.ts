@@ -9,7 +9,7 @@
 // may be in either case, a proof's transaction hash is lowercase.
 //
 // Pure: no native imports, unit tested. The proof side (the lowercase
-// checks) is unused for now; PR 3 reuses it.
+// checks) is unused for now; payment proofs will reuse it.
 const TXID = /^[0-9a-f]{64}$/i;
 const LOWERCASE_TXID = /^[0-9a-f]{64}$/;
 const EVM_HASH_32 = /^0x[0-9a-fA-F]{64}$/;

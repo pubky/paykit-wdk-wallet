@@ -113,7 +113,7 @@ export function parseTypedAmount(text: string, asset: AssetId): ParseResult {
 /**
  * Paykit amounts are plain decimal strings without grouping, e.g. "0.00001".
  * Use these at the Paykit boundary (payment requests, receipts). Unused for
- * now; PR 3 reuses them.
+ * now; Paykit requests will reuse them.
  */
 export function toPaykitDecimal(value: bigint, asset: AssetId): string {
   return formatUnits(value, ASSETS[asset].decimals);

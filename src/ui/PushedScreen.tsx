@@ -1,4 +1,4 @@
-// The frame for pushed routes (Person, Request detail, Activity detail): a
+// The frame for pushed routes (Activity detail): a
 // "Back" text button in the header and scrollable content. Modals use
 // <SheetScreen> (./Sheet.tsx), which has "Close" in the same place, so every
 // route leaves the same way.

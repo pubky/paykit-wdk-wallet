@@ -51,7 +51,7 @@ export type EvmFunding =
 
 /**
  * How the payee decides when a USD₮ payment was made, to refuse one from
- * before the request. Nothing reads it until PR 3 brings the payment
+ * before the request. Nothing reads it until Paykit brings the payment
  * proofs back.
  *
  * 'slot-bound': at most one block per 12 s slot, so n confirmations mean
@@ -78,7 +78,7 @@ export type EvmChainProfile = {
   readonly explorer: string | undefined;
   /** Blockscout v2 API base for Activity history; none where no indexer is known. */
   readonly activityApi: string | undefined;
-  /** The Paykit endpoint id for our USD₮ address; unused until PR 2 brings Paykit back. */
+  /** The Paykit endpoint id for our USD₮ address; unused until Paykit is back. */
   readonly endpointId: UsdtEndpointId;
   readonly funding: EvmFunding;
   readonly paymentTime: EvmPaymentTime;

@@ -50,7 +50,7 @@ import { SendReview } from './send/SendReview';
 import { SendSuccess } from './send/SendSuccess';
 
 /** What is being sent, frozen when Review is tapped. */
-type SendDraft = { asset: PayableAsset; recipient: SendRecipient; address: string; amount: bigint };
+type SendDraft = { asset: PayableAsset; address: string; amount: bigint };
 
 type Step =
   | { name: 'compose' }
@@ -121,8 +121,8 @@ export function SendScreen({ navigation, route }: RootScreenProps<'Send'>) {
     });
 
   const onReview = () => {
-    if (!recipient || !address || amount === undefined) return;
-    const draft: SendDraft = { asset, recipient, address, amount };
+    if (!address || amount === undefined) return;
+    const draft: SendDraft = { asset, address, amount };
     Keyboard.dismiss();
     return exclusive('quote', async () => {
       setError(undefined);
@@ -179,7 +179,7 @@ export function SendScreen({ navigation, route }: RootScreenProps<'Send'>) {
         <SendSuccess
           asset={draft.asset}
           amount={draft.amount}
-          toLabel={draft.recipient.label}
+          address={draft.address}
           result={step.result}
           onDone={close}
         />

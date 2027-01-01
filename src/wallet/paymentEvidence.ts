@@ -19,10 +19,15 @@
 // No native imports; unit tested.
 //
 // For now only useActivity reads it (evmTransactionFrom, sendOutcomeOf);
-// PR 3 reuses the rest.
+// the Paykit payment method will reuse the rest.
 import type { ActivityItem } from './activity';
-import { ERC20_TRANSFER_TOPIC } from './erc20PaymentProof';
 import { isEvmHash32 } from './txid';
+
+/**
+ * keccak256("Transfer(address,address,uint256)"): topic 0 of every ERC-20
+ * Transfer log. Written out so that Activity does not load the hashing code.
+ */
+export const ERC20_TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 
 /** What one Bitcoin account received in one transaction. */
 export type BtcReceipt = {

@@ -1,7 +1,7 @@
 // Reading payments back from what WDK returns over its RPC bridge.
 import { SEPOLIA_USDT } from '../../config/chains';
-import { ERC20_TRANSFER_TOPIC } from '../erc20PaymentProof';
 import {
+  ERC20_TRANSFER_TOPIC,
   btcReceiptFromTransfers,
   btcSendStatus,
   erc20TransferFromLog,

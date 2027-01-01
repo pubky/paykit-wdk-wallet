@@ -1,10 +1,8 @@
 // A row of fully round choices where exactly one is selected: one choice
-// from a few options (the asset on Send and Receive, Send's "A person /
-// An address", Receive's mode). The selected choice is Ink filled, like a
+// from a few options (the asset on Send and Receive). The selected choice is Ink filled, like a
 // primary button; the others are Sheet with a Rule outline.
 //
-// Generic over the value type, so `value` stays an AssetId (or a later
-// phase's own union) instead of a string.
+// Generic over the value type, so `value` stays an AssetId instead of a string.
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 

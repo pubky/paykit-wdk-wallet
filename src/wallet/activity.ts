@@ -39,7 +39,7 @@ export type ActivityItem = {
   /** BTC block height (0 while unconfirmed). Used to order BTC items. */
   blockHeight?: number;
   status: ActivityStatus;
-  /** WDK account index that sent or received it. Always 0 for now; PR 3 reuses it. */
+  /** WDK account index that sent or received it. Always 0 for now; payment requests will reuse it. */
   accountIndex: number;
 };
 
