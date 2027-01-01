@@ -19,6 +19,7 @@ import { StyleSheet, View } from 'react-native';
 import { EVM_CHAIN } from '../../config/evmChain';
 import { Button, ExplorerButton, Text, space } from '../../ui';
 import { DEFAULT_FAUCET_MINT_UNITS, formatAssetAmount, sendFailureFor, useUsdtFaucet, useWalletBalances } from '../../wallet';
+import { OpenPaymentNotice } from './SendScreen';
 
 /** "Get 1,000 test USD₮". */
 const MINT_LABEL = `Get ${formatAssetAmount(DEFAULT_FAUCET_MINT_UNITS, 'usdt').replace(/\.00$/, '')} test USD₮`;
@@ -70,6 +71,7 @@ export function GetTestUsdtButton({ compact, faucetBelow }: GetTestUsdtButtonPro
         disabled={!faucet.isReady || noGas || outcomeUnknown}
         testID="get-test-usdt"
       />
+      <OpenPaymentNotice asset="usdt" />
       {noGas && !result ? (
         <Text variant="caption" color="graphite" testID="faucet-needs-gas">
           Minting needs a little {EVM_CHAIN.gasCoin} for gas, and this wallet has none. {faucetBelow ? `Get some from the ${EVM_CHAIN.gasCoin} faucet below.` : 'Get some for your Ethereum address in You > Test funds.'}

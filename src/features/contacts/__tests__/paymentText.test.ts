@@ -1,0 +1,74 @@
+import type { PaymentAsset, PeopleSnapshot } from '../../../paykit/service';
+import {
+  INCOMING_PAYMENT_TEXT,
+  OUTGOING_PAYMENT_TEXT,
+  PAY_ANSWER_TEXT,
+  RECEIVED_REQUEST_TEXT,
+  SENT_REQUEST_TEXT,
+  confirmationText,
+  historyWith,
+} from '../paymentText';
+
+const BEN = '5fpe1iozempar1row5gyyn51y4i1sir7r7eu9krab1x3i5oen1gy';
+const money = { asset: 'usdt' as PaymentAsset, amount: 5_000_000n };
+
+describe('the texts of states and answers', () => {
+  // The compiler checks that no value is missing.
+  it.each(
+    Object.entries({ SENT_REQUEST_TEXT, RECEIVED_REQUEST_TEXT, OUTGOING_PAYMENT_TEXT, INCOMING_PAYMENT_TEXT, PAY_ANSWER_TEXT }),
+  )('gives every value of %s a sentence', (_, texts) => {
+    for (const text of Object.values(texts)) expect(text).toMatch(/^[A-Z].*\.$/);
+  });
+
+  it('never invites to pay again while a payment may still be made', () => {
+    for (const text of [RECEIVED_REQUEST_TEXT.unsure, OUTGOING_PAYMENT_TEXT.unsure, PAY_ANSWER_TEXT.unsure]) {
+      expect(text).toBe('We do not know yet if this was sent. Do not pay again. We keep checking.');
+    }
+    expect(PAY_ANSWER_TEXT['on-its-way']).not.toMatch(/again/);
+    expect(PAY_ANSWER_TEXT['in-progress']).not.toMatch(/again/);
+  });
+});
+
+describe('confirmationText', () => {
+  it('says what the user agrees to', () => {
+    expect(confirmationText({ kind: 'may-be-paid' })).toMatch(/pay twice/);
+    expect(confirmationText({ kind: 'may-be-cancelled' })).toMatch(/may have cancelled/);
+  });
+
+  it('names the amount that was asked for', () => {
+    const asked = { asset: 'usd', amount: '10' };
+    expect(confirmationText({ kind: 'priced-by-rate', asked })).toMatch(/asked for 10 USD\..*exchange rate/);
+    expect(confirmationText({ kind: 'other-amount', asked })).toMatch(/asked for 10 USD\..*instead/);
+  });
+});
+
+describe('historyWith', () => {
+  const request = { ...money, note: '', stopReason: '' };
+  const people: PeopleSnapshot = {
+    contacts: [],
+    sentRequests: [
+      { ...request, id: 'asked', payer: BEN, state: 'waiting', createdAtMs: 1 },
+      { ...request, id: 'asked-other', payer: 'other', state: 'waiting', createdAtMs: 9 },
+    ],
+    receivedRequests: [{ ...request, id: 'received', payee: BEN, state: 'paid', createdAtMs: 3 }],
+    outgoingPayments: [
+      { ...money, id: 'for-request', payee: BEN, requestId: 'received', state: 'paid', createdAtMs: 4 },
+      { ...money, id: 'direct', payee: BEN, requestId: null, state: 'unsure', createdAtMs: 2 },
+    ],
+    incomingPayments: [
+      { ...money, id: 'credited', payer: BEN, state: 'received', receivedAtMs: 5 },
+      { ...money, id: 'confirming', payer: BEN, state: 'confirming', receivedAtMs: null },
+    ],
+  };
+
+  it('lists what one person and I asked and paid, the newest first', () => {
+    expect(historyWith(people, BEN).map(({ id }) => id)).toEqual(['confirming', 'credited', 'received', 'direct', 'asked']);
+  });
+
+  it('marks only requests as having a page', () => {
+    const directions = Object.fromEntries(historyWith(people, BEN).map(({ id, direction }) => [id, direction]));
+    expect(directions).toMatchObject({ asked: 'sent', received: 'received' });
+    expect(directions.direct).toBeUndefined();
+    expect(directions.credited).toBeUndefined();
+  });
+});

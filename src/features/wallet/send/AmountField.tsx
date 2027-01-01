@@ -8,13 +8,22 @@ import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react
 import { Text, colors, fonts, space, typography } from '../../../ui';
 import { ASSETS, formatAssetAmount, type AssetId } from '../../../wallet';
 
+/** Why parseTypedAmount refused the text. */
+export const AMOUNT_ERRORS = {
+  empty: undefined,
+  invalid: 'Enter a number, like 0.0005 or 12.50.',
+  'too-many-decimals': 'That has more decimal places than this asset allows.',
+  ambiguous: 'Is that one or a thousand? Use a point for decimals (1.5) and leave out thousands separators.',
+} as const;
+
 export type AmountFieldProps = {
   asset: AssetId;
   text: string;
   onChangeText: (text: string) => void;
-  /** Spendable balance in base units, if loaded. */
+  /** Spendable balance in base units, if loaded. Shown only with `onMax`. */
   balance?: bigint;
-  onMax: () => void;
+  /** Leave it out when the amount is not paid from this wallet. */
+  onMax?: () => void;
   maxLoading?: boolean;
   /** A parse error or an affordability problem. */
   error?: string;
@@ -43,20 +52,22 @@ export function AmountField({ asset, text, onChangeText, balance, onMax, maxLoad
           {symbol}
         </Text>
       </View>
-      <View style={styles.footer}>
-        <Text variant="caption" color="graphite" style={styles.balance}>
-          {balance === undefined ? 'Loading balance…' : `You have ${formatAssetAmount(balance, asset, { withSymbol: true })}`}
-        </Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Send the maximum" onPress={onMax} disabled={maxLoading} hitSlop={8} testID="send-max">
-          {maxLoading ? (
-            <ActivityIndicator size="small" color={colors.seal} />
-          ) : (
-            <Text variant="bodyStrong" color="seal">
-              Max
-            </Text>
-          )}
-        </Pressable>
-      </View>
+      {onMax ? (
+        <View style={styles.footer}>
+          <Text variant="caption" color="graphite" style={styles.balance}>
+            {balance === undefined ? 'Loading balance…' : `You have ${formatAssetAmount(balance, asset, { withSymbol: true })}`}
+          </Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Send the maximum" onPress={onMax} disabled={maxLoading} hitSlop={8} testID="send-max">
+            {maxLoading ? (
+              <ActivityIndicator size="small" color={colors.seal} />
+            ) : (
+              <Text variant="bodyStrong" color="seal">
+                Max
+              </Text>
+            )}
+          </Pressable>
+        </View>
+      ) : null}
       {error ? (
         <Text variant="caption" color="alert" testID="send-amount-error">
           {error}

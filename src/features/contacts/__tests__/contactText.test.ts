@@ -1,5 +1,5 @@
 import type { PaykitStatus } from '../../../paykit/service';
-import { addContactProblem, linkText, pubkyFrom, pubkyNeededText, removeContactText } from '../contactText';
+import { addContactProblem, linkText, nameOf, pubkyFrom, pubkyNeededText, removeContactText } from '../contactText';
 
 const BEN = '5fpe1iozempar1row5gyyn51y4i1sir7r7eu9krab1x3i5oen1gy';
 
@@ -44,6 +44,13 @@ describe('addContactProblem', () => {
     expect(addContactProblem('not-a-pubky')).toMatch(/not a pubky/);
     expect(addContactProblem('own-pubky')).toMatch(/your own pubky/);
     expect(addContactProblem('already-a-contact')).toMatch(/already in your contacts/);
+  });
+});
+
+describe('nameOf', () => {
+  it('falls back to the short pubky for someone who is not a contact', () => {
+    expect(nameOf([{ pubky: BEN, name: 'Ben', state: 'linked' }], BEN)).toBe('Ben');
+    expect(nameOf([], BEN)).toBe('5fpe1iozem…oen1gy');
   });
 });
 

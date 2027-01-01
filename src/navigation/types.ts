@@ -3,8 +3,8 @@
 // Root stack
 //   Onboarding (stack)  Welcome -> CreateOrRestore (-> BackupPhrase) -> Ready
 //   Main (tabs)         Wallet | Contacts | You
-//   Modals              Send, Receive, ScanQr, AddContact, MyPubky
-//   Pushed cards        ActivityDetail, Contact, PubkySetup
+//   Modals              Send, Receive, ScanQr, AddContact, MyPubky, Ask, Pay
+//   Pushed cards        ActivityDetail, Contact, Request, PubkySetup
 //
 // Params carry ids and addresses only, never records: screens read current
 // data from the wallet hooks, so a deep link and a tap land on the same,
@@ -41,6 +41,12 @@ export type RootStackParamList = {
   MyPubky: undefined;
   ActivityDetail: { activityId: string };
   Contact: { pubky: string };
+  /** Ask this contact for money. */
+  Ask: { pubky: string };
+  /** `id` is the one in PeopleSnapshot. */
+  Request: { id: string; direction: 'sent' | 'received' };
+  /** Pay a request that came in, or a contact without one. */
+  Pay: { requestId: string } | { pubky: string };
   PubkySetup: undefined;
 };
 

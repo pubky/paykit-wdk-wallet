@@ -1,20 +1,46 @@
-// Contact (pushed): one person, their name on this phone and their pubky.
-import { useState } from 'react';
+// Contact (pushed): one person, their pubky, the requests and
+// payments between you, and their name on this phone.
+import { useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import type { RootScreenProps } from '../../navigation/types';
 import { paykitService, usePeople, type Contact } from '../../paykit/service';
-import { Button, EmptyState, Input, KeyText, PushedScreen, Seal, Text, confirm, space } from '../../ui';
+import { Button, Divider, EmptyState, Input, KeyText, PushedScreen, Seal, Text, confirm, space } from '../../ui';
 import { linkText, removeContactText } from './contactText';
+import { historyWith } from './paymentText';
+import { RequestRow } from './RequestRow';
 
 export function ContactScreen({ navigation, route }: RootScreenProps<'Contact'>) {
-  const contact = usePeople()?.contacts.find(({ pubky }) => pubky === route.params.pubky);
+  const { pubky } = route.params;
+  const people = usePeople();
+  const contact = people?.contacts.find((candidate) => candidate.pubky === pubky);
+  const history = people ? historyWith(people, pubky) : [];
   const back = () => navigation.goBack();
 
   return (
     <PushedScreen title={contact?.name ?? 'Contact'} onBack={back} testID="contact-screen">
       {contact ? (
-        <ContactDetails contact={contact} onRemoved={back} />
+        <ContactDetails contact={contact} onRemoved={back}>
+          <View style={styles.actions}>
+            <Button label="Ask for money" variant="secondary" onPress={() => navigation.navigate('Ask', { pubky })} style={styles.action} testID="contact-ask" />
+            <Button label="Pay" onPress={() => navigation.navigate('Pay', { pubky })} style={styles.action} testID="contact-pay" />
+          </View>
+          {history.length > 0 ? (
+            <View>
+              <Text variant="heading">Requests and payments</Text>
+              {history.map(({ id, direction, ...item }, index) => (
+                <View key={id}>
+                  {index > 0 ? <Divider /> : null}
+                  <RequestRow
+                    {...item}
+                    onPress={direction && (() => navigation.navigate('Request', { id, direction }))}
+                    testID={`history-${id}`}
+                  />
+                </View>
+              ))}
+            </View>
+          ) : null}
+        </ContactDetails>
       ) : (
         <EmptyState
           title="Contact not available"
@@ -26,7 +52,8 @@ export function ContactScreen({ navigation, route }: RootScreenProps<'Contact'>)
   );
 }
 
-function ContactDetails({ contact, onRemoved }: { contact: Contact; onRemoved: () => void }) {
+/** `children` go between the person and their name. */
+function ContactDetails({ contact, onRemoved, children }: { contact: Contact; onRemoved: () => void; children: ReactNode }) {
   const { pubky, state } = contact;
   const [name, setName] = useState(contact.name);
   const [removing, setRemoving] = useState(false);
@@ -67,6 +94,8 @@ function ContactDetails({ contact, onRemoved }: { contact: Contact; onRemoved: (
         {waiting ? <Text color="graphite">{waiting}</Text> : null}
       </View>
 
+      {children}
+
       <View style={styles.name}>
         <Input label="Name" value={name} onChangeText={setName} autoCapitalize="words" maxLength={50} returnKeyType="done" testID="contact-name" />
         <Button
@@ -92,5 +121,7 @@ function ContactDetails({ contact, onRemoved }: { contact: Contact; onRemoved: (
 const styles = StyleSheet.create({
   body: { gap: space.xl },
   person: { gap: space.m, alignItems: 'flex-start' },
+  actions: { flexDirection: 'row', gap: space.s },
+  action: { flex: 1 },
   name: { gap: space.m },
 });

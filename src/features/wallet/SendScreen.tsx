@@ -28,6 +28,7 @@ import { Keyboard, StyleSheet, View } from 'react-native';
 
 import { EVM_CHAIN } from '../../config/evmChain';
 import type { RootScreenProps } from '../../navigation/types';
+import { usePeople } from '../../paykit/service';
 import { Button, SheetScreen, Text, space } from '../../ui';
 import {
   checkAffordable,
@@ -44,7 +45,7 @@ import {
 } from '../../wallet';
 import { AssetPicker, isPayableAsset, type PayableAsset } from './AssetPicker';
 import { AddressRecipientField } from './send/AddressRecipientField';
-import { AmountField } from './send/AmountField';
+import { AMOUNT_ERRORS, AmountField } from './send/AmountField';
 import type { SendRecipient } from './send/recipient';
 import { SendReview } from './send/SendReview';
 import { SendSuccess } from './send/SendSuccess';
@@ -57,12 +58,17 @@ type Step =
   | { name: 'review'; draft: SendDraft; quote: FeeQuote; outcomeUnknown?: boolean }
   | { name: 'sent'; draft: SendDraft; result: SendResult };
 
-const PARSE_ERRORS = {
-  empty: undefined,
-  invalid: 'Enter a number, like 0.0005 or 12.50.',
-  'too-many-decimals': 'That has more decimal places than this asset allows.',
-  ambiguous: 'Is that one or a thousand? Use a point for decimals (1.5) and leave out thousands separators.',
-} as const;
+/** Shown while a Paykit payment in `asset` is open. It does not block, because only another spend may end an open Bitcoin payment. */
+export function OpenPaymentNotice({ asset }: { asset: PayableAsset }) {
+  const isOpen = usePeople()?.outgoingPayments.some(
+    (payment) => payment.asset === asset && (payment.state === 'on-its-way' || payment.state === 'unsure'),
+  );
+  return isOpen ? (
+    <Text variant="secondary" testID="open-payment-notice">
+      A payment to a contact is still on its way. Sending now can make it fail.
+    </Text>
+  ) : null;
+}
 
 export function SendScreen({ navigation, route }: RootScreenProps<'Send'>) {
   const wallet = useSend();
@@ -165,7 +171,7 @@ export function SendScreen({ navigation, route }: RootScreenProps<'Send'>) {
     ? preQuoteProblem?.kind === 'amount' || preQuoteProblem?.kind === 'gas'
       ? undefined
       : preQuoteProblem?.message
-    : PARSE_ERRORS[parsed.reason];
+    : AMOUNT_ERRORS[parsed.reason];
   // USD₮ pays its network fee in ETH. Say so before anything is typed, so a
   // wallet with USD₮ but no ETH learns why it cannot send.
   const noGas = asset === 'usdt' && balances.eth === 0n;
@@ -246,6 +252,7 @@ export function SendScreen({ navigation, route }: RootScreenProps<'Send'>) {
           maxLoading={busy === 'max'}
           error={amountError ?? error}
         />
+        <OpenPaymentNotice asset={asset} />
         {noGas ? (
           <Text color="alert" testID="send-no-gas">
             Not enough ETH for gas. USD₮ transfers pay their network fee in {EVM_CHAIN.gasCoin}, and this wallet has none. Get some for
