@@ -17,3 +17,7 @@ jest.doMock(generated, () => ({
   __esModule: true,
   default: { initialize: () => {} },
 }));
+
+// The same for react-native-mmkv: under Jest it keeps its values in memory by
+// itself, but importing it still loads this native module.
+jest.doMock('react-native-nitro-modules', () => ({}));

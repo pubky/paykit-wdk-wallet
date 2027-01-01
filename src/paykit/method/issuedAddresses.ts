@@ -1,0 +1,85 @@
+// Gives out Bitcoin addresses, and remembers who got which.
+//
+// A Bitcoin payment does not say who made it. The app knows only because every
+// address goes to one payer, for one payment. So an address is never given out
+// twice, also not when its request expired or after a sign-out.
+import { getHighestIssuedAddress, saveHighestIssuedAddress } from '../../settings/appSettings';
+import { createSerialQueue } from '../homeserver';
+import type { SqlDatabase } from '../store';
+// Not from ../store: that loads expo-sqlite, which unit tests do not have.
+import { withStorageErrors } from '../store/storageErrors';
+
+/** What issuing needs to know about addresses. */
+export type AddressSource = {
+  /** The address of a Bitcoin account. */
+  addressAt(accountIndex: number): Promise<string>;
+  /** Whether the chain or the mempool has any transaction of the address. Throws when it cannot say. */
+  hasTransactions(address: string): Promise<boolean>;
+  /** The address's output script, as lowercase hex. */
+  scriptOf(address: string): string;
+};
+
+const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS issued_addresses (
+  account_index INTEGER PRIMARY KEY,
+  script TEXT NOT NULL UNIQUE,
+  address TEXT NOT NULL,
+  payer TEXT NOT NULL,
+  purpose TEXT NOT NULL,
+  issued_at INTEGER NOT NULL
+)`;
+
+export class IssuedAddresses {
+  private readonly inTurn = createSerialQueue();
+
+  constructor(
+    private readonly database: SqlDatabase,
+    private readonly source: AddressSource,
+  ) {
+    withStorageErrors(() => database.exec(CREATE_TABLE));
+  }
+
+  /**
+   * A new address for one payment of `payer`, a bare z-base-32 pubky. `purpose`
+   * says what it is for. The record is on disk when this returns.
+   */
+  issue(payer: string, purpose: string): Promise<string> {
+    return this.inTurn(async () => {
+      for (;;) {
+        const accountIndex = this.highestIndex() + 1;
+        const address = await this.source.addressAt(accountIndex);
+        // After a reinstall the phone has no record of the addresses it gave out. The chain shows the paid ones.
+        const used = await this.source.hasTransactions(address);
+        // Before the record: a crash in between only skips an address.
+        saveHighestIssuedAddress(accountIndex);
+        if (used) continue;
+        this.record(accountIndex, address, payer, purpose);
+        return address;
+      }
+    });
+  }
+
+  /** Whether the address with this output script was given to `payer`. */
+  wasIssuedTo(payer: string, script: string): boolean {
+    return withStorageErrors(
+      () => this.database.get('SELECT 1 FROM issued_addresses WHERE script = ? AND payer = ?', [script, payer]) !== undefined,
+    );
+  }
+
+  /** Account 0 is the spending account, so the first address is that of account 1. */
+  private highestIndex(): number {
+    const row = withStorageErrors(() =>
+      this.database.get<{ highest: number | null }>('SELECT MAX(account_index) AS highest FROM issued_addresses'),
+    );
+    return Math.max(row?.highest ?? 0, getHighestIssuedAddress());
+  }
+
+  private record(accountIndex: number, address: string, payer: string, purpose: string): void {
+    const script = this.source.scriptOf(address);
+    withStorageErrors(() =>
+      this.database.run(
+        'INSERT INTO issued_addresses (account_index, script, address, payer, purpose, issued_at) VALUES (?, ?, ?, ?, ?, ?)',
+        [accountIndex, script, address, payer, purpose, Date.now()],
+      ),
+    );
+  }
+}

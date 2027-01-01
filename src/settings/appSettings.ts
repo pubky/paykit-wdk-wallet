@@ -8,6 +8,7 @@ export const appStorage = createMMKV({ id: 'app-settings' });
 
 const ONBOARDING_COMPLETE = 'onboarding-complete-v1';
 const PUBKY_SET_UP = 'pubky-set-up-v1';
+const HIGHEST_ISSUED_ADDRESS = 'highest-issued-address-v1';
 
 /**
  * Wallet ready: set once the user finishes onboarding with a wallet on this
@@ -34,4 +35,24 @@ export function saveSetUpPubky(publicKey: string): void {
 
 export function clearSetUpPubky(): void {
   appStorage.remove(PUBKY_SET_UP);
+}
+
+/**
+ * The highest Bitcoin account index whose address may have been given to
+ * somebody. 0 when there is none: account 0 is the spending account.
+ *
+ * It is kept here because a sign-out deletes Paykit's database, and an address
+ * must never be given out twice.
+ */
+export function getHighestIssuedAddress(): number {
+  return appStorage.getNumber(HIGHEST_ISSUED_ADDRESS) ?? 0;
+}
+
+export function saveHighestIssuedAddress(accountIndex: number): void {
+  appStorage.set(HIGHEST_ISSUED_ADDRESS, accountIndex);
+}
+
+/** Only for a wallet that is gone: another recovery phrase has other addresses. */
+export function clearHighestIssuedAddress(): void {
+  appStorage.remove(HIGHEST_ISSUED_ADDRESS);
 }

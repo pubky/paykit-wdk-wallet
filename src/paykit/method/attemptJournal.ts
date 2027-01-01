@@ -1,0 +1,139 @@
+// Remembers every payment that Paykit asked for, so that none is made twice.
+//
+//   started ──▶ signed ──▶ paid
+//      └──────────┴──────▶ failed
+//
+// A state never goes back. `signed` means that the raw transaction is on disk:
+// only then may it be sent, and a repeat sends the same bytes.
+//
+// The journal lives in Paykit's own encrypted database, because Paykit's state
+// and these payments must be lost or kept together.
+import type { SqlDatabase, SqlValue } from '../store';
+// Not from ../store: that loads expo-sqlite, which unit tests do not have.
+import { withStorageErrors } from '../store/storageErrors';
+import type { Payment, SignedTransaction } from './rail';
+
+export type Attempt = { payment: Payment } & (
+  | { state: 'started' }
+  | { state: 'signed'; signed: SignedTransaction }
+  | { state: 'paid'; proof: Record<string, string>; paidAtMs: number | undefined }
+  | { state: 'failed' }
+);
+
+type Row = {
+  attempt_id: string;
+  endpoint: string;
+  payer: string;
+  payee: string;
+  address: string;
+  amount: string;
+  state: Attempt['state'];
+  tx_id: string | null;
+  raw_tx: string | null;
+  proof: string | null;
+  paid_at: number | null;
+};
+
+// `amount` is text: a bigint can be larger than SQLite's integers.
+const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS payment_attempts (
+  attempt_id TEXT PRIMARY KEY,
+  endpoint TEXT NOT NULL,
+  payer TEXT NOT NULL,
+  payee TEXT NOT NULL,
+  address TEXT NOT NULL,
+  amount TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('started', 'signed', 'paid', 'failed')),
+  tx_id TEXT,
+  raw_tx TEXT,
+  proof TEXT,
+  paid_at INTEGER,
+  created_at INTEGER NOT NULL
+)`;
+
+export class AttemptJournal {
+  constructor(private readonly database: SqlDatabase) {
+    withStorageErrors(() => database.exec(CREATE_TABLE));
+  }
+
+  find(attemptId: string): Attempt | undefined {
+    return this.read('WHERE attempt_id = ?', [attemptId])[0];
+  }
+
+  /** The endpoint's transactions that may have been sent and are not settled. */
+  signed(endpoint: string): Attempt[] {
+    return this.read(`WHERE state = 'signed' AND endpoint = ? ORDER BY created_at`, [endpoint]);
+  }
+
+  /** Whether any attempt is not settled. */
+  hasOpen(): boolean {
+    return this.read(`WHERE state IN ('started', 'signed') LIMIT 1`).length > 0;
+  }
+
+  /** Whether a payment to this address was made or may still be. */
+  hasPaidTo(endpoint: string, address: string): boolean {
+    return this.read(`WHERE state != 'failed' AND endpoint = ? AND address = ? LIMIT 1`, [endpoint, address]).length > 0;
+  }
+
+  /** Throws if the attempt is already known. */
+  start({ attemptId, endpoint, payer, payee, address, amount }: Payment): void {
+    this.write(
+      `INSERT INTO payment_attempts (attempt_id, endpoint, payer, payee, address, amount, state, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'started', ?)`,
+      [attemptId, endpoint, payer, payee, address, amount.toString(), Date.now()],
+    );
+  }
+
+  /** The transaction is on disk when this returns. If it throws, do not send it. */
+  saveSigned(attemptId: string, { id, raw }: SignedTransaction): void {
+    this.write(`UPDATE payment_attempts SET state = 'signed', tx_id = ?, raw_tx = ? WHERE attempt_id = ? AND state = 'started'`, [
+      id,
+      raw,
+      attemptId,
+    ]);
+    const saved = this.find(attemptId);
+    if (saved?.state !== 'signed' || saved.signed.raw !== raw) throw new Error('The attempt was not waiting for a transaction');
+  }
+
+  /** An attempt that is already paid or failed stays as it is. */
+  markPaid(attemptId: string, proof: Record<string, string>, paidAtMs: number | undefined): void {
+    // SqlValue has no null, so 0 stands for "no time".
+    this.write(
+      `UPDATE payment_attempts SET state = 'paid', proof = ?, paid_at = NULLIF(?, 0) WHERE attempt_id = ? AND state = 'signed'`,
+      [JSON.stringify(proof), paidAtMs ?? 0, attemptId],
+    );
+  }
+
+  /** Only when no money moved and none will. An attempt that is already paid stays paid. */
+  markFailed(attemptId: string): void {
+    this.write(`UPDATE payment_attempts SET state = 'failed' WHERE attempt_id = ? AND state IN ('started', 'signed')`, [
+      attemptId,
+    ]);
+  }
+
+  private read(where: string, params: SqlValue[] = []): Attempt[] {
+    return withStorageErrors(() => this.database.all<Row>(`SELECT * FROM payment_attempts ${where}`, params).map(attemptFrom));
+  }
+
+  private write(sql: string, params: SqlValue[]): void {
+    withStorageErrors(() => this.database.run(sql, params));
+  }
+}
+
+function attemptFrom(row: Row): Attempt {
+  const payment: Payment = {
+    attemptId: row.attempt_id,
+    endpoint: row.endpoint,
+    payer: row.payer,
+    payee: row.payee,
+    address: row.address,
+    amount: BigInt(row.amount),
+  };
+  switch (row.state) {
+    case 'signed':
+      return { payment, state: 'signed', signed: { id: row.tx_id!, raw: row.raw_tx! } };
+    case 'paid':
+      return { payment, state: 'paid', proof: JSON.parse(row.proof!), paidAtMs: row.paid_at ?? undefined };
+    default:
+      return { payment, state: row.state };
+  }
+}

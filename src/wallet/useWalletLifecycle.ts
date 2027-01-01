@@ -10,6 +10,7 @@ import { useCallback, useMemo } from 'react';
 import { createSecureStorage, useWalletManager, useWdkApp, type UseWalletManagerResult } from '@tetherto/wdk-react-native-core';
 
 import { WALLET_ID } from '../config/wdk';
+import { clearHighestIssuedAddress } from '../settings/appSettings';
 import { normalizeMnemonic, recoveryPhraseProblem } from './recoveryPhrase';
 
 export type WalletStatus =
@@ -70,6 +71,9 @@ export async function replaceWallet(
   if (manager.status === 'UNLOCKED') await manager.lock();
   if (await hasStoredWallet()) await manager.deleteWallet(WALLET_ID);
   await manager.restoreWallet(normalizeMnemonic(mnemonic), WALLET_ID);
+  // Last: if a step above fails, the old wallet may still be here, and
+  // starting again at its first address could give one out twice.
+  clearHighestIssuedAddress();
 }
 
 export function useWalletLifecycle(): WalletLifecycle {

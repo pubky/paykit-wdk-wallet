@@ -1,0 +1,331 @@
+// The payer with a fake rail and a real SQLite file, which each test can close
+// and open again, as after a crash.
+import { MethodError, MethodOutcome, MethodOutcome_Tags } from '@synonymdev/react-native-paykit';
+
+import { makeTemporaryFolder, openNodeDatabase, type NodeDatabase } from '../../store/__tests__/nodeDatabase';
+import { AttemptJournal } from '../attemptJournal';
+import { Payer } from '../payer';
+import type { Progress } from '../rail';
+import { FakeRail, paymentFor } from './fakeRail';
+
+const PAID: Progress = { state: 'paid', proof: { type: 'test' }, paidAtMs: 1_800_000_000_000 };
+const never = () => new Promise<never>(() => {});
+
+let folder: ReturnType<typeof makeTemporaryFolder>;
+let database: NodeDatabase;
+let journal: AttemptJournal;
+let rail: FakeRail;
+let payer: Payer;
+
+function openApp() {
+  database = openNodeDatabase(`${folder.path}/test.db`);
+  journal = new AttemptJournal(database);
+  rail = new FakeRail();
+  payer = new Payer(journal, [rail]);
+}
+
+/** Opens the app again. Calls of the old payer go on, but without a database. */
+function restartApp() {
+  database.close();
+  openApp();
+}
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  folder = makeTemporaryFolder();
+  openApp();
+});
+
+afterEach(() => {
+  database.close();
+  folder.remove();
+  jest.useRealTimers();
+});
+
+const settle = () => jest.advanceTimersByTimeAsync(0);
+
+/** The outcome's or the error's case. */
+async function resultOf(call: Promise<MethodOutcome | undefined>): Promise<string | undefined> {
+  try {
+    return (await call)?.tag;
+  } catch (error) {
+    return MethodError.instanceOf(error) ? error.tag : 'not a MethodError';
+  }
+}
+
+/** Leaves a payment behind that was signed and saved, but is not settled. */
+async function leaveSigned(attemptId: string) {
+  const result = resultOf(payer.pay(paymentFor(attemptId)));
+  await jest.advanceTimersByTimeAsync(20_000);
+  expect(await result).toBe('Pending');
+  rail.calls.length = 0;
+}
+
+describe('pay', () => {
+  it('signs, saves, sends, and gives the proof', async () => {
+    rail.network = async () => PAID;
+    rail.broadcasting = async () => {
+      expect(journal.find('1')).toMatchObject({ state: 'signed', signed: { id: 'tx-1', raw: 'raw-1' } });
+    };
+    const outcome = await payer.pay(paymentFor('1'));
+    if (outcome.tag !== MethodOutcome_Tags.Paid) throw new Error('not paid');
+    expect(JSON.parse(new TextDecoder().decode(outcome.inner.proofJson))).toEqual({ type: 'test' });
+    expect(outcome.inner.paidAtMs).toBe(1_800_000_000_000n);
+    expect(rail.calls).toEqual(['sign 1', 'broadcast raw-1', 'progress tx-1']);
+    expect(payer.hasOpenPayments()).toBe(false);
+  });
+
+  it('asks again until the network has the payment', async () => {
+    rail.network = jest.fn(async () => PAID).mockResolvedValueOnce({ state: 'waiting' } as never).mockRejectedValueOnce(new Error('offline'));
+    const result = resultOf(payer.pay(paymentFor('1')));
+    await jest.advanceTimersByTimeAsync(6_000);
+    expect(await result).toBe('Paid');
+    expect(rail.countOf('broadcast raw-1')).toBe(1);
+  });
+
+  it('answers a repeat from the journal', async () => {
+    rail.network = async () => PAID;
+    await payer.pay(paymentFor('1'));
+    expect(await resultOf(payer.pay(paymentFor('1')))).toBe('Paid');
+    restartApp();
+    expect(await resultOf(payer.pay(paymentFor('1')))).toBe('Paid');
+    expect(rail.calls).toEqual([]);
+  });
+
+  it('pays once when the same attempt comes twice at a time', async () => {
+    rail.network = async () => PAID;
+    const results = await Promise.all([resultOf(payer.pay(paymentFor('1'))), resultOf(payer.pay(paymentFor('1')))]);
+    expect(results).toEqual(['Paid', 'Pending']);
+    expect(rail.countOf('sign 1')).toBe(1);
+  });
+
+  it('makes one payment after the other', async () => {
+    rail.network = async () => PAID;
+    const results = await Promise.all([resultOf(payer.pay(paymentFor('1'))), resultOf(payer.pay(paymentFor('2')))]);
+    expect(results).toEqual(['Paid', 'Paid']);
+    expect(rail.calls).toEqual(['sign 1', 'broadcast raw-1', 'progress tx-1', 'sign 2', 'broadcast raw-2', 'progress tx-2']);
+  });
+
+  it('does not hold up another rail', async () => {
+    const other = new FakeRail('usdt-test');
+    other.network = async () => PAID;
+    payer = new Payer(journal, [rail, other]);
+    rail.signing = never;
+    const stuck = resultOf(payer.pay(paymentFor('1')));
+    expect(await resultOf(payer.pay(paymentFor('2', 'usdt-test')))).toBe('Paid');
+    await jest.advanceTimersByTimeAsync(20_000);
+    await stuck;
+  });
+
+  it('refuses while an earlier payment is open, and goes on when that is settled', async () => {
+    await leaveSigned('1');
+    expect(await resultOf(payer.pay(paymentFor('2')))).toBe('NotSubmitted');
+    expect(rail.countOf('sign 2')).toBe(0);
+    expect(await resultOf(payer.lookUp('2'))).toBe('Failed');
+
+    rail.network = async () => PAID;
+    expect(await resultOf(payer.pay(paymentFor('3')))).toBe('Paid');
+    expect(journal.find('1')?.state).toBe('paid');
+  });
+
+  it('answers NotSubmitted with the reason when it cannot sign', async () => {
+    rail.signing = async () => {
+      throw new MethodError.NotSubmitted({ reason: 'not enough money' });
+    };
+    await expect(payer.pay(paymentFor('1'))).rejects.toMatchObject({ inner: { reason: 'not enough money' } });
+    rail.signing = async () => {
+      throw new Error('address-2 is wrong');
+    };
+    await expect(payer.pay(paymentFor('2'))).rejects.toMatchObject({
+      tag: 'NotSubmitted',
+      inner: { reason: 'the payment could not be prepared' },
+    });
+    expect(await resultOf(payer.lookUp('1'))).toBe('Failed');
+    expect(rail.countOf('broadcast raw-1')).toBe(0);
+  });
+
+  it('refuses an endpoint without a rail', async () => {
+    expect(await resultOf(payer.pay(paymentFor('1', 'other')))).toBe('NotSubmitted');
+    expect(await payer.lookUp('1')).toBeUndefined();
+  });
+
+  it('does not take a broadcast error for a failure', async () => {
+    rail.broadcasting = async () => {
+      throw new Error('connection lost');
+    };
+    await leaveSigned('1');
+    expect(journal.find('1')?.state).toBe('signed');
+    rail.network = async () => PAID;
+    expect(await resultOf(payer.lookUp('1'))).toBe('Paid');
+  });
+
+  it('reports a payment that the network has ruled out', async () => {
+    rail.network = async () => ({ state: 'failed' });
+    expect(await resultOf(payer.pay(paymentFor('1')))).toBe('Failed');
+    expect(payer.hasOpenPayments()).toBe(false);
+  });
+});
+
+describe('when the journal fails', () => {
+  it('sends nothing if the database closes before the save', async () => {
+    let finishSigning = () => {};
+    rail.signing = () => new Promise((resolve) => (finishSigning = resolve));
+    const result = resultOf(payer.pay(paymentFor('1')));
+    await settle();
+    const oldRail = rail;
+    restartApp();
+    finishSigning();
+    // It could not save that it gave up, so the next lookup says so.
+    expect(await result).toBe('Pending');
+    expect(oldRail.calls).toEqual(['sign 1']);
+    expect(await resultOf(payer.lookUp('1'))).toBe('Failed');
+  });
+
+  it('answers NotSubmitted and never sends if only the save fails', async () => {
+    database.beforeStatement = (sql) => {
+      if (sql.includes(`state = 'signed', tx_id`)) throw new Error('database or disk is full');
+    };
+    expect(await resultOf(payer.pay(paymentFor('1')))).toBe('NotSubmitted');
+    expect(rail.calls).toEqual(['sign 1']);
+    expect(await resultOf(payer.lookUp('1'))).toBe('Failed');
+  });
+
+  it('never sends a transaction whose save failed after it was written', async () => {
+    let broken = false;
+    database.beforeStatement = (sql) => {
+      if (sql.includes('tx_id = ?')) broken = true;
+      else if (broken && sql.startsWith('SELECT')) {
+        broken = false;
+        throw new Error('disk I/O error');
+      }
+    };
+    expect(await resultOf(payer.pay(paymentFor('1')))).toBe('NotSubmitted');
+    expect(await resultOf(payer.lookUp('1'))).toBe('Failed');
+    expect(rail.calls).toEqual(['sign 1']);
+  });
+
+  it('does not say "unknown payment" when it cannot read', async () => {
+    database.beforeStatement = () => {
+      throw new Error('disk I/O error');
+    };
+    expect(await resultOf(payer.lookUp('1'))).toBe('Unknown');
+    expect(await resultOf(payer.pay(paymentFor('1')))).toBe('Unknown');
+    expect(rail.calls).toEqual([]);
+  });
+
+  it('stays pending when it cannot save that the payment was made', async () => {
+    rail.network = async () => PAID;
+    database.beforeStatement = (sql) => {
+      if (sql.includes(`state = 'paid'`)) throw new Error('database or disk is full');
+    };
+    const result = resultOf(payer.pay(paymentFor('1')));
+    await jest.advanceTimersByTimeAsync(20_000);
+    expect(await result).toBe('Pending');
+    database.beforeStatement = () => {};
+    expect(await resultOf(payer.lookUp('1'))).toBe('Paid');
+  });
+});
+
+describe('lookUp', () => {
+  it('knows nothing about an attempt that was never made', async () => {
+    expect(await payer.lookUp('1')).toBeUndefined();
+  });
+
+  it('answers Pending while pay runs, without asking the network', async () => {
+    let finishSigning = () => {};
+    rail.signing = () => new Promise((resolve) => (finishSigning = resolve));
+    rail.network = async () => PAID;
+    const result = resultOf(payer.pay(paymentFor('1')));
+    expect(await resultOf(payer.lookUp('1'))).toBe('Pending');
+    await settle();
+    expect(rail.calls).toEqual(['sign 1']);
+    finishSigning();
+    expect(await result).toBe('Paid');
+  });
+
+  it('fails an attempt that the app did not live to sign', async () => {
+    journal.start(paymentFor('1'));
+    restartApp();
+    expect(payer.hasOpenPayments()).toBe(true);
+    expect(await resultOf(payer.lookUp('1'))).toBe('Failed');
+    expect(payer.hasOpenPayments()).toBe(false);
+    expect(await resultOf(payer.pay(paymentFor('1')))).toBe('Failed');
+    expect(rail.calls).toEqual([]);
+  });
+
+  it('sends the saved transaction when the app did not live to send it', async () => {
+    journal.start(paymentFor('1'));
+    journal.saveSigned('1', { id: 'tx-1', raw: 'raw-1' });
+    restartApp();
+    expect(await resultOf(payer.lookUp('1'))).toBe('Pending');
+    expect(rail.calls).toEqual(['progress tx-1', 'broadcast raw-1']);
+    rail.network = async () => PAID;
+    expect(await resultOf(payer.lookUp('1'))).toBe('Paid');
+    expect(rail.countOf('sign 1')).toBe(0);
+  });
+
+  it('answers Pending when the network cannot be asked', async () => {
+    await leaveSigned('1');
+    rail.network = rail.broadcasting = async () => {
+      throw new Error('offline');
+    };
+    expect(await resultOf(payer.lookUp('1'))).toBe('Pending');
+  });
+
+  it('keeps a payment open that belongs to another network', async () => {
+    await leaveSigned('1');
+    payer = new Payer(journal, [new FakeRail('usdt-test')]);
+    expect(await resultOf(payer.lookUp('1'))).toBe('Pending');
+  });
+});
+
+describe('time limits', () => {
+  /** How long the call takes to answer, in steps of half a second. */
+  async function timeOf(call: Promise<unknown>): Promise<number> {
+    let done = false;
+    void call.then(
+      () => (done = true),
+      () => (done = true),
+    );
+    let ms = 0;
+    for (await settle(); !done; ms += 500) await jest.advanceTimersByTimeAsync(500);
+    return ms;
+  }
+
+  it('pay gives up signing after 20 seconds, and sends nothing when it is signed later', async () => {
+    let finishSigning = () => {};
+    rail.signing = () => new Promise((resolve) => (finishSigning = resolve));
+    const call = payer.pay(paymentFor('1'));
+    const result = resultOf(call);
+    expect(await timeOf(call)).toBe(20_000);
+    expect(await result).toBe('NotSubmitted');
+    finishSigning();
+    await settle();
+    expect(rail.calls).toEqual(['sign 1']);
+  });
+
+  it.each(['broadcasting', 'network'] as const)('pay answers within 20 seconds when %s hangs', async (step) => {
+    rail[step] = never;
+    const call = payer.pay(paymentFor('1'));
+    expect(await timeOf(call)).toBeLessThanOrEqual(20_000);
+    expect(await resultOf(call)).toBe('Pending');
+  });
+
+  it('a payment that waits for its turn answers before Paykit stops waiting', async () => {
+    const first = resultOf(payer.pay(paymentFor('1')));
+    rail.network = never;
+    const second = payer.pay(paymentFor('2'));
+    const result = resultOf(second);
+    expect(await timeOf(second)).toBeLessThan(30_000);
+    expect(await result).toBe('NotSubmitted');
+    expect(await first).toBe('Pending');
+  });
+
+  it.each(['broadcasting', 'network'] as const)('lookUp answers within 8 seconds when %s hangs', async (step) => {
+    await leaveSigned('1');
+    rail[step] = never;
+    const call = payer.lookUp('1');
+    expect(await timeOf(call)).toBe(8_000);
+    expect(await resultOf(call)).toBe('Pending');
+  });
+});

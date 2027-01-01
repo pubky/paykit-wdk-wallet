@@ -1,0 +1,46 @@
+// A rail without a network. Each test says what the network answers.
+import type { Payment, PaymentRail, Progress, SignedTransaction } from '../rail';
+
+export class FakeRail implements PaymentRail {
+  readonly asset = 'btc';
+  readonly fractionDigits = 8;
+  readonly statesPayer = false;
+
+  /** Every call, in order: "sign 1", "broadcast raw-1", "progress tx-1". */
+  readonly calls: string[] = [];
+  signing: (payment: Payment) => Promise<void> = async () => {};
+  broadcasting: (signed: SignedTransaction) => Promise<void> = async () => {};
+  network: (signed: SignedTransaction) => Promise<Progress> = async () => ({ state: 'waiting' });
+
+  constructor(readonly identifier = 'btc-test') {}
+
+  async sign(payment: Payment): Promise<SignedTransaction> {
+    this.calls.push(`sign ${payment.attemptId}`);
+    await this.signing(payment);
+    return { id: `tx-${payment.attemptId}`, raw: `raw-${payment.attemptId}` };
+  }
+
+  broadcast(signed: SignedTransaction): Promise<void> {
+    this.calls.push(`broadcast ${signed.raw}`);
+    return this.broadcasting(signed);
+  }
+
+  progress(_payment: Payment, signed: SignedTransaction): Promise<Progress> {
+    this.calls.push(`progress ${signed.id}`);
+    return this.network(signed);
+  }
+
+  countOf(call: string): number {
+    return this.calls.filter((made) => made === call).length;
+  }
+
+  readAddress = (payload: string) => payload;
+  verify = async () => undefined;
+  paidBy = async () => false;
+  settlementId = () => undefined;
+}
+
+export function paymentFor(attemptId: string, endpoint = 'btc-test'): Payment {
+  // More than SQLite's integers hold.
+  return { attemptId, endpoint, payer: 'ana', payee: 'ben', address: `address-${attemptId}`, amount: 2n ** 70n };
+}
