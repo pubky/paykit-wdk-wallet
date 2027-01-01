@@ -16,6 +16,10 @@ import { failureFrom } from './paykitErrors';
 /** Paykit shortens this to the longest wait that the Dispatch allows. */
 const FEED_WAIT_SECONDS = 60;
 
+/** Without news, queued messages are sent again after this long, then after twice as long each time. */
+const FIRST_FLUSH_PAUSE_MS = 60_000;
+const LONGEST_FLUSH_PAUSE_MS = 60 * 60_000;
+
 /** iOS gives an app about this long after it leaves the front. */
 const BACKGROUND_FLUSH_MS = 5_000;
 
@@ -37,8 +41,11 @@ export type LoopWallet = Pick<NativeWalletInterface, 'receive' | 'flush' | 'feed
 export class HostLoop {
   private abort: AbortController | undefined;
   private state: FeedState | undefined;
-  /** The feed position at the last flush that a read caused. */
+  /** The feed position at the last flush that a read caused. Undefined after a failed read. */
   private flushedAt: string | undefined;
+  private flushPauseMs = FIRST_FLUSH_PAUSE_MS;
+  /** On the clock of `performance.now`. */
+  private nextFlushAt = 0;
   /** Settles when no call of the loop runs any more. */
   ended: Promise<void> = Promise.resolve();
 
@@ -75,8 +82,7 @@ export class HostLoop {
 
   private async run(signal: AbortSignal): Promise<void> {
     if (signal.aborted) return;
-    // Not awaited: a contact that does not answer can hold it for a minute.
-    void this.flush();
+    this.flushNow();
 
     while (!signal.aborted) {
       try {
@@ -87,6 +93,8 @@ export class HostLoop {
         const state = feedStateFrom(error);
         this.report(state);
         if (state === 'removed') return;
+        // The network may have been away, so the next good read flushes.
+        this.flushedAt = undefined;
         await pause(Number(await this.wallet.failedReadPauseMs()), signal);
       }
     }
@@ -103,7 +111,9 @@ export class HostLoop {
     const position = `${report.generation}:${report.sequence}`;
     if (position !== this.flushedAt) {
       this.flushedAt = position;
-      void this.flush();
+      this.flushNow();
+    } else {
+      this.flushIfDue();
     }
     if (!signal.aborted) this.report(report.stopped ? 'account-problem' : 'online');
   }
@@ -113,10 +123,23 @@ export class HostLoop {
    * ReadNow that came early, feedWait has already made the pause that is due.
    */
   private async waitForFeed(signal: AbortSignal): Promise<void> {
-    let wake;
-    do {
-      wake = await this.wallet.feedWait(FEED_WAIT_SECONDS, { signal });
-    } while (wake === FeedWake.Quiet && !signal.aborted);
+    while (!signal.aborted) {
+      const wake = await this.wallet.feedWait(FEED_WAIT_SECONDS, { signal });
+      if (wake !== FeedWake.Quiet) return;
+      this.flushIfDue();
+    }
+  }
+
+  private flushNow(nextPauseMs = FIRST_FLUSH_PAUSE_MS): void {
+    this.flushPauseMs = nextPauseMs;
+    this.nextFlushAt = performance.now() + nextPauseMs;
+    // Not awaited: a contact that does not answer can hold it for a minute.
+    void this.flush();
+  }
+
+  private flushIfDue(): void {
+    if (performance.now() < this.nextFlushAt) return;
+    this.flushNow(Math.min(this.flushPauseMs * 2, LONGEST_FLUSH_PAUSE_MS));
   }
 
   /** A message that could not be sent stays queued for the next flush. */

@@ -213,17 +213,22 @@ describe('waiting', () => {
 });
 
 describe('sessionIsCurrent', () => {
-  it("asks about the session's homeserver", async () => {
-    const { homeserver, sessionIsCurrent } = setUp();
+  it("asks about the session's homeserver, and reports the session only when the user has moved", async () => {
+    const { homeserver, sessionIsCurrent, onSessionRejected } = setUp();
+    expect(await homeserver.sessionIsCurrent(IDENTITY)).toBe(true);
+    expect(sessionIsCurrent).toHaveBeenCalledWith(PUBKY, SESSION.homeserver);
+    expect(onSessionRejected).not.toHaveBeenCalled();
+
     sessionIsCurrent.mockResolvedValueOnce(false);
     expect(await homeserver.sessionIsCurrent(IDENTITY)).toBe(false);
-    expect(sessionIsCurrent).toHaveBeenCalledWith(PUBKY, SESSION.homeserver);
+    expect(onSessionRejected).toHaveBeenCalledWith(PUBKY);
   });
 
   it('answers a failed lookup with an error', async () => {
-    const { homeserver, sessionIsCurrent } = setUp();
+    const { homeserver, sessionIsCurrent, onSessionRejected } = setUp();
     sessionIsCurrent.mockRejectedValueOnce(new HomeserverError.Timeout()).mockRejectedValueOnce(new Error('other'));
     await failsWith(homeserver.sessionIsCurrent(IDENTITY), Timeout);
     await failsWith(homeserver.sessionIsCurrent(IDENTITY), Unavailable);
+    expect(onSessionRejected).not.toHaveBeenCalled();
   });
 });

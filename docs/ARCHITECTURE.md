@@ -240,15 +240,19 @@ without asking for the code again.
 
 `HostLoop` reads what came in, waits for more, and sends what is queued. In
 the background it stops, but the wallet stays open. After a failed read it
-waits as long as Paykit asks, then tries again.
+waits as long as Paykit asks, then tries again. It sends what is queued when
+it starts, when the feed has moved, and after the first good read that follows
+a failed one. Otherwise it tries again after 1 minute, then after pauses that
+double up to 1 hour.
 
 Paykit keeps its duty events until the app acknowledges them. This version
 acknowledges none, because it does not store them yet.
 
 If the homeserver refuses the session, the app signs in again from the
-recovery phrase, at most once a minute. If that happens while the wallet
-opens and the opening fails, the app signs in and opens the wallet once more
-right away.
+recovery phrase, at most once a minute. It does the same when the user has
+moved to another homeserver, which it looks up each time the wallet has
+opened. If the session is refused while the wallet opens and the opening
+fails, the app signs in and opens the wallet once more right away.
 
 A retry does only what is left. It repeats a takeover of signing that
 failed, but not one that worked.

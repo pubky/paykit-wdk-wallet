@@ -93,6 +93,49 @@ describe('after a wait', () => {
   });
 });
 
+describe('without news', () => {
+  const MINUTE = 60_000;
+
+  /** Lets the feed stay quiet for `minutes`, and answers in which of them the loop flushed. */
+  async function quietMinutes(wallet: FakeWallet, minutes: number) {
+    const flushedIn: number[] = [];
+    for (let minute = 1; minute <= minutes; minute += 1) {
+      const before = wallet.count('flush');
+      await jest.advanceTimersByTimeAsync(MINUTE / 2);
+      wallet.wake(FeedWake.Quiet);
+      await jest.advanceTimersByTimeAsync(MINUTE / 2);
+      wallet.wake(FeedWake.Quiet);
+      await settle();
+      if (wallet.count('flush') > before) flushedIn.push(minute);
+    }
+    return flushedIn;
+  }
+
+  it('flushes after pauses that double up to an hour', async () => {
+    const { wallet } = await setUpWaiting();
+    expect(await quietMinutes(wallet, 190)).toEqual([1, 3, 7, 15, 31, 63, 123, 183]);
+    expect(wallet.count('flush')).toBe(8);
+    expect(wallet.count('receive')).toBe(0);
+  });
+
+  it('starts again with the short pause when the position moved', async () => {
+    const { wallet } = await setUpWaiting();
+    await quietMinutes(wallet, 10);
+    wallet.reads.push(report({ sequence: 2n }));
+    wallet.wake(FeedWake.Ready);
+    await settle();
+    expect(await quietMinutes(wallet, 3)).toEqual([1, 3]);
+  });
+
+  it('also flushes when it is due after a read', async () => {
+    const { wallet } = await setUpWaiting();
+    await jest.advanceTimersByTimeAsync(MINUTE);
+    wallet.wake(FeedWake.ReadLater);
+    await settle();
+    expect(wallet.calls).toEqual(['receive', 'flush', 'feedWait']);
+  });
+});
+
 describe('after a failed read', () => {
   it.each([
     ['no answer', new WalletError.RetryLater(failure('transport_no_answer')), 'offline'],
@@ -101,7 +144,7 @@ describe('after a failed read', () => {
     ['a wrong clock', new WalletError.NeedsUser(failure('device_clock_off')), 'clock-wrong'],
     ['a full disk', new WalletError.Storage({ failure: new StorageError.Full() }), 'storage'],
     ['any other error', new Error('other'), 'account-problem'],
-  ])('%s: pauses as long as Paykit says and reads again', async (_name, error, state) => {
+  ])('%s: pauses as long as Paykit says, reads again and flushes', async (_name, error, state) => {
     const { wallet, states } = await setUpWaiting();
     wallet.reads.push(error);
     wallet.wake(FeedWake.Ready);
@@ -109,8 +152,12 @@ describe('after a failed read', () => {
     await jest.advanceTimersByTimeAsync(999);
     expect(wallet.calls).toEqual(['receive']);
     await jest.advanceTimersByTimeAsync(1);
-    expect(wallet.calls).toEqual(['receive', 'receive', 'feedWait']);
+    expect(wallet.calls).toEqual(['receive', 'receive', 'flush', 'feedWait']);
     expect(states).toEqual(['online', state, 'online']);
+
+    wallet.wake(FeedWake.Ready);
+    await settle();
+    expect(wallet.count('flush')).toBe(1);
   });
 
   it('ends for good when the app was removed', async () => {

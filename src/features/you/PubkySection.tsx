@@ -28,7 +28,7 @@ async function signHere() {
 
 /** The button that gets the person on from here, if there is one. */
 function nextStep(status: PaykitStatus, openSetup: () => void) {
-  if (!status.publicKey && needsSetupForm(status)) return { label: 'Set up Pubky', onPress: openSetup, testID: 'set-up-pubky' };
+  if (needsSetupForm(status)) return { label: 'Set up Pubky', onPress: openSetup, testID: 'set-up-pubky' };
   switch (status.state) {
     case 'failed':
       return { label: 'Try again', onPress: () => void paykitService.retry(), testID: 'retry-pubky' };

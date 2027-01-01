@@ -29,16 +29,13 @@ describe('isPubkyProblem', () => {
 });
 
 describe('needsSetupForm', () => {
-  it.each(['code-refused', 'already-exists', 'no-account'] as const)('asks again after %s', (failure) => {
-    expect(needsSetupForm(failed(failure))).toBe(true);
-  });
-
-  it.each(['unreachable', 'rate-limited', 'try-again', 'start-over', 'unknown'] as const)('lets the person retry after %s', (failure) => {
-    expect(needsSetupForm(failed(failure))).toBe(false);
-  });
-
   it('is needed before the first setup, and not while it runs', () => {
     expect(needsSetupForm({ state: 'not-set-up' })).toBe(true);
     expect(needsSetupForm({ state: 'working', step: 'signing-in' })).toBe(false);
+  });
+
+  it.each(['code-refused', 'unreachable', 'storage', 'unknown'] as const)('is needed after %s only without a pubky', (failure) => {
+    expect(needsSetupForm(failed(failure))).toBe(true);
+    expect(needsSetupForm({ ...failed(failure), publicKey: 'ana' })).toBe(false);
   });
 });

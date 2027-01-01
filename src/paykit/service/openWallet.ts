@@ -1,7 +1,7 @@
 // One open Paykit wallet with its database, its loop and the signer's work.
 // Close it before another one is opened: two on one database would damage
 // each other.
-import { WalletEnrollment, WalletHost, type NativeWallet } from '@synonymdev/react-native-paykit';
+import { WalletEnrollment, WalletHost, type NativeWallet, type WalletHomeserver } from '@synonymdev/react-native-paykit';
 import { getRandomValues } from 'expo-crypto';
 
 import { withIdentitySecret, type PubkyIdentity } from '../../pubky/identity';
@@ -9,6 +9,7 @@ import { loadSession } from '../../pubky/sessionStorage';
 import { createWalletHomeserver } from '../homeserver';
 import { pubkyClient } from '../homeserver/pubkyClient';
 import { sessionIsCurrent } from '../homeserver/sessionIsCurrent/sessionIsCurrent';
+import { z32 } from '../homeserver/z32';
 import { openWalletDatabase, SqliteWalletStore, type SqlDatabase } from '../store';
 import { enrol, type EnrolmentSetup } from './enrol';
 import { EnrolmentRecords } from './enrolmentRecord';
@@ -51,6 +52,7 @@ export class OpenWallet {
     private readonly wallet: NativeWallet,
     private readonly setup: EnrolmentSetup,
     private readonly database: SqlDatabase,
+    private readonly homeserver: WalletHomeserver,
     private readonly readPhrase: () => Promise<string>,
     onFeedState: (state: FeedState) => void,
   ) {
@@ -92,7 +94,7 @@ export class OpenWallet {
       }
       // The bindings return the class, which also has uniffiDestroy.
       const wallet = (await enrol(setup, identity)) as NativeWallet;
-      return new OpenWallet(wallet, setup, database, options.readPhrase, options.onFeedState);
+      return new OpenWallet(wallet, setup, database, homeserver, options.readPhrase, options.onFeedState);
     } catch (error) {
       database.close();
       throw error;
@@ -103,6 +105,16 @@ export class OpenWallet {
   run(): void {
     this.loop.start();
     if (Date.now() >= this.approvalsDueAt) this.approvals = this.resumeApprovals();
+  }
+
+  /**
+   * Looks up whether the user has moved to another homeserver, and reports that
+   * to `onSessionRejected`. Paykit may not ask for it. Uses no database, so
+   * `close` does not wait for it.
+   */
+  checkSession(publicKey: string): void {
+    const identity = z32.decode(publicKey).buffer as ArrayBuffer;
+    void this.homeserver.sessionIsCurrent(identity).catch(() => {});
   }
 
   /** The wallet stays open. */

@@ -11,13 +11,13 @@ import type { RootScreenProps } from '../../navigation/types';
 import { paykitService, usePaykitStatus } from '../../paykit/service';
 import { Button, Input, PushedScreen, Text, space } from '../../ui';
 import { PubkySection } from './PubkySection';
-import { pubkyStatusText } from './pubkyText';
+import { needsSetupForm, pubkyStatusText } from './pubkyText';
 
 export function PubkySetupScreen({ navigation }: RootScreenProps<'PubkySetup'>) {
   const status = usePaykitStatus();
   // Kept here, not in the form, so that a refused code can be corrected.
   const [code, setCode] = useState('');
-  const showForm = !status.publicKey && status.state !== 'working';
+  const showForm = needsSetupForm(status);
 
   return (
     <PushedScreen

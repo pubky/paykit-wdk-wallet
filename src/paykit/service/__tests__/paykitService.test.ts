@@ -21,8 +21,9 @@ import { failure, FakeWallet } from './fakeWallet';
 
 const { err } = jest.requireActual('@synonymdev/result');
 
-const ANA = 'ana-pubky';
-const BEN = 'ben-pubky';
+/** The pubkys of the phrases "ana" and "ben". Ana's key is 32 zero bytes. */
+const mockPubkys: Record<string, string> = { ana: 'y'.repeat(52), ben: 'b'.repeat(51) + 'y' };
+const { ana: ANA, ben: BEN } = mockPubkys;
 const OFFLINE = 'Failed to sign in: Request failed: HTTP transport error: error sending request';
 const CODE_REFUSED = 'signup failure: Request failed: Server responded with an error: 401 Unauthorized - Invalid token';
 const HOUR = 60 * 60 * 1000;
@@ -32,6 +33,8 @@ const mockLog: string[] = [];
 const mockSecureItems = new Map<string, string>();
 /** Results for the next calls. Without one, a call works. */
 const mockPubkyAnswers: Record<string, unknown[]> = {};
+/** The lookup of the user's homeserver. */
+const mockSessionIsCurrent = jest.fn<Promise<boolean>, string[]>();
 let mockHost: Record<string, unknown>;
 let mockEnrollment: unknown;
 let mockHomeserver: WalletHomeserver;
@@ -59,7 +62,7 @@ jest.mock('@synonymdev/react-native-pubky', () => {
     configureClient: async () => result.ok('done'),
     // The phrase of these tests is the name of the identity.
     mnemonicPhraseToKeypair: async (phrase: string) =>
-      result.ok({ secret_key: '5e'.repeat(32), public_key: `${phrase}-pubky` }),
+      result.ok({ secret_key: '5e'.repeat(32), public_key: mockPubkys[phrase] }),
     getHomeserver: async () => result.err('No homeserver found for this public key'),
     signUp: call('signUp', session),
     signIn: call('signIn', session),
@@ -67,6 +70,10 @@ jest.mock('@synonymdev/react-native-pubky', () => {
     sessionGetBytes: call('sessionGetBytes', () => ''),
   };
 });
+
+jest.mock('../../homeserver/sessionIsCurrent/sessionIsCurrent', () => ({
+  sessionIsCurrent: (...args: string[]) => mockSessionIsCurrent(...args),
+}));
 
 jest.mock('expo-secure-store', () => ({
   getItemAsync: async (name: string) => mockSecureItems.get(name) ?? null,
@@ -161,6 +168,7 @@ beforeEach(() => {
   mockLog.length = 0;
   mockSecureItems.clear();
   Object.keys(mockPubkyAnswers).forEach((name) => delete mockPubkyAnswers[name]);
+  mockSessionIsCurrent.mockReset().mockResolvedValue(true);
   mockDatabase = undefined;
   clearSetUpPubky();
 });
@@ -483,9 +491,6 @@ describe('a session that the homeserver refuses', () => {
 
   /** What Paykit does when it reads a private file with a session that has ended. */
   const readFile = async () => {
-    // The adapter asks for the session by the z-base-32 form of the identity.
-    const [name, value] = [...mockSecureItems].find(([, item]) => item.includes('grantSecret')) ?? ['', '{}'];
-    mockSecureItems.set(name, JSON.stringify({ ...JSON.parse(value), publicKey: 'y'.repeat(52) }));
     mockPubkyAnswers.sessionGetBytes = [err(Object.assign(new Error('refused'), { kind: 'server', status: 401 }))];
     await mockHomeserver.get(new ArrayBuffer(32), '/priv/file', 10_000n).catch(() => {});
     await settle();
@@ -554,10 +559,7 @@ describe('a session that the homeserver refuses', () => {
 
       const approve = jest.fn(async (...args: Parameters<typeof paykit.host.approveOwnEnrollment>) => {
         if (signIns() >= refusedUntil) return paykit.host.approveOwnEnrollment(...args);
-        // readFile changes the saved session, so put it back.
-        const saved = [...mockSecureItems];
         await readFile();
-        saved.forEach(([name, value]) => mockSecureItems.set(name, value));
         throw new WalletError.RetryLater(failure('homeserver'));
       });
       mockHost.approveOwnEnrollment = approve;
@@ -596,6 +598,61 @@ describe('a session that the homeserver refuses', () => {
       expect(signIns()).toBe(1);
       expect(approve).toHaveBeenCalledTimes(2);
     });
+  });
+});
+
+describe('the lookup of the homeserver after the wallet opened', () => {
+  const signIns = () => mockLog.filter((entry) => entry === 'signIn').length;
+
+  async function launch() {
+    const { paykit, readPhrase } = await setUpReady();
+    paykit.restart();
+    mockSessionIsCurrent.mockClear();
+    const service = new PaykitService();
+    await service.start(readPhrase);
+    await settle();
+    expect(service.getSnapshot()).toMatchObject({ state: 'ready', connection: 'online' });
+    expect(mockSessionIsCurrent.mock.calls).toEqual([[ANA, 'homeserver']]);
+    return service;
+  }
+
+  it('signs in once when the user has moved', async () => {
+    mockSessionIsCurrent.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await launch();
+    expect(signIns()).toBe(1);
+  });
+
+  it('changes nothing when the session is current', async () => {
+    await launch();
+    expect(signIns()).toBe(0);
+  });
+
+  it('changes nothing when it fails', async () => {
+    mockSessionIsCurrent.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error('offline'));
+    await launch();
+    expect(signIns()).toBe(0);
+  });
+
+  it.each([
+    ['during', (service: PaykitService, answer: () => void) => {
+      const signedOut = service.signOut();
+      answer();
+      return signedOut;
+    }],
+    ['after', async (service: PaykitService, answer: () => void) => {
+      await service.signOut();
+      answer();
+    }],
+  ])('does not delay the opening, and signs nobody in when it answers %s a sign-out', async (_name, signOut) => {
+    let answer = (_: boolean) => {};
+    mockSessionIsCurrent
+      .mockResolvedValueOnce(true)
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    const service = await launch();
+    await signOut(service, () => answer(false));
+    await settle();
+    expect(signIns()).toBe(0);
+    expect(service.getSnapshot()).toEqual({ state: 'not-set-up', publicKey: undefined });
   });
 });
 
@@ -737,6 +794,18 @@ describe('forgetting the identity', () => {
     const { service } = setUp();
     await service.forgetIdentity();
     expect(service.getSnapshot()).toMatchObject({ state: 'not-set-up' });
+  });
+
+  it('can be set up at the start after it failed before that', async () => {
+    const { service, readPhrase } = setUp();
+    jest.spyOn(mockSecureItems, 'delete').mockImplementationOnce(() => {
+      throw new Error('Keychain');
+    });
+    await expect(service.forgetIdentity()).rejects.toThrow('Keychain');
+    expect(service.getSnapshot()).toMatchObject({ state: 'failed', publicKey: undefined });
+
+    await service.start(readPhrase);
+    expect(service.getSnapshot()).toEqual({ state: 'not-set-up', publicKey: undefined });
   });
 
   it('throws when something could not be deleted, so that the caller keeps the phrase', async () => {

@@ -24,7 +24,10 @@ export type WalletHomeserverOptions = {
   session: (pubky: string) => Promise<HomeserverSession | undefined>;
   /** Whether `pubky` still names `homeserver` as its own, looked up past every cache. */
   sessionIsCurrent: (pubky: string, homeserver: string) => Promise<boolean>;
-  /** Called when the homeserver no longer accepts the session. Sign in again later, not inside this call. */
+  /**
+   * Called when the homeserver no longer accepts the session, or the user has
+   * moved to another one. Sign in again later, not inside this call.
+   */
   onSessionRejected: (pubky: string) => void;
   maxReadBytes?: number;
 };
@@ -202,7 +205,9 @@ export function createWalletHomeserver({
       try {
         const pubky = identityToPubky(identity);
         const { homeserver } = await requireSession(pubky);
-        return await sessionIsCurrent(pubky, homeserver);
+        const isCurrent = await sessionIsCurrent(pubky, homeserver);
+        if (!isCurrent) onSessionRejected(pubky);
+        return isCurrent;
       } catch (error) {
         throw toReadError(error);
       }

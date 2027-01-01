@@ -25,9 +25,12 @@ const homeserver = createWalletHomeserver({
   in `inSessionQueue`. Each call starts a new homeserver session, which ends
   the previous one of the same grant.
 - **Do not sign in inside `onSessionRejected`.** It only tells you that a new
-  sign-in is needed.
+  sign-in is needed: the homeserver refused the session, or `sessionIsCurrent`
+  answered `false`.
 - **Throw from `sessionIsCurrent` when the lookup fails.** `false` means the
   user has moved to another homeserver.
+- **Call the adapter's `sessionIsCurrent` once after the wallet opens.**
+  Paykit may not ask, and the old homeserver can go on accepting the session.
 
 ## How it answers
 

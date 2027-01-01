@@ -1,6 +1,6 @@
 // Words for the state of the wallet's pubky, shared by the You tab and the
 // setup screen. Pure, unit tested.
-import type { PaykitState, StopReason } from '../../paykit/service';
+import type { PaykitState, PaykitStatus, StopReason } from '../../paykit/service';
 
 type Failure = Extract<PaykitState, { state: 'failed' }>['failure'];
 
@@ -62,8 +62,7 @@ export function isPubkyProblem({ state }: PaykitState): boolean {
   return state === 'failed' || state === 'stopped' || state === 'removed';
 }
 
-/** Whether the same attempt would fail again: the person must enter a code or choose the other way in. */
-export function needsSetupForm(status: PaykitState): boolean {
-  if (status.state !== 'failed') return status.state === 'not-set-up';
-  return ['code-refused', 'already-exists', 'no-account'].includes(status.failure);
+/** Whether the person can enter a code or sign in now. After a failure too, so that they can choose the other way in. */
+export function needsSetupForm({ state, publicKey }: PaykitStatus): boolean {
+  return !publicKey && state !== 'working';
 }

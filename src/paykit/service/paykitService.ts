@@ -74,6 +74,8 @@ export class PaykitService {
       if (getSetUpPubky()) return this.attempt(() => this.connect());
       // A sign-out that the app did not survive, or a reinstall on iOS, can leave a session.
       await deleteSession().catch(() => console.warn('Could not delete the old Pubky session'));
+      // From a forgetIdentity that failed before this.
+      if (this.status.state === 'failed') this.setState({ state: 'not-set-up' });
     });
   }
 
@@ -189,6 +191,7 @@ export class PaykitService {
       this.open = await this.openWallet(identity);
       this.setState({ state: 'ready', connection: 'connecting' });
       if (this.inForeground) this.open.run();
+      this.open.checkSession(identity.publicKey);
     });
   }
 
@@ -226,8 +229,9 @@ export class PaykitService {
   }
 
   /**
-   * The homeserver refused the session. Paykit waits for the call that found
-   * this out, so the sign-in only gets a place in the queue here.
+   * The homeserver refused the session, or the user moved to another one.
+   * Paykit can wait for the call that found this out, so the sign-in only gets
+   * a place in the queue here.
    */
   private signInAgain(): void {
     if (this.signInQueued || performance.now() < this.nextSignInAt) return;
