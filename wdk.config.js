@@ -6,7 +6,8 @@
 //
 // `allowedMethods` limits which account methods the app can call over that
 // RPC bridge. Without it, any method is callable, including key export.
-// Keep it to what the app calls. After editing, run
+// Keep it to what the app calls; src/config/__tests__/wdkConfig.test.ts pins
+// the exact list, so a wider permission fails a test. After editing, run
 // `npx wdk-worklet-bundler generate` and cold-relaunch the app (the worklet
 // does not hot reload).
 /** @type {import('@tetherto/wdk-worklet-bundler').WdkBundleConfig} */
@@ -28,28 +29,22 @@ module.exports = {
         'getTokenBalances', // WDK's balance hooks batch token reads
         'quoteSendTransaction', // ETH send fee
         // General on-chain authority: it signs any call data (an ERC-20
-        // approve() included), so it is as powerful as 'signTypedData'.
-        // The app sends call data from one place only, the Aave faucet mint,
-        // behind isAllowedContractCall (src/wallet/faucet.ts). ETH sends use
-        // WDK's `send`, which takes no data.
+        // approve() included). The app sends call data from one place only,
+        // the Aave faucet mint, behind isAllowedContractCall
+        // (src/wallet/faucet.ts). ETH sends use WDK's `send`, which takes no
+        // data.
         'sendTransaction',
         'quoteTransfer', // USD₮ send fee
         'transfer', // USD₮ (ERC-20) send
         // Read-only: a transaction's finality, success and receipt logs.
-        // The payee checks a USD₮ payment proof with it before issuing a
-        // receipt; the payer finds its Transfer log to name in the proof;
         // Activity reads the receipt of our own pending sends until
         // Blockscout lists them (src/wallet/useActivity.ts).
         'getTransaction',
-        // EIP-712 signatures can authorize spending off chain (an ERC-20
-        // permit, for one), so the app signs exactly one domain with it:
-        // {"name":"Paykit ERC20 Payment","version":"1","chainId":<the build's EVM chain>}
-        // (11155111 on Sepolia, 42161 on Arbitrum; src/config/evmChain.ts)
-        // with the Erc20Payment / RequestBinding types, the payment proof
-        // of specs/erc20-payment-proofs.md. Every call goes through
-        // isErc20PaymentTypedData (src/wallet/erc20PaymentProof.ts) in
-        // signErc20Payment (src/wallet/usePaymentChecks.ts).
-        'signTypedData',
+        // 'signTypedData' is left out on purpose: nothing calls it now, and
+        // an EIP-712 signature can authorize spending off chain (an ERC-20
+        // permit, for one). PR 3 must restore it together with its guard:
+        // every call behind isErc20PaymentTypedData
+        // (src/wallet/erc20PaymentProof.ts).
       ],
     },
     bitcoin: {
@@ -57,11 +52,9 @@ module.exports = {
         'getAddress',
         'getBalance',
         'quoteSendTransaction', // BTC send fee
-        'sendTransaction', // BTC send and the contact-account "collect" transfer
+        'sendTransaction', // BTC send
         'getTransfers', // BTC history
-        'getMaxSpendable', // collect: how much of a contact account can move to account 0
-        // Read-only: the payer's own payment, to know when it confirmed.
-        'getTransaction',
+        'getMaxSpendable', // Max on the Send screen
       ],
     },
   },

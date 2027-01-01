@@ -64,7 +64,7 @@ describe('what a local send record adds to the indexed item', () => {
     expect(merged).toMatchObject({ timestamp: 2_500, fee: 150n });
   });
 
-  it('puts no fee on the receiving side of the same transaction (a Collect)', () => {
+  it('puts no fee on the receiving side of the same transaction', () => {
     const received = { ...btc, id: 'bitcoin:aa:in:0:0', direction: 'in' as const };
     const merged = mergeActivity([[received]], [localBtc]);
     expect(merged[0].fee).toBeUndefined();

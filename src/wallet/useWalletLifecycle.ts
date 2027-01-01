@@ -3,9 +3,7 @@
 //
 // WDK keeps one encrypted seed per wallet id in the Keychain/Keystore and
 // runs the wallet in a Bare worklet. This app manages exactly one wallet
-// (WALLET_ID). The same BIP-39 mnemonic also derives the Pubky identity for
-// Paykit (PaykitService.connect in src/paykit/PaykitService.ts), so "one recovery phrase restores
-// both" — testnet only, because the two key uses are not domain-separated.
+// (WALLET_ID).
 //
 // Never log or render the mnemonic outside the explicit "reveal" screen.
 import { useCallback, useMemo } from 'react';
@@ -35,9 +33,9 @@ export type WalletLifecycle = {
    */
   restoreWallet: (mnemonic: string) => Promise<void>;
   unlock: () => Promise<void>;
-  /** The phrase, for deriving the Pubky identity or the reveal screen. Keep it out of state and logs. */
+  /** The phrase, for the reveal screen. Keep it out of state and logs. */
   getMnemonic: () => Promise<string>;
-  /** True if `text` looks like a BIP-39 phrase (12 or 24 words; WDK and Paykit verify the checksum). */
+  /** True if `text` looks like a BIP-39 phrase (12 or 24 words; WDK verifies the checksum). */
   isValidMnemonic: (text: string) => boolean;
   /**
    * True if the Keychain/Keystore holds an encrypted seed for WALLET_ID.

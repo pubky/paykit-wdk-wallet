@@ -51,8 +51,8 @@ export type EvmFunding =
 
 /**
  * How the payee decides when a USD₮ payment was made, to refuse one from
- * before the request. The numbers live with the rule, in
- * src/paykit/paymentProofs.ts.
+ * before the request. Nothing reads it until PR 3 brings the payment
+ * proofs back.
  *
  * 'slot-bound': at most one block per 12 s slot, so n confirmations mean
  * the transaction was mined at least (n-1) slots ago. Holds on Sepolia only.
@@ -78,7 +78,7 @@ export type EvmChainProfile = {
   readonly explorer: string | undefined;
   /** Blockscout v2 API base for Activity history; none where no indexer is known. */
   readonly activityApi: string | undefined;
-  /** The Paykit endpoint id for our USD₮ address (src/config/paykit.ts ENDPOINT_USDT). */
+  /** The Paykit endpoint id for our USD₮ address; unused until PR 2 brings Paykit back. */
   readonly endpointId: UsdtEndpointId;
   readonly funding: EvmFunding;
   readonly paymentTime: EvmPaymentTime;

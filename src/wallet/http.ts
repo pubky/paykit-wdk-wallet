@@ -1,10 +1,10 @@
 // A JSON fetch that gives up after a timeout: FETCH_TIMEOUT_MS unless the
 // caller passes its own. React Native's fetch never times out on its own,
-// and a stalled API must not leave a screen or a payment check waiting
+// and a stalled API must not leave a screen waiting
 // forever. Used at the default for the Bitcoin network's esplora
-// (./esplora.ts) and the EVM chain's JSON-RPC (./usePaymentChecks.ts), and
-// with a longer timeout for Blockscout (./useActivity.ts), which is often
-// slow but working.
+// (./esplora.ts), and with a longer timeout for Blockscout
+// (./useActivity.ts), which is often slow but working.
+// Nothing sends a POST for now; PR 3 reuses that option for JSON-RPC.
 export const FETCH_TIMEOUT_MS = 5_000;
 
 /** An HTTP error answer (not a network error or timeout), so a caller can treat it on its own. */

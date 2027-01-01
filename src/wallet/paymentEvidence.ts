@@ -3,7 +3,7 @@
 // A payee that receives a Paykit payment proof does not trust it: it looks
 // the transaction up itself. These pure parsers turn what WDK returns over
 // its RPC bridge (JSON, bigints as strings) into small facts the
-// verification rules in src/paykit/paymentProofs.ts can check:
+// verification rules can check:
 //
 //   Bitcoin   WDK's `getTransfers` on the account that received the money
 //             (each contact pays us at their own Bitcoin account). Rows for
@@ -17,6 +17,9 @@
 // The payer uses the same parsers to know when its own payment settled
 // and, for USD₮, which receipt log is its Transfer (the proof names it).
 // No native imports; unit tested.
+//
+// For now only useActivity reads it (evmTransactionFrom, sendOutcomeOf);
+// PR 3 reuses the rest.
 import type { ActivityItem } from './activity';
 import { ERC20_TRANSFER_TOPIC } from './erc20PaymentProof';
 import { isEvmHash32 } from './txid';

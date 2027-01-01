@@ -85,7 +85,7 @@ export function sendErrorMessage(error: unknown, asset: AssetId): string {
 }
 
 /**
- * Why a send (or a faucet mint, or a collect) failed, and whether it may
+ * Why a send (or a faucet mint) failed, and whether it may
  * have gone out anyway.
  *
  *   'not-sent'  WDK refused before broadcasting (dust, balance, checksum,
