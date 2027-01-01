@@ -4,15 +4,27 @@ Gives Paykit its `PaymentMethod` on top of Tether WDK. It pays and checks
 payments in Bitcoin and in USD₮ on an EVM chain.
 
 ```ts
-const { method, addresses } = createPaymentMethod(database);
+const { method, addresses, journal } = createPaymentMethod(database);
 const host = new WalletHost(store, homeserver, method, method.declaration, method.endpoints);
 
 // For a Payment Request, or for one version of a contact's Private Payment List:
 const address = await addresses.issue(payerPubky, 'request'); // or 'list'
+
+// How a payment stands, and when that changes:
+journal.stateOf(attemptId); // { state, txId }, or undefined if it is not known
+const stop = journal.onChange(() => refreshSoon());
 ```
 
 `database` is the same encrypted database that holds Paykit's own state. The
 journal of payments and Paykit's state must be kept or lost together.
+
+This app issues addresses for requests only. Its lists hold no Bitcoin, because
+a Bitcoin payment without a request cannot be credited.
+
+`journal` is a view for the app, without the signed transactions. Use it to show
+"paid" early: Paykit answers a payment call only after it has written its own
+record. **`onChange` runs inside a call that Paykit waits for**, so start the
+work there and never wait for the wallet.
 
 ## The files
 

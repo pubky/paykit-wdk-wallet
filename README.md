@@ -4,24 +4,28 @@ A React Native example wallet built on
 [Tether WDK](https://wdk.tether.io/) and
 [Pubky Paykit](https://github.com/pubky/paykit-rs) 0.2. WDK holds the keys
 and moves test Bitcoin and test USD₮. Paykit connects the wallet to its
-user's pubky, a public key that people can know them by.
+user's pubky, a public key that people can know them by, and lets them ask
+other people for money and pay them.
 
 > **Testnet only. Not production software.** This repository is a reference
 > for developers. Keys are stored with simple demo-grade protection. Never
 > put real funds on a phrase from this app.
 
-> **You cannot pay a person yet.** This version has the code that pays and
-> checks Paykit payments in Bitcoin and USD₮, but no screen uses it. The screens
-> still pay addresses only. Contacts and payment requests come in the next PR:
-> see [`docs/PLAN.md`](docs/PLAN.md).
+> **Paying people is new, and not checked on a phone yet.** Contacts, payment
+> requests and payments to people pass their unit tests, which use a stand-in
+> for Paykit. See [Status](#status).
 
 ## Status
 
-What works today: create or restore a wallet, see balances, receive, send
-with a fee quote, scan a payment code, mint test USD₮, read activity, and set
-up a pubky from the wallet's recovery phrase and keep Paykit connected.
-New in this version, without a screen: WDK is Paykit's payment method. It pays
-in Bitcoin and test USD₮, makes the payment proofs, and checks received ones.
+What the app does: create or restore a wallet, see balances, receive, send
+with a fee quote, scan a payment code or a pubky, mint test USD₮, read activity,
+and set up a pubky from the wallet's recovery phrase.
+
+New in this version: add contacts by their pubky, ask them for Bitcoin or test
+USD₮, answer their requests, and pay them. WDK makes the payments, and Paykit
+carries the requests and the payment proofs. Received Bitcoin that a contact
+paid does not show in the balance yet
+([limits](docs/PAYKIT-NOTES.md#limits-of-this-app)).
 
 Checks of this version, on 1 January 2027:
 
@@ -29,18 +33,28 @@ Checks of this version, on 1 January 2027:
 |---|---|
 | Typecheck, lint and the unit tests | Pass |
 | The test vectors of Paykit's two payment-proof specs (part of the unit tests) | Pass |
+| Two scripted wallets that ask and pay each other (part of the unit tests). This checks the app's code, not Paykit: Paykit's package cannot run in Jest | Pass |
+| Contacts, requests and payments between two phones or simulators | Not run |
+| A build for iOS or Android | Not run |
+
+The unit tests run on Node with stand-ins for the native modules. They do not
+prove that the native parts work on a phone.
+
+The version before this one added the payment method, without a screen. Its
+checks, on the same day:
+
+| Check | Result |
+|---|---|
 | `expo export` for both platforms, and a Debug build for iOS | Pass |
 | The payment method in the app on an iPhone 17 simulator: pay in Bitcoin on Mutinynet and in USD₮ on Sepolia, check the proofs, refuse a wrong amount (USD₮) and a second payment to one Bitcoin address | Pass |
 | The same, with the app killed while it paid in USD₮: after a relaunch, the payment is found and was made once | Pass |
 | The payment method on Node with the real WDK wallets, on the same networks: also a lost broadcast in each asset, two USD₮ payments at once, and a proof claimed by somebody else | Pass |
 | A Release build, and anything on Android | Not run |
-| A payment that Paykit itself starts, with its proof sent to the payee | Not run: it needs the screens of the next PR |
 
-No screen pays through Paykit yet, so temporary test code, which is not in this
-repository, called the payment method. The unit tests run on Node with stand-ins
-for the native modules. They do not prove that the native parts work on a phone.
+No screen paid through Paykit then, so temporary test code, which is not in this
+repository, called the payment method.
 
-The version before this one, without the payment method, ran on the same day.
+The version before that, without the payment method, ran on the same day.
 These were Release builds on an iPhone 17 simulator (iOS 26.5) and an Android
 API 36 emulator (arm64), against the staging homeserver and Dispatch:
 
@@ -101,6 +115,13 @@ wallet fails, and with 0.16 the worklet stops at start.
 The `bare-*` versions under `overrides` in `package.json` belong to the
 same set, so change them together.
 
+### If you set up Pubky with an earlier version of this rewrite
+
+Go to You > Pubky, tap **Sign out of Pubky**, then set it up again with **I
+already have an account**. The app now needs permission to manage contacts, and
+it asks for its permissions only when it is set up. Without it, each contact
+stays at "Waiting for them to add you".
+
 ### Upgrading from the Paykit 0.1 version
 
 There is no migration. Start from a fresh install, and on iOS from an
@@ -122,11 +143,16 @@ erased simulator.
 | Balances: Bitcoin, USD₮ and ETH for gas | Wallet tab | `src/features/wallet/WalletScreen.tsx`, `src/wallet/useWalletBalances.ts` |
 | Receive: address and QR code | Wallet > Receive | `src/features/wallet/ReceiveScreen.tsx`, `src/features/wallet/receive/ReceiveCard.tsx` |
 | Send with a fee quote | Wallet > Send | `src/features/wallet/SendScreen.tsx`, `src/features/wallet/send/SendReview.tsx`, `src/wallet/useSend.ts` |
-| Scan a payment code: camera, photo or paste | Wallet > Scan | `src/features/wallet/scan/ScanQrScreen.tsx`, `src/features/wallet/scan/parseScannedCode.ts` |
+| Scan a payment code or a pubky: camera, photo or paste | Wallet > Scan | `src/features/wallet/scan/ScanQrScreen.tsx`, `src/features/wallet/scan/parseScannedCode.ts` |
 | Transaction history | Wallet > Activity, Activity detail | `src/wallet/useActivity.ts`, `src/features/wallet/activity/ActivityRow.tsx` |
 | Mint test USD₮ (Aave faucet) | You > Test funds | `src/features/wallet/GetTestUsdtButton.tsx`, `src/wallet/useUsdtFaucet.ts` |
 | Set up a pubky: create one with an invite code, or sign in | You > Pubky > Set up Pubky | `src/features/you/PubkySetupScreen.tsx`, `src/pubky/account.ts`, `src/paykit/service/enrol.ts` |
 | See the pubky and its connection, sign with this phone, sign out | You > Pubky | `src/features/you/PubkySection.tsx`, `src/paykit/service/paykitService.ts` |
+| Contacts: add, rename, remove | Contacts tab | `src/features/contacts/ContactsScreen.tsx`, `src/paykit/service/contacts.ts` |
+| Show or share your own pubky | Contacts > My pubky | `src/features/contacts/MyPubkyScreen.tsx` |
+| Ask a contact for Bitcoin or USD₮, and cancel a request | Contacts > a person > Ask for money | `src/features/contacts/AskScreen.tsx`, `src/paykit/service/selling.ts` |
+| Pay or reject a request | Contacts > Requests for you | `src/features/contacts/RequestScreen.tsx`, `src/features/contacts/PayScreen.tsx`, `src/paykit/service/paying.ts` |
+| Pay a contact in USD₮ without a request | Contacts > a person > Pay | `src/features/contacts/PayScreen.tsx`, `src/paykit/service/paying.ts` |
 | Show the recovery phrase | You > Recovery phrase | `src/features/you/RecoveryPhraseSection.tsx` |
 | Networks, Pubky servers and package versions in use | You > Network details | `src/features/you/NetworkDetailsSection.tsx` |
 
@@ -145,7 +171,7 @@ together.
 | `src/paykit/store/` | Paykit's encrypted store. You can copy this folder into another app. |
 | `src/paykit/homeserver/` | Paykit's access to Pubky homeservers. You can copy this one too. |
 | `src/paykit/method/` | WDK as Paykit's payment method: pays and checks Bitcoin and USD₮ |
-| `src/paykit/service/` | Connects the wallet to Paykit and keeps it running |
+| `src/paykit/service/` | Connects the wallet to Paykit, keeps it running, and does the work for contacts, requests and payments |
 | `src/config/` | Networks, servers and versions |
 | `plugins/` | Expo config plugins for the native projects |
 
@@ -285,7 +311,8 @@ Two steps need a person:
    user and IP address per day.
 
 `node scripts/fund-status.mjs --contacts 3` also prints Bitcoin accounts 1
-to 3, where the Paykit 0.1 version received money from contacts.
+to 3. Bitcoin that contacts pay for a request arrives on account 1 and up, as
+it did in the Paykit 0.1 version.
 
 Background, as researched in October 2026:
 [`docs/research/04-testnet-funding.md`](docs/research/04-testnet-funding.md).
@@ -313,6 +340,41 @@ Only one app or device signs for a pubky. If another one does, the app says
 so and offers **Sign with this phone**, which stops the other one from
 signing.
 
+## Ask and pay between two wallets
+
+You need two installs, A and B, each with its own recovery phrase and its own
+pubky. To create both pubkys you need two invite codes. B pays, so fund B: test
+Bitcoin for a Bitcoin request, and test USD₮ plus a little Sepolia ETH for a
+USD₮ one. Keep both apps in front, because Paykit works only then.
+
+1. **Add each other.** On A, open Contacts > **My pubky**. On B, open Contacts >
+   **Add contact**, scan the code or paste the key, and type a name. Then do the
+   same the other way round. Each side shows "Waiting for them to add you" until
+   the other wallet has taken its first message. That can take a few minutes.
+2. **Ask.** On A, open the contact, tap **Ask for money**, choose Bitcoin or
+   USD₮, type the amount and a note, and tap **Ask**.
+3. **Pay.** On B, open the request under **Requests for you** and tap **Pay**.
+   Check the person, the amount and the address, then tap **Pay** once more.
+4. **See it arrive.** On A, the request goes from "They say that they paid. We
+   are checking it." to "Paid." A Bitcoin payment needs a block first, and A
+   looks again after pauses that grow from 30 seconds to 10 minutes.
+
+B can also **Reject** the request, and A can **Cancel** it. A payment that is
+already on its way still counts.
+
+To pay without a request, open the contact on B and tap **Pay**. That works in
+USD₮ only: a Bitcoin payment does not show who made it.
+
+If the app says "We do not know yet if this was sent", do not pay again. It
+keeps checking by itself.
+
+Simulators cannot scan each other's screens. Tap the key on **My pubky** to copy
+it, move it to the other simulator, and tap **Paste** there:
+
+```sh
+xcrun simctl pbpaste <udid of A> | xcrun simctl pbcopy <udid of B>
+```
+
 ## Run on Bitkit's networks
 
 Two build-time switches move the wallet to the networks that Bitkit's Debug
@@ -327,8 +389,8 @@ builds use. Any unknown value stops the app at launch.
 
 Use a separate install for each mode. The guides are
 [`docs/BITKIT-DEMO.md`](docs/BITKIT-DEMO.md) (Bitcoin) and
-[`docs/BITKIT-USDT-FORK.md`](docs/BITKIT-USDT-FORK.md) (USD₮). Paying
-Bitkit by pubky returns in a later PR ([`docs/PLAN.md`](docs/PLAN.md)).
+[`docs/BITKIT-USDT-FORK.md`](docs/BITKIT-USDT-FORK.md) (USD₮). Both use
+addresses. Nobody has tried to pay between this version and Bitkit by pubky.
 
 ## Checks
 
@@ -352,7 +414,7 @@ xcrun simctl spawn <udid> defaults write com.jasonvdb.paykitwdkwallet EXDevMenuS
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): how the app is built.
 - [`docs/PAYKIT-NOTES.md`](docs/PAYKIT-NOTES.md): what to know before you
-  use Paykit 0.2 in React Native.
+  use Paykit 0.2 in React Native, the limits of this app, and gaps in Paykit.
 - [`src/paykit/method/README.md`](src/paykit/method/README.md): how WDK pays
   for Paykit, and how to use that in another app.
 - [`src/paykit/store/README.md`](src/paykit/store/README.md) and
