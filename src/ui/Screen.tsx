@@ -5,7 +5,7 @@
 // `scroll` wraps content in a ScrollView (with optional pull to refresh);
 // `footer` pins actions to the bottom, above the home indicator.
 import type { ReactNode } from 'react';
-import { KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView, type Edge } from 'react-native-safe-area-context';
 
 import { TestnetChip } from './Chip';
@@ -59,7 +59,8 @@ export function Screen({
 
   return (
     <SafeAreaView style={styles.root} edges={edges} testID={testID}>
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      {/* Android needs the padding too: with edge-to-edge, the window no longer resizes for the keyboard. */}
+      <KeyboardAvoidingView style={styles.flex} behavior="padding">
         {header}
         {scroll ? (
           <ScrollView
