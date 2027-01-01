@@ -65,7 +65,7 @@ There is no migration from the Paykit 0.1 version.
 5. **Backup and restore (done, this version).** An encrypted backup in the user's
    homeserver ([README](../src/paykit/backup/README.md)). A sign-out, a reinstall
    or a lost phone no longer loses the contacts, the requests and the record of
-   who got which Bitcoin address. It has not run on a device yet.
+   who got which Bitcoin address. It was checked on an Android emulator, not on iOS.
 
 After that: run backup and restore on two devices. Then show Bitcoin that
 contacts paid, and move it to the spending account

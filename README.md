@@ -11,9 +11,9 @@ other people for money and pay them.
 > for developers. Keys are stored with simple demo-grade protection. Never
 > put real funds on a phrase from this app.
 
-> **Backup and restore have not run on a device yet.** Only the unit tests cover
-> them. Contacts, requests and payments to people were checked on an Android
-> emulator, not on iOS or a physical phone. See [Status](#status).
+> **Checked on an Android emulator only.** Contacts, requests, payments to
+> people, backup and restore have not run on iOS or on a physical phone. See
+> [Status](#status).
 
 ## Status
 
@@ -35,9 +35,25 @@ Checks of this version:
 | Check | Result |
 |---|---|
 | Typecheck, lint and the unit tests | Pass |
-| Backup and restore, with stand-ins for Paykit and the homeserver (part of the unit tests) | Pass |
-| Backup and restore on a device, with the real Paykit and homeserver | Not run |
-| A native build for iOS or Android | Not run |
+| A Release build for Android | Pass |
+| A native build for iOS, and anything on a physical phone | Not run |
+
+Two wallets then ran in Release builds on an Android API 36 emulator (arm64) on
+2 January 2027, against the staging homeserver and Dispatch:
+
+| Check of backup and restore on Android | Result |
+|---|---|
+| A backup is made by itself after a change | Pass |
+| Delete the app's data and restore the phrase: contacts, requests and payments are back | Pass |
+| Sign out and in again, then ask and pay | Pass |
+| Delete the data a few seconds after a payment. The restored app shows it as paid, and the other person gets the proof | Pass |
+| Delete the data right after the money went out, before any backup | The app says that it does not know yet, and does not let you pay again |
+| Restore on a second phone: the first one pauses. **Use this phone** takes it back | Pass |
+| Sign out without a connection, or on the paused phone | The app warns before it deletes anything |
+| A backup that the app cannot open: it is not replaced until the user starts over | Pass |
+
+Only the unit tests cover the buttons **I paid this** and **I did not pay this**,
+because they appear 24 hours after an unfinished payment at the earliest.
 
 The version before this one added contacts, requests and payments to people. Its
 checks, on 1 January 2027:
