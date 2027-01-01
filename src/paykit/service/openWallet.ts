@@ -24,11 +24,17 @@ const LEAVE_LIMIT_MS = 5_000n;
 /** How often the host guide ("Approve an app") wants resumeAppApprovals on a return to the front. */
 const APPROVALS_INTERVAL_MS = 60 * 60 * 1000;
 
-export type OpenWalletOptions = {
+/** What the user asked for and has not happened yet. */
+export type PendingRequests = {
   /** Forget the enrolment on record and make a new app. */
   asNewApp: boolean;
-  /** Make this phone the signer first. Only when the user asks for it. */
+  /** Make this phone the signer first. */
   takeOver: boolean;
+};
+
+export type OpenWalletOptions = {
+  /** `open` sets each one to false as soon as it is done, also when a later step fails. */
+  pending: PendingRequests;
   readPhrase: () => Promise<string>;
   onFeedState: (state: FeedState) => void;
   /** Paykit waits for the call that reports this, so only note it. */
@@ -75,8 +81,15 @@ export class OpenWallet {
         randomBytes: (length) => getRandomValues(new Uint8Array(length)),
       };
 
-      if (options.asNewApp) setup.records.clear();
-      if (options.takeOver) await takeOverSigning(setup, identity);
+      const { pending } = options;
+      if (pending.asNewApp) {
+        setup.records.clear();
+        pending.asNewApp = false;
+      }
+      if (pending.takeOver) {
+        await takeOverSigning(setup, identity);
+        pending.takeOver = false;
+      }
       // The bindings return the class, which also has uniffiDestroy.
       const wallet = (await enrol(setup, identity)) as NativeWallet;
       return new OpenWallet(wallet, setup, database, options.readPhrase, options.onFeedState);

@@ -270,6 +270,23 @@ describe('setting up', () => {
     expect(paykit.joinedApps).toHaveLength(2);
     expect(takeovers()).toBe(1);
   });
+
+  it('a retry does not repeat a takeover that worked before a later step failed', async () => {
+    const { service, readPhrase, paykit } = setUp();
+    paykit.identitySigner = 'f'.repeat(32);
+    await service.start(readPhrase);
+    await service.setUp({ signIn: true });
+    paykit.afterCall = (call) => {
+      if (call === 'approveOwnEnrollment') throw new WalletError.RetryLater(failure('dispatch_unavailable'));
+    };
+    await service.takeOverSigning();
+    expect(service.getSnapshot()).toMatchObject({ state: 'failed', failure: 'try-again' });
+
+    paykit.afterCall = () => {};
+    await service.retry();
+    expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
+    expect(paykit.calls.filter((call) => call === 'takeOverSigning')).toHaveLength(1);
+  });
 });
 
 describe('a launch', () => {
@@ -353,6 +370,22 @@ describe('a wallet that is open', () => {
     expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
     expect(paykit.joinedApps).toHaveLength(2);
     expect(wallets[0].uniffiDestroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('still connects as a new app when the first retry fails before it forgets the old one', async () => {
+    const { service, wallet, paykit } = await setUpReady();
+    wallet().reads.push(new WalletError.NeedsUser(failure('app_removed')));
+    wallet().wake(FeedWake.Ready);
+    await settle();
+    jest.spyOn(EnrolmentRecords.prototype, 'clear').mockImplementationOnce(() => {
+      throw new StorageError.Full();
+    });
+    await service.retry();
+    expect(service.getSnapshot()).toMatchObject({ state: 'failed', failure: 'storage' });
+
+    await service.retry();
+    expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
+    expect(paykit.joinedApps).toHaveLength(2);
   });
 
   it('closes completely before a retry opens the store again', async () => {
@@ -508,6 +541,61 @@ describe('a session that the homeserver refuses', () => {
     mockLog.length = 0;
     await readFile();
     expect(signIns()).toBe(1);
+  });
+
+  describe('while the wallet opens', () => {
+    /** A removed app. The homeserver refuses its session until the given number of sign-ins. */
+    async function setUpRemoved({ refusedUntil }: { refusedUntil: number }) {
+      const phone = await setUpReady();
+      const { wallet, paykit } = phone;
+      wallet().reads.push(new WalletError.NeedsUser(failure('app_removed')));
+      wallet().wake(FeedWake.Ready);
+      await settle();
+
+      const approve = jest.fn(async (...args: Parameters<typeof paykit.host.approveOwnEnrollment>) => {
+        if (signIns() >= refusedUntil) return paykit.host.approveOwnEnrollment(...args);
+        // readFile changes the saved session, so put it back.
+        const saved = [...mockSecureItems];
+        await readFile();
+        saved.forEach(([name, value]) => mockSecureItems.set(name, value));
+        throw new WalletError.RetryLater(failure('homeserver'));
+      });
+      mockHost.approveOwnEnrollment = approve;
+      return { ...phone, approve };
+    }
+
+    it('is replaced at once, and the wallet opens as a new app', async () => {
+      const { service, paykit } = await setUpRemoved({ refusedUntil: 1 });
+      await service.retry();
+      await settle();
+      expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
+      expect(paykit.joinedApps).toHaveLength(2);
+      expect(signIns()).toBe(1);
+    });
+
+    it('shows why the sign-in failed, and a retry signs in again without a pause', async () => {
+      const { service, paykit, approve } = await setUpRemoved({ refusedUntil: 2 });
+      mockPubkyAnswers.signIn = [err(OFFLINE)];
+      await service.retry();
+      await settle();
+      expect(service.getSnapshot()).toMatchObject({ state: 'failed', failure: 'unreachable' });
+      expect(signIns()).toBe(1);
+      expect(approve).toHaveBeenCalledTimes(1);
+
+      await service.retry();
+      expect(service.getSnapshot()).toMatchObject({ state: 'ready' });
+      expect(paykit.joinedApps).toHaveLength(2);
+      expect(signIns()).toBe(2);
+    });
+
+    it('is replaced only once when the new session is refused too', async () => {
+      const { service, approve } = await setUpRemoved({ refusedUntil: Infinity });
+      await service.retry();
+      await settle();
+      expect(service.getSnapshot()).toMatchObject({ state: 'failed', failure: 'try-again' });
+      expect(signIns()).toBe(1);
+      expect(approve).toHaveBeenCalledTimes(2);
+    });
   });
 });
 

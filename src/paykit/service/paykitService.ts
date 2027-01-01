@@ -7,13 +7,13 @@
 import { signIn, signInAs, signOut, signUp } from '../../pubky/account';
 import { AccountError, type AccountFailure } from '../../pubky/accountErrors';
 import { configurePubkyClient } from '../../pubky/client';
-import { withIdentitySecret } from '../../pubky/identity';
+import { withIdentitySecret, type PubkyIdentity } from '../../pubky/identity';
 import { deleteSession, loadSession } from '../../pubky/sessionStorage';
 import { clearSetUpPubky, getSetUpPubky, saveSetUpPubky } from '../../settings/appSettings';
 import { createSerialQueue } from '../homeserver';
 import { deleteWalletDatabase } from '../store';
 import type { FeedState, StopReason } from './hostLoop';
-import { OpenWallet } from './openWallet';
+import { OpenWallet, type PendingRequests } from './openWallet';
 import { failureFrom, withPaykitErrors, type PaykitFailure } from './paykitErrors';
 import { deleteSignerId } from './signerIdStorage';
 
@@ -54,8 +54,9 @@ export class PaykitService {
   private open: OpenWallet | undefined;
   /** The pubky of a sign-out that has not finished. */
   private signingOut: string | undefined;
-  /** What `retry` runs: the attempt that failed, or a plain `connect` after one that worked. */
+  /** What `retry` runs. */
   private lastAttempt: () => Promise<void> = async () => {};
+  private pending: PendingRequests = { asNewApp: false, takeOver: false };
 
   readonly getSnapshot = (): PaykitStatus => this.status;
 
@@ -86,6 +87,8 @@ export class PaykitService {
           'code' in request ? await signUp(this.readPhrase, request.code) : await signIn(this.readPhrase);
         saveSetUpPubky(session.publicKey);
         this.nextSignInAt = 0;
+        // What was asked for before a sign-out does not count any more.
+        this.pending = { asNewApp: false, takeOver: false };
         // An attempt of its own, so that a retry does not use the code again.
         await this.attempt(() => this.connect());
       });
@@ -95,14 +98,21 @@ export class PaykitService {
   /** Call this only when the user asks for it. */
   retry(): Promise<void> {
     return this.inTurn(async () => {
-      if (this.status.state !== 'ready') await this.lastAttempt();
+      const { status } = this;
+      if (status.state === 'ready') return;
+      if (status.state === 'removed' || (status.state === 'failed' && status.failure === 'start-over')) {
+        this.pending.asNewApp = true;
+      }
+      await this.lastAttempt();
     });
   }
 
   /** Makes this phone the signer. Call this only when the user asks for it. */
   takeOverSigning(): Promise<void> {
     return this.inTurn(async () => {
-      if (this.status.state === 'signer-elsewhere') await this.attempt(() => this.connect({ takeOver: true }));
+      if (this.status.state !== 'signer-elsewhere') return;
+      this.pending.takeOver = true;
+      await this.attempt(() => this.connect());
     });
   }
 
@@ -163,9 +173,7 @@ export class PaykitService {
   }
 
   /** Opens the wallet, and enrols it first if that is not finished. */
-  private async connect({ takeOver = false } = {}): Promise<void> {
-    const { status } = this;
-    const asNewApp = status.state === 'removed' || (status.state === 'failed' && status.failure === 'start-over');
+  private async connect(): Promise<void> {
     this.setState({ state: 'working', step: 'connecting' });
     await this.closeWallet();
     await configurePubkyClient();
@@ -178,18 +186,37 @@ export class PaykitService {
         return;
       }
       if (!(await loadSession(identity.publicKey))) await signInAs(identity);
-      this.open = await withPaykitErrors(() =>
-        OpenWallet.open(identity, {
-          asNewApp,
-          takeOver,
-          readPhrase: () => this.readPhrase(),
-          onFeedState: (state) => this.setState(stateFromFeed(state)),
-          onSessionRejected: () => this.signInAgain(),
-        }),
-      );
+      this.open = await this.openWallet(identity);
       this.setState({ state: 'ready', connection: 'connecting' });
       if (this.inForeground) this.open.run();
     });
+  }
+
+  /** If this fails and the homeserver refused the session, signs in and tries once more. */
+  private async openWallet(identity: PubkyIdentity): Promise<OpenWallet> {
+    let sessionRejected = false;
+    const open = () =>
+      withPaykitErrors(() =>
+        OpenWallet.open(identity, {
+          pending: this.pending,
+          readPhrase: () => this.readPhrase(),
+          onFeedState: (state) => this.setState(stateFromFeed(state)),
+          onSessionRejected: () => {
+            if (this.open) this.signInAgain();
+            else sessionRejected = true;
+          },
+        }),
+      );
+
+    try {
+      const wallet = await open();
+      if (sessionRejected) this.signInAgain();
+      return wallet;
+    } catch (error) {
+      if (!sessionRejected) throw error;
+      await signInAs(identity);
+      return open();
+    }
   }
 
   private async closeWallet(options?: { leave: boolean }): Promise<void> {
@@ -219,8 +246,6 @@ export class PaykitService {
     this.lastAttempt = () => this.attempt(action);
     try {
       await action();
-      // Not `action` again: a retry must never repeat a takeover that worked.
-      this.lastAttempt = () => this.attempt(() => this.connect());
     } catch (error) {
       this.setState(stateAfter(error));
     }

@@ -246,7 +246,12 @@ Paykit keeps its duty events until the app acknowledges them. This version
 acknowledges none, because it does not store them yet.
 
 If the homeserver refuses the session, the app signs in again from the
-recovery phrase, at most once a minute.
+recovery phrase, at most once a minute. If that happens while the wallet
+opens and the opening fails, the app signs in and opens the wallet once more
+right away.
+
+A retry does only what is left. It repeats a takeover of signing that
+failed, but not one that worked.
 
 ### Signing out and replacing the wallet
 
