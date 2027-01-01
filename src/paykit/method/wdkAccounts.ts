@@ -4,11 +4,11 @@
 // WDK gives its calls no time limit, so callers set one.
 import { EVM_CHAIN } from '../../config/evmChain';
 import { BTC_NETWORK, EVM_NETWORK } from '../../config/wdk';
-import { isErc20PaymentTypedData, type Erc20PaymentTypedData } from '../../wallet/erc20PaymentProof';
 // By path, because the package exports only hooks for this, and Paykit calls
 // the payment method outside React. useAccount makes its calls through this too.
 // Check the path when you update the package.
 import { AccountService } from '../../../node_modules/@tetherto/wdk-react-native-core/src/services/accountService';
+import { isErc20PaymentTypedData, type Erc20PaymentTypedData } from './usdt/proof';
 
 /** All payments are made from this account. */
 const SPENDING_ACCOUNT = 0;
