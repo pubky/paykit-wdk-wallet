@@ -23,7 +23,7 @@ Recorded for this version on 1 January 2027:
 | Check | Result |
 |---|---|
 | `npm ci` and the WDK worklet bundle | Pass |
-| Typecheck, lint and unit tests (20 suites, 207 tests) | Pass |
+| Typecheck, lint and unit tests (23 suites, 219 tests) | Pass |
 | `expo export`: Metro bundles the app for iOS and Android | Pass |
 | `expo prebuild` generates the iOS and Android projects | Pass |
 | Release build runs on an iPhone 17 simulator (iOS 26.5) | Pass |
