@@ -1,32 +1,29 @@
-// Scan a code (modal): a pay-me code (pubky), a payment link, or a
-// Bitcoin / Ethereum test address. It goes to Add person or Send; see
-// ./scan/parseScannedCode.ts for what is accepted and why.
+// Scan a code (modal): a payment link, or a Bitcoin / Ethereum test
+// address. It goes to Send; see ./parseScannedCode.ts for what is accepted
+// and why.
 //
 // Three ways in, because simulators have no camera (the iOS simulator
 // shows a black preview):
 //   1. the camera (expo-camera, QR only), after asking for permission;
 //   2. a photo of a code from the library (expo-camera's scanFromURLAsync),
-//      e.g. a screenshot of the other phone's pay-me code;
+//      e.g. a screenshot of the other phone's Receive screen;
 //   3. paste.
 //
-// Everything scanned is untrusted. The parser checks shapes, and a pubky
-// is validated by the SDK (normalizeKey) before Add person opens. Nothing
-// is paid from here: Send opens with the recipient filled in, and the
-// person still chooses the amount and reviews the fee.
+// Everything scanned is untrusted and never logged. Nothing is paid from
+// here: Send opens with the recipient filled in, and the person still
+// chooses the amount and reviews the fee.
 import * as Clipboard from 'expo-clipboard';
 import { CameraView, scanFromURLAsync, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { useRef, useState } from 'react';
 import { Linking, Pressable, StyleSheet, View } from 'react-native';
 
-import { BTC_CHAIN } from '../../config/btcChain';
-import type { RootScreenProps } from '../../navigation/types';
-import { describeError, usePaykit } from '../../paykit';
-import { Button, Input, SheetScreen, Text, colors, radii, space } from '../../ui';
-import { parseScannedCode } from './scan/parseScannedCode';
+import { BTC_CHAIN } from '../../../config/btcChain';
+import type { RootScreenProps } from '../../../navigation/types';
+import { Button, Input, SheetScreen, Text, colors, radii, space } from '../../../ui';
+import { parseScannedCode } from './parseScannedCode';
 
 export function ScanQrScreen({ navigation }: RootScreenProps<'ScanQr'>) {
-  const { service, log } = usePaykit();
   const [permission, requestPermission] = useCameraPermissions();
   const [pasted, setPasted] = useState('');
   const [error, setError] = useState<string>();
@@ -39,27 +36,7 @@ export function ScanQrScreen({ navigation }: RootScreenProps<'ScanQr'>) {
       setError(code.message);
       return false;
     }
-    if (code.kind === 'pay') {
-      navigation.replace('Send', { to: code.to, asset: code.asset });
-      return true;
-    }
-    if (!service) {
-      setError('Still connecting to your identity. Try again in a moment.');
-      return false;
-    }
-    let pubky: string;
-    try {
-      pubky = service.normalizeKey(code.pubky);
-    } catch (e) {
-      log.warn(`scan: ${describeError(e)}`);
-      setError("That pubky isn't valid. Ask for their pay-me code again.");
-      return false;
-    }
-    if (pubky === service.publicKey) {
-      setError("That's your own pay-me code. Scan the other person's code.");
-      return false;
-    }
-    navigation.replace('AddPerson', { pubky });
+    navigation.replace('Send', { to: code.to, asset: code.asset });
     return true;
   };
 
@@ -87,8 +64,7 @@ export function ScanQrScreen({ navigation }: RootScreenProps<'ScanQr'>) {
       const [first] = await scanFromURLAsync(uri, ['qr']);
       if (first) handle(first.data);
       else setError('No code found in that photo. Try a sharper one, or paste the code.');
-    } catch (e) {
-      log.warn(`scan photo: ${describeError(e)}`);
+    } catch {
       setError("Couldn't read that photo. Try another one, or paste the code.");
     }
   };
@@ -113,7 +89,7 @@ export function ScanQrScreen({ navigation }: RootScreenProps<'ScanQr'>) {
             setPasted(text);
             setError(undefined);
           }}
-          placeholder={`pubky…, ${BTC_CHAIN.bech32Prefix}… or 0x…`}
+          placeholder={`${BTC_CHAIN.bech32Prefix}… or 0x…`}
           mono
           multiline
           blurOnSubmit
@@ -172,7 +148,7 @@ function CameraArea({ permission, onRequest, onScanned }: CameraAreaProps) {
       <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={onScanned} />
       <View style={styles.frame} pointerEvents="none" />
       <Text variant="caption" color="sheet" style={styles.cameraHint}>
-        Point at a pay-me code or an address.
+        Point at a payment address.
       </Text>
     </View>
   );

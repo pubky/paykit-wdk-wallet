@@ -14,17 +14,10 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { useOnboardingComplete } from '../settings/appSettings';
-import { PersonScreen } from '../features/people/PersonScreen';
-import { AddPersonScreen } from '../features/people/AddPersonScreen';
-import { ScanQrScreen } from '../features/people/ScanQrScreen';
-import { RequestDetailScreen } from '../features/requests/RequestDetailScreen';
-import { RequestMoneyScreen } from '../features/requests/RequestMoneyScreen';
-import { AutomaticPaymentsScreen } from '../features/people/AutomaticPaymentsScreen';
-import { PayRequestScreen } from '../features/requests/PayRequestScreen';
 import { ActivityDetailScreen } from '../features/wallet/ActivityDetailScreen';
 import { ReceiveScreen } from '../features/wallet/ReceiveScreen';
 import { SendScreen } from '../features/wallet/SendScreen';
-import { EditProfileScreen } from '../features/you/EditProfileScreen';
+import { ScanQrScreen } from '../features/wallet/scan/ScanQrScreen';
 import { colors, Screen, Text } from '../ui';
 import { useWalletLifecycle } from '../wallet';
 import { MainTabs } from './MainTabs';
@@ -88,18 +81,11 @@ export function RootNavigator() {
       {showMain ? (
         <>
           <Stack.Screen name="Main" component={MainTabs} />
-          <Stack.Screen name="Person" component={PersonScreen} />
-          <Stack.Screen name="RequestDetail" component={RequestDetailScreen} />
           <Stack.Screen name="ActivityDetail" component={ActivityDetailScreen} />
           <Stack.Group screenOptions={{ presentation: 'modal' }}>
             <Stack.Screen name="Send" component={SendScreen} />
             <Stack.Screen name="Receive" component={ReceiveScreen} />
-            <Stack.Screen name="RequestMoney" component={RequestMoneyScreen} />
-            <Stack.Screen name="AddPerson" component={AddPersonScreen} />
             <Stack.Screen name="ScanQr" component={ScanQrScreen} />
-            <Stack.Screen name="EditProfile" component={EditProfileScreen} />
-            <Stack.Screen name="PayRequest" component={PayRequestScreen} />
-            <Stack.Screen name="AutomaticPayments" component={AutomaticPaymentsScreen} />
           </Stack.Group>
         </>
       ) : (

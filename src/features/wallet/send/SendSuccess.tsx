@@ -14,12 +14,8 @@ export type SendSuccessProps = {
   asset: PayableAsset;
   amount: bigint;
   toLabel: string;
-  /** True when `toLabel` is a person's name, not an address. */
-  toIsName?: boolean;
   result: SendResult;
   onDone: () => void;
-  /** What happens next, for a payment that is part of something (a request). */
-  next?: string;
 };
 
 const PENDING: Record<PayableAsset, string> = {
@@ -27,7 +23,7 @@ const PENDING: Record<PayableAsset, string> = {
   usdt: `It shows as pending in Activity until ${EVM_CHAIN.pendingUntil}.`,
 };
 
-export function SendSuccess({ asset, amount, toLabel, toIsName, result, onDone, next }: SendSuccessProps) {
+export function SendSuccess({ asset, amount, toLabel, result, onDone }: SendSuccessProps) {
   const { explorerUrl } = result;
   return (
     <View style={styles.root} testID="send-success">
@@ -37,14 +33,9 @@ export function SendSuccess({ asset, amount, toLabel, toIsName, result, onDone, 
         <Text color="graphite">
           {PENDING[asset]}
         </Text>
-        {next ? (
-          <Text color="seal" testID="send-next">
-            {next}
-          </Text>
-        ) : null}
       </View>
       <View>
-        <DetailRow label="To" value={toIsName ? toLabel : <KeyText value={toLabel} full small copyable={false} />} />
+        <DetailRow label="To" value={<KeyText value={toLabel} full small copyable={false} />} />
         {result.fee !== undefined ? (
           <>
             <Divider />

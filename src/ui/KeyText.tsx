@@ -1,4 +1,4 @@
-// A pubky, address or hash: mono face, shortened in the middle by default,
+// An address, hash or public key: mono face, shortened in the middle by default,
 // tap to copy. These strings are compared character by character, which is
 // why they get the mono face and nothing else does.
 //

@@ -1,5 +1,7 @@
 // The seal: every person's mark, generated from their Pubky key, with a ring
 // that shows the state of your private link with them (docs/DESIGN.md).
+// No screen shows a seal while the app is wallet-only; it is kept for when
+// contacts come back.
 //
 //   pattern  4×4 quarter-circle tiles from the key bytes (./sealPattern.ts)
 //   photo    optional profile picture inside the ring

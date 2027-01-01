@@ -1,11 +1,11 @@
-// Buttons say what happens ("Send 12 USD₮", "Add Ana").
+// Buttons say what happens ("Send 12 USD₮", "Show recovery phrase").
 //
 //   primary      Ink filled: the one main action on a screen
 //   secondary    Sheet with a Rule outline
-//   destructive  Alert text on Sheet: remove, block, reset
+//   destructive  Alert text on Sheet: delete, reset
 //
-// `loading` shows a spinner and blocks presses, so a slow WDK or Paykit call
-// cannot be triggered twice.
+// `loading` shows a spinner and blocks presses, so a slow WDK call cannot
+// be triggered twice.
 import { ActivityIndicator, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { Text } from './Text';

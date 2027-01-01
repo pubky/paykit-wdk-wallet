@@ -1,22 +1,32 @@
 import { SEPOLIA_USDT } from '../../../../config/chains';
-import { contactLinkFor } from '../../../../paykit/keys';
 import { MAX_CODE_LENGTH, parseScannedCode } from '../parseScannedCode';
 import { withEvmChain } from '../../../../config/__tests__/withEnv';
 
 const BEN = 'pubky5fpe1iozempar1row5gyyn51y4i1sir7r7eu9krab1x3i5oen1gy';
 const BTC = 'tb1qx06yqnsvfwu36p0gz8ps7rfufeahnxl3m4c2v6';
 const EVM = '0x83A881Ddad0F675A3d57d306F3F4E6b352b95CD0';
+const CONTACT_LINK = `paykitwdk://contact?pubky=${BEN}`;
+const PERSON_REFUSED = { kind: 'unsupported', message: 'That code names a person, not an address. Ask them for a Bitcoin or Ethereum address.' };
 
 describe('parseScannedCode: people', () => {
-  it('reads a pay-me code (contact link) and a bare pubky', () => {
-    expect(parseScannedCode(contactLinkFor(BEN))).toEqual({ kind: 'person', pubky: BEN });
-    expect(parseScannedCode(BEN)).toEqual({ kind: 'person', pubky: BEN });
-    expect(parseScannedCode(`pk:${BEN.slice(5)}`)).toEqual({ kind: 'person', pubky: BEN.slice(5) });
+  it('refuses a pubky, with any prefix or none', () => {
+    expect(parseScannedCode(BEN)).toEqual(PERSON_REFUSED);
+    expect(parseScannedCode(BEN.slice(5))).toEqual(PERSON_REFUSED);
+    expect(parseScannedCode(`pk:${BEN.slice(5)}`)).toEqual(PERSON_REFUSED);
   });
 
-  it('refuses a contact link without a valid key', () => {
-    expect(parseScannedCode('paykitwdk://contact?pubky=nope').kind).toBe('unsupported');
-    expect(parseScannedCode(`paykitwdk://contact?pubky=${BEN}&then=evil`).kind).toBe('unsupported');
+  it('refuses contact links, whatever they hold', () => {
+    expect(parseScannedCode(CONTACT_LINK)).toEqual(PERSON_REFUSED);
+    expect(parseScannedCode('paykitwdk://contact?pubky=nope')).toEqual(PERSON_REFUSED);
+  });
+
+  it('refuses a send link to a pubky', () => {
+    expect(parseScannedCode(`paykitwdk://send?to=${BEN}&asset=usdt`)).toEqual(PERSON_REFUSED);
+    expect(parseScannedCode(`paykitwdk://send?to=pk:${BEN.slice(5)}`)).toEqual(PERSON_REFUSED);
+  });
+
+  it('refuses a shared message that holds a contact link and a pubky', () => {
+    expect(parseScannedCode(`Ben in the test wallet:\n${CONTACT_LINK}\n${BEN}`).kind).toBe('unsupported');
   });
 });
 
@@ -53,8 +63,8 @@ describe('parseScannedCode: payments', () => {
     expect(parseScannedCode(`ethereum:${SEPOLIA_USDT}@11155111/approve?address=${EVM}`).kind).toBe('unsupported');
   });
 
-  it('reads paykitwdk://send links to a pubky or an address', () => {
-    expect(parseScannedCode(`paykitwdk://send?to=${BEN}&asset=usdt`)).toEqual({ kind: 'pay', to: BEN, asset: 'usdt' });
+  it('reads paykitwdk://send links to an address', () => {
+    expect(parseScannedCode(`paykitwdk://send?to=${EVM}&asset=usdt`)).toEqual({ kind: 'pay', to: EVM, asset: 'usdt' });
     expect(parseScannedCode(`paykitwdk://send?to=${encodeURIComponent(BTC)}`)).toEqual({ kind: 'pay', to: BTC, asset: 'btc' });
     expect(parseScannedCode(`paykitwdk://send?to=${BTC}&asset=usdt`).kind).toBe('unsupported');
     expect(parseScannedCode('paykitwdk://send?to=somewhere').kind).toBe('unsupported');
@@ -65,13 +75,13 @@ describe('parseScannedCode: everything else', () => {
   it('refuses other links, text, empty and oversized codes', () => {
     expect(parseScannedCode('paykitwdk://you').kind).toBe('unsupported');
     expect(parseScannedCode('https://example.com').kind).toBe('unsupported');
-    expect(parseScannedCode('hello')).toEqual({ kind: 'unsupported', message: "This code isn't a pubky or a test-network payment address." });
+    expect(parseScannedCode('hello')).toEqual({ kind: 'unsupported', message: "This code isn't a test-network payment address." });
     expect(parseScannedCode('  \n ').kind).toBe('unsupported');
-    expect(parseScannedCode(`${BEN}${' '.repeat(MAX_CODE_LENGTH)}x`).kind).toBe('unsupported');
+    expect(parseScannedCode(`bitcoin:${BTC}?label=${'x'.repeat(MAX_CODE_LENGTH)}`)).toEqual({ kind: 'unsupported', message: expect.stringMatching(/too long/) });
   });
 
   it('strips control characters around the code', () => {
-    expect(parseScannedCode(`\u0000${BEN}\u0007`)).toEqual({ kind: 'person', pubky: BEN });
+    expect(parseScannedCode(`\u0000${BTC}\u0007`)).toEqual({ kind: 'pay', to: BTC, asset: 'btc' });
   });
 });
 
@@ -80,13 +90,6 @@ describe('parseScannedCode and contracts', () => {
     expect(parseScannedCode(SEPOLIA_USDT).kind).toBe('unsupported');
     expect(parseScannedCode(`ethereum:${SEPOLIA_USDT}@11155111`).kind).toBe('unsupported');
     expect(parseScannedCode(`paykitwdk://send?to=${SEPOLIA_USDT}`).kind).toBe('unsupported');
-  });
-});
-
-describe('parseScannedCode and shared pay-me messages', () => {
-  it('reads the pubky out of a pasted Share message', () => {
-    const message = `Ben in the test wallet. Paste this in Send to pay me, or open the link to add me:\n${contactLinkFor(BEN)}\n${BEN}`;
-    expect(parseScannedCode(message)).toEqual({ kind: 'person', pubky: BEN });
   });
 });
 
@@ -111,7 +114,7 @@ describe("parseScannedCode and Bitkit's USD₮ code on an Arbitrum fork build", 
 
 describe('the not-supported message per build', () => {
   const load = () => jest.requireActual<typeof import('../parseScannedCode')>('../parseScannedCode');
-  const TEST_MESSAGE = "This code isn't a pubky or a test-network payment address.";
+  const TEST_MESSAGE = "This code isn't a test-network payment address.";
 
   it('says test network on the local fork, as on Sepolia', () => {
     expect(withEvmChain('arbitrum-fork', load).parseScannedCode('hello')).toEqual({ kind: 'unsupported', message: TEST_MESSAGE });
