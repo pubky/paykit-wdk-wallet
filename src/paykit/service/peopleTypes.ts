@@ -77,6 +77,7 @@ export type OutgoingPayment = {
   amount: bigint;
   /** `unsure` means that nobody can say yet whether money moved. */
   state: 'on-its-way' | 'unsure' | 'paid' | 'failed';
+  /** When our payment method started it, or when we first saw it if the method does not know it. */
   createdAtMs: number;
 };
 
@@ -115,6 +116,8 @@ export type PaymentReview = {
 export type PaymentConfirmation =
   | { kind: 'may-be-paid' }
   | { kind: 'may-be-cancelled' }
+  /** An earlier payment to this person, also without a request, never got a clear end. */
+  | { kind: 'earlier-may-be-paid' }
   /** The review's amount is not the one that was asked for. */
   | { kind: 'priced-by-rate' | 'other-amount'; asked: { asset: string; amount: string } };
 

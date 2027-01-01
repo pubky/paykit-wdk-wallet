@@ -409,10 +409,10 @@ describe('crediting', () => {
     addPayment(50);
     addPayment(51);
     wallet.confirmPayment.mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined);
-    expect(await selling.credit()).toEqual({ waits: true, changed: false });
+    expect(await selling.credit()).toEqual({ waits: true, unchecked: false, changed: false });
     expect(wallet.notices).toHaveBeenCalledTimes(1);
-    expect(await selling.credit()).toEqual({ waits: false, changed: true });
-    expect(await selling.credit()).toEqual({ waits: false, changed: false });
+    expect(await selling.credit()).toEqual({ waits: false, unchecked: false, changed: true });
+    expect(await selling.credit()).toEqual({ waits: false, unchecked: false, changed: false });
     expect(wallet.notices).toHaveBeenCalledTimes(1);
   });
 
@@ -422,6 +422,41 @@ describe('crediting', () => {
     wallet.confirmPayment.mockRejectedValueOnce(offline());
     expect(await selling.credit()).toMatchObject({ waits: true });
     expect(credits()).toMatchObject([{ record: toHex(bytes32(51)) }]);
+  });
+
+  describe('many payments', () => {
+    /** Runs one pass, and answers which payments it checked. */
+    async function pass() {
+      wallet.confirmPayment.mockClear();
+      const answer = await selling.credit();
+      return { ...answer, checked: wallet.confirmPayment.mock.calls.map(([record]) => new Uint8Array(record).at(-1)) };
+    }
+
+    beforeEach(() => {
+      wallet.confirmPayment.mockResolvedValue(undefined);
+      for (let number = 50; number < 62; number += 1) addPayment(number);
+    });
+
+    it('are checked a few at a time, each in its turn', async () => {
+      expect(await pass()).toEqual({ waits: true, unchecked: true, changed: false, checked: [50, 51, 52, 53, 54] });
+      expect(await pass()).toMatchObject({ unchecked: true, checked: [55, 56, 57, 58, 59] });
+      expect(await pass()).toMatchObject({ unchecked: false, checked: [60, 61, 50, 51, 52] });
+      expect(await pass()).toMatchObject({ waits: true, unchecked: false, checked: [53, 54, 55, 56, 57] });
+    });
+
+    it('do not hold up a new one, or one that changed', async () => {
+      for (let round = 0; round < 3; round += 1) await pass();
+      addPayment(70);
+      wallet.activity[11]!.attemptId = 'second';
+      expect((await pass()).checked).toEqual([61, 70, 53, 54, 55]);
+    });
+
+    it('count as not checked after an unexpected error', async () => {
+      for (let round = 0; round < 3; round += 1) await pass();
+      wallet.confirmPayment.mockRejectedValueOnce(new Error('unexpected'));
+      await expect(selling.credit()).rejects.toThrow('unexpected');
+      expect((await pass()).checked[0]).toBe(53);
+    });
   });
 
   describe.each([

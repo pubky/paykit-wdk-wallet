@@ -71,6 +71,10 @@ export class AttemptJournal {
     return this.find(attemptId)?.state;
   }
 
+  startedAtMs(attemptId: string): number | undefined {
+    return this.find(attemptId)?.startedAtMs;
+  }
+
   /**
    * Calls `listener` after each write, until the returned function is called.
    * It runs inside a Paykit callback, so it must never wait for the wallet.

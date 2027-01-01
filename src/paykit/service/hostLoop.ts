@@ -67,8 +67,8 @@ export type LoopWallet = Pick<
 export type HostDuties = {
   /** `wholeRead` is false while Paykit still holds messages of ours back. */
   matchOrders(wholeRead: boolean): Promise<void>;
-  /** `waits` says that a payment to us still waits for a confirmation. */
-  credit(): Promise<{ waits: boolean; changed: boolean }>;
+  /** `waits` says that a payment to us still waits for a confirmation, and `unchecked` that one was never looked at. */
+  credit(): Promise<{ waits: boolean; unchecked: boolean; changed: boolean }>;
   /** This and `takeOutcomes` answer whether they changed something that the screens show. */
   syncContacts(): Promise<boolean>;
   takeOutcomes(): Promise<boolean>;
@@ -89,6 +89,8 @@ export class HostLoop {
   private openPayments: string[] = [];
   private resumeAsked = false;
   private creditsWait = false;
+  /** One pass checks only a few payments to us. This says that some had no turn yet. */
+  private creditsUnchecked = false;
   private readonly creditPause = new GrowingPause(FIRST_PAYMENT_PAUSE_MS, LONGEST_PAYMENT_PAUSE_MS);
   /** Whether a flush has ended since the last syncContacts. It may have reached a contact. */
   private hasFlushed = false;
@@ -201,7 +203,8 @@ export class HostLoop {
     const hasMatched = await this.attempt(() => this.duties.matchOrders(!heldBack));
     // What the read brought shows now, because the next steps can take long.
     await this.refresh();
-    const hasCredited = await this.credit();
+    // Nothing is acknowledged before each payment to us was checked once.
+    const hasCredited = (await this.credit()) && !this.creditsUnchecked;
     // The read may have brought a new payment, so start with the short pause.
     this.creditPause.restart();
     const hasSynced = await this.syncContacts();
@@ -234,8 +237,9 @@ export class HostLoop {
     return this.attempt(async () => {
       // Stays true if this fails.
       this.creditsWait = true;
-      const { waits, changed } = await this.duties.credit();
+      const { waits, unchecked, changed } = await this.duties.credit();
       this.creditsWait = waits;
+      this.creditsUnchecked = unchecked;
       this.refreshOwed ||= changed;
     });
   }
@@ -277,7 +281,10 @@ export class HostLoop {
     const resumed = await this.resumeIfDue();
     if (resumed) await this.takeOutcomes();
 
-    if (this.creditsWait && this.creditPause.isOver()) {
+    if (this.creditsUnchecked) {
+      await this.credit();
+      this.creditPause.restart();
+    } else if (this.creditsWait && this.creditPause.isOver()) {
       await this.credit();
       this.creditPause.grow();
     }

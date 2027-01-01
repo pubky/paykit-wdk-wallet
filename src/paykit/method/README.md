@@ -166,7 +166,10 @@ a Bitcoin address that this wallet has already paid. It never answers
   one, and a repeat can replace another transaction that took the same coins. A
   proof for an address with more than one page of transactions cannot be checked.
 - **A USD₮ payment can stay pending for ever**, for example when another
-  transaction used its nonce. It does not block the next one.
+  transaction used its nonce. No other payment waits for it here. The app itself
+  refuses a second payment without a request to the same contact for 24 hours,
+  while the saved bytes may still be sent again. After that it asks first
+  (`paying.ts`).
 - **A Bitcoin address is paid once.** That includes a public one, so a second
   payment without a request to the same public address is refused.
 - **No fee bump.** A Bitcoin transaction with a fee that is too low stays

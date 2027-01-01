@@ -30,9 +30,14 @@ describe('the texts of states and answers', () => {
   });
 });
 
+it('does not say who cancelled a request, because both sides can', () => {
+  expect(SENT_REQUEST_TEXT.cancelled).toBe('This request was cancelled.');
+});
+
 describe('confirmationText', () => {
   it('says what the user agrees to', () => {
     expect(confirmationText({ kind: 'may-be-paid' })).toMatch(/pay twice/);
+    expect(confirmationText({ kind: 'earlier-may-be-paid' })).toMatch(/earlier payment .* may have been made.*pay twice/);
     expect(confirmationText({ kind: 'may-be-cancelled' })).toMatch(/may have cancelled/);
   });
 

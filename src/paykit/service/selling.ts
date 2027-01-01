@@ -45,6 +45,9 @@ export type NewRequest = {
   note: string;
 };
 
+/** One check can take 10 seconds, and the host loop waits for all of them. */
+const CHECKS_PER_PASS = 5;
+
 /** Why Paykit will not credit a payment, although the money may be here. */
 type Refusal = Extract<SentRequest['state'], 'not-confirmed' | 'paid-too-late'>;
 
@@ -59,8 +62,12 @@ export class Selling {
   private readonly asking = new Set<string>();
   /** Those, and the ones that ended after the last matchOrders. The last read may be older than their end. */
   private asked = new Set<string>();
-  /** By record. Kept until the app starts again or the record changes. */
-  private readonly refused = new Map<string, { refusal: Refusal; version: string }>();
+  /**
+   * The last check of each payment, by `versionOf`. So a payment that changes
+   * counts as not checked yet, like all of them after the app starts again.
+   */
+  private readonly checks = new Map<string, { pass: number; refusal?: Refusal }>();
+  private passes = 0;
 
   constructor(
     private readonly wallet: SellingWallet,
@@ -128,11 +135,13 @@ export class Selling {
   }
 
   /**
-   * Credits each payment that Paykit confirms. If one still `waits`, call it again
-   * after a pause, because a new block brings no news on the feed. `changed` says
-   * that a payment was credited or refused.
+   * Checks a few payments, and credits those that Paykit confirms. New ones come
+   * first, then those whose last check is the oldest. If one still `waits`, call
+   * it again after a pause, because a new block brings no news on the feed.
+   * `unchecked` says that one was never checked, so call it again soon. `changed`
+   * says that a payment was credited or refused.
    */
-  async credit(): Promise<{ waits: boolean; changed: boolean }> {
+  async credit(): Promise<{ waits: boolean; unchecked: boolean; changed: boolean }> {
     const references = new Set(this.orders.all().map(({ reference }) => reference));
     const { entries } = await this.wallet.payeeActivity();
     const due = this.uncredited(entries).filter(
@@ -140,13 +149,27 @@ export class Selling {
         // A request that this install did not send belongs to another app of the user.
         (!entry.requestHash || references.has(entry.paymentReference ?? '')) && !this.refusalOf(entry),
     );
+    this.passes += 1;
+    const lastPass = (entry: PayeeRequest) => this.checks.get(versionOf(entry))?.pass ?? 0;
+    due.sort((a, b) => lastPass(a) - lastPass(b));
+    const batch = due.slice(0, CHECKS_PER_PASS);
+    const later = due.slice(CHECKS_PER_PASS);
+
     const unconfirmed: PayeeRequest[] = [];
-    for (const entry of due) {
-      if (!(await this.settle(entry))) unconfirmed.push(entry);
+    for (const entry of batch) {
+      // A check that throws does not count.
+      this.checks.delete(versionOf(entry));
+      if (await this.settle(entry)) continue;
+      this.checks.set(versionOf(entry), { pass: this.passes });
+      unconfirmed.push(entry);
     }
     if (unconfirmed.length > 0) await this.refuseCreditedElsewhere(unconfirmed);
     const waiting = unconfirmed.filter((entry) => !this.refusalOf(entry));
-    return { waits: waiting.length > 0, changed: waiting.length < due.length };
+    return {
+      waits: waiting.length + later.length > 0,
+      unchecked: later.some((entry) => !this.checks.has(versionOf(entry))),
+      changed: waiting.length < batch.length,
+    };
   }
 
   /** What we asked for and what we received, read once for both lists. */
@@ -201,9 +224,8 @@ export class Selling {
    * of its own. A USD₮ payment does, so one address is enough.
    */
   private async endpointFor(payer: string, asset: PaymentAsset): Promise<ListEndpoint> {
-    return asset === 'btc'
-      ? { identifier: BTC_CHAIN.endpointId, payload: await this.addresses.issue(payer, 'request') }
-      : { identifier: EVM_CHAIN.endpointId, payload: await this.ownUsdtAddress() };
+    if (asset === 'btc') return { identifier: BTC_CHAIN.endpointId, payload: await this.addresses.issue(payer, 'request') };
+    return { identifier: EVM_CHAIN.endpointId, payload: await this.ownUsdtAddress() };
   }
 
   private async send(reference: string, payer: string, draft: RequestDraft): Promise<void> {
@@ -273,12 +295,11 @@ export class Selling {
   }
 
   private refuse(entry: PayeeRequest, refusal: Refusal): void {
-    this.refused.set(toHex(entry.record), { refusal, version: versionOf(entry) });
+    this.checks.set(versionOf(entry), { pass: this.passes, refusal });
   }
 
   private refusalOf(entry: PayeeRequest): Refusal | undefined {
-    const refused = this.refused.get(toHex(entry.record));
-    return refused?.version === versionOf(entry) ? refused.refusal : undefined;
+    return this.checks.get(versionOf(entry))?.refusal;
   }
 
   private stateOf(order: Order, entry: PayeeRequest | undefined): SentRequest['state'] {
@@ -313,7 +334,7 @@ function hasProof({ status }: PayeeRequest): boolean {
   return status === PayeeStatus.ProofReceived || status === PayeeStatus.Receipted;
 }
 
-/** Differs when something about the payment has changed. */
-function versionOf({ status, attemptId, stoppedBy, divergent }: PayeeRequest): string {
-  return [status, attemptId, stoppedBy, divergent].join();
+/** Names the payment as it is now: another text once something about it has changed. */
+function versionOf({ record, status, attemptId, stoppedBy, divergent }: PayeeRequest): string {
+  return [toHex(record), status, attemptId, stoppedBy, divergent].join();
 }

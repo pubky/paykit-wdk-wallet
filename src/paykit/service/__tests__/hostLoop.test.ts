@@ -27,7 +27,7 @@ function setUp() {
     matchOrders: jest.fn(async (_wholeRead: boolean) => void wallet.calls.push('matchOrders')),
     credit: jest.fn(async () => {
       wallet.calls.push('credit');
-      return { waits: false, changed: false };
+      return { waits: false, unchecked: false, changed: false };
     }),
     syncContacts: duty('syncContacts'),
     takeOutcomes: duty('takeOutcomes'),
@@ -414,7 +414,7 @@ describe('in the background', () => {
 describe('payments to us that wait for a confirmation', () => {
   it('are checked after pauses that double, without resuming our own payments', async () => {
     const { wallet, duties } = await setUpWaiting();
-    duties.credit.mockResolvedValue({ waits: true, changed: false });
+    duties.credit.mockResolvedValue({ waits: true, unchecked: false, changed: false });
     wallet.wake(FeedWake.Ready);
     await settle();
     const checkedAt: number[] = [];
@@ -431,7 +431,7 @@ describe('payments to us that wait for a confirmation', () => {
 
   it('are checked no more once none waits', async () => {
     const { wallet, duties } = await setUpWaiting();
-    duties.credit.mockResolvedValueOnce({ waits: true, changed: false });
+    duties.credit.mockResolvedValueOnce({ waits: true, unchecked: false, changed: false });
     wallet.wake(FeedWake.Ready);
     await settle();
     for (let second = 0; second < 300; second += 10) {
@@ -440,6 +440,24 @@ describe('payments to us that wait for a confirmation', () => {
     }
     // At the start, after the read, and once after the pause.
     expect(duties.credit).toHaveBeenCalledTimes(3);
+  });
+
+  it('are checked after each wait while some had no turn yet, and then after the short pause', async () => {
+    const { wallet, duties } = await setUpWaiting();
+    duties.credit.mockResolvedValue({ waits: true, unchecked: false, changed: false });
+    const some = { waits: true, unchecked: true, changed: false };
+    duties.credit.mockResolvedValueOnce(some).mockResolvedValueOnce(some);
+    wallet.wake(FeedWake.Ready);
+    await settle();
+    const checkedAt: number[] = [];
+    for (let second = 10; second <= 110; second += 10) {
+      const before = duties.credit.mock.calls.length;
+      await jest.advanceTimersByTimeAsync(10_000);
+      wallet.wake(FeedWake.Quiet);
+      await settle();
+      if (duties.credit.mock.calls.length > before) checkedAt.push(second);
+    }
+    expect(checkedAt).toEqual([10, 20, 50, 110]);
   });
 });
 
@@ -473,7 +491,7 @@ describe('the duties after a whole read', () => {
   });
 
   it.each([
-    ['credit', { waits: false, changed: true }],
+    ['credit', { waits: false, unchecked: false, changed: true }],
     ['syncContacts', true],
     ['takeOutcomes', true],
   ] as const)('bring the screens up to date once more when %s changed something', async (name, answer) => {
@@ -524,11 +542,23 @@ describe('duty events', () => {
     wallet.events.push(dutyEvent(1));
     duties.credit.mockImplementationOnce(async () => {
       wallet.events.push(dutyEvent(2));
-      return { waits: false, changed: false };
+      return { waits: false, unchecked: false, changed: false };
     });
     wallet.wake(FeedWake.Ready);
     await settle();
     expect(wallet.events).toEqual([dutyEvent(2)]);
+  });
+
+  it('stay with Paykit while a payment to us was never checked', async () => {
+    const { wallet, duties } = await setUpWaiting();
+    wallet.events.push(dutyEvent(1));
+    duties.credit.mockResolvedValueOnce({ waits: true, unchecked: true, changed: false });
+    wallet.wake(FeedWake.Ready);
+    await settle();
+    expect(wallet.acknowledgeEvents).not.toHaveBeenCalled();
+    wallet.wake(FeedWake.Ready);
+    await settle();
+    expect(wallet.events).toEqual([]);
   });
 
   it.each(['matchOrders', 'credit', 'syncContacts', 'takeOutcomes'] as const)(

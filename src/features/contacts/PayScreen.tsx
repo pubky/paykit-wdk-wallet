@@ -4,7 +4,7 @@
 //   review    what is paid, to whom and where, then one Pay button
 //   done      how it ended
 //
-// Paykit can ask for a confirmation before it can show a review. If the
+// A warning can come before the review, and the user has to accept it. If the
 // payment is no longer what the review showed, nothing is paid and a new review
 // opens. This screen never pays again by itself.
 import { useEffect, useState } from 'react';

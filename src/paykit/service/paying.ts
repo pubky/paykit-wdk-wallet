@@ -25,6 +25,7 @@ import { EVM_CHAIN } from '../../config/evmChain';
 import { toPaykitDecimal } from '../../wallet/amounts';
 import { identityToPubky, pubkyToIdentity } from '../homeserver/z32';
 import type { JournalView } from '../method';
+import { mayBeSentAgain } from '../method/payer';
 import { readAmount } from './amounts';
 import { toHex } from './bytes';
 import {
@@ -78,11 +79,17 @@ type Target = {
   pay(options: PaymentOptions): Promise<PaymentResult>;
 };
 
-/** What the user agreed to: Paykit's own object, and what we showed. */
-type Confirmed = { refusal: PaymentRefusalInterface; shown: PaymentConfirmation };
+/** What the user agreed to. */
+type Confirmed = {
+  shown: PaymentConfirmation;
+  /** Paykit's own object. */
+  refusal?: PaymentRefusalInterface;
+  /** For our own warning: the attempt IDs of the earlier payments. */
+  earlier?: string[];
+};
 
 /** What `pay` sends for a review. */
-type Approved = { target: Target; options: PaymentOptions };
+type Approved = { target: Target; options: PaymentOptions; confirmed: Confirmed[] };
 
 const PRIVATE_ONLY: PaymentOptions = {
   endpoint: undefined,
@@ -135,8 +142,10 @@ export class Paying {
 
   /** The payments that we made, the newest first. */
   payments(): OutgoingPayment[] {
-    return this.records.all().flatMap(({ attemptId, payee, requestHash, asset, amount, state, createdAtMs }) => {
+    return this.records.all().flatMap((payment) => {
+      const { attemptId, payee, requestHash, asset, amount, state } = payment;
       const read = readAmount({ asset, value: amount });
+      const createdAtMs = this.startOf(payment);
       return read ? [{ id: attemptId, payee, requestId: requestHash, ...read, state, createdAtMs }] : [];
     });
   }
@@ -200,19 +209,24 @@ export class Paying {
       this.reviews.delete(payee);
     };
 
+    const { requestHash } = approved.target;
     let earlier: PaymentRecord[];
+    let failure: PaymentFailure | undefined;
     try {
       await this.refresh();
       earlier = this.records.all().filter((payment) => payment.payee === payee);
+      // Paykit pays a request only once. Without a request, each call is a new payment, so only we can stop a second one.
+      const open = requestHash === null ? earlier.filter(isOpenPayment) : [];
+      if (open.some((payment) => mayBeSentAgain(this.startOf(payment)))) failure = 'in-progress';
+      // The next preview then starts with the warning.
+      else if (hasUnconfirmed(open, approved.confirmed)) failure = 'changed';
     } catch (error) {
-      end();
-      return failureBeforePaying(error);
+      earlier = [];
+      failure = failureBeforePaying(error);
     }
-    const { requestHash } = approved.target;
-    // Paykit pays a request only once. Without a request, each call is a new payment, so only we can stop a second one.
-    if (requestHash === null && earlier.some(isOpenPayment)) {
+    if (failure) {
       end();
-      return 'in-progress';
+      return failure;
     }
 
     const known = new Set(earlier.map(({ attemptId }) => attemptId));
@@ -309,17 +323,26 @@ export class Paying {
     const reviews = this.reviews.get(target.payee) ?? new WeakMap<PaymentReview, Approved>();
     this.reviews.set(target.payee, reviews);
 
-    const confirmedRefusals = confirmed.map(({ refusal }) => refusal);
-    let destinations: ShownDestination[];
-    try {
-      destinations = await target.preview({ ...PRIVATE_ONLY, confirmedRefusals });
-    } catch (error) {
-      const next = warningFrom(error);
-      if (!next) return { step: 'failed', failure: failureBeforePaying(error) };
+    const warn = (next: Confirmed): PaymentPreview => {
       // A newer warning of the same kind takes the place of the earlier one.
       const others = confirmed.filter(({ shown }) => shown.kind !== next.shown.kind);
       this.warnings.set(next.shown, { target, confirmed: [...others, next] });
       return { step: 'warning', warning: next.shown };
+    };
+
+    const confirmedRefusals = confirmed.flatMap(({ refusal }) => refusal ?? []);
+    let destinations: ShownDestination[];
+    try {
+      if (target.requestHash === null) {
+        const neverEnded = await this.neverEndedTo(target.payee);
+        if (hasUnconfirmed(neverEnded, confirmed)) {
+          return warn({ shown: { kind: 'earlier-may-be-paid' }, earlier: neverEnded.map(({ attemptId }) => attemptId) });
+        }
+      }
+      destinations = await target.preview({ ...PRIVATE_ONLY, confirmedRefusals });
+    } catch (error) {
+      const next = warningFrom(error);
+      return next ? warn(next) : { step: 'failed', failure: failureBeforePaying(error) };
     }
 
     const destination = destinations.find(({ identifier }) => target.endpoints.includes(identifier));
@@ -351,9 +374,22 @@ export class Paying {
       expectedAmount: destination.amount,
       confirmedRefusals: [...confirmedRefusals, ...destination.confirmations],
     };
-    reviews.set(review, { target, options });
+    reviews.set(review, { target, options, confirmed });
     this.targets.set(review, target);
     return { step: 'review', review };
+  }
+
+  /** The open payments to this person that are too old to be sent again. They may still have been made. */
+  private async neverEndedTo(payee: string): Promise<PaymentRecord[]> {
+    await this.refresh();
+    return this.records
+      .all()
+      .filter((payment) => payment.payee === payee && isOpenPayment(payment) && !mayBeSentAgain(this.startOf(payment)));
+  }
+
+  /** The journal decides by its own time whether it sends a payment again, so that one comes first. */
+  private startOf({ attemptId, createdAtMs }: PaymentRecord): number {
+    return this.journal.startedAtMs(attemptId) ?? createdAtMs;
   }
 
   /** Makes the one pay call. Never throws. */
@@ -396,9 +432,20 @@ export class Paying {
   }
 }
 
-/** Whether the payment may still be made. */
-export function isOpenPayment({ state }: Pick<OutgoingPayment, 'state'>): boolean {
+/** Whether nobody can say yet how the payment ends. */
+function isOpenPayment({ state }: Pick<OutgoingPayment, 'state'>): boolean {
   return state === 'on-its-way' || state === 'unsure';
+}
+
+/** Whether the payment is open and its transaction may still be sent again. */
+export function isOnItsWay(payment: OutgoingPayment): boolean {
+  return isOpenPayment(payment) && mayBeSentAgain(payment.createdAtMs);
+}
+
+/** Whether the user has not agreed yet to pay although one of `payments` may have been made. */
+function hasUnconfirmed(payments: PaymentRecord[], confirmed: Confirmed[]): boolean {
+  const agreed = new Set(confirmed.flatMap(({ earlier }) => earlier ?? []));
+  return payments.some(({ attemptId }) => !agreed.has(attemptId));
 }
 
 /** Undefined when the outcome alone does not tell. */

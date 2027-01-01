@@ -21,7 +21,7 @@ export function ContactScreen({ navigation, route }: RootScreenProps<'Contact'>)
   return (
     <PushedScreen title={contact?.name ?? 'Contact'} onBack={back} testID="contact-screen">
       {contact ? (
-        <ContactDetails contact={contact} onRemoved={back}>
+        <ContactDetails contact={contact} onRemoved={() => navigation.isFocused() && back()}>
           <View style={styles.actions}>
             <Button label="Ask for money" variant="secondary" onPress={() => navigation.navigate('Ask', { pubky })} style={styles.action} testID="contact-ask" />
             <Button label="Pay" onPress={() => navigation.navigate('Pay', { pubky })} style={styles.action} testID="contact-pay" />

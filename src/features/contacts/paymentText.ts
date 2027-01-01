@@ -22,7 +22,7 @@ export const SENT_REQUEST_TEXT: Record<SentRequest['state'], string> = {
   'not-confirmed': 'Money came in, but we cannot confirm that it is a new payment.',
   'paid-too-late': 'They paid, but too late for this request.',
   rejected: 'They rejected this request.',
-  cancelled: 'You cancelled this request.',
+  cancelled: 'This request was cancelled.',
 };
 
 export const RECEIVED_REQUEST_TEXT: Record<ReceivedRequest['state'], string> = {
@@ -96,6 +96,8 @@ export function confirmationText(confirmation: PaymentConfirmation): string {
       return 'You may have paid this already. If you pay now, you may pay twice.';
     case 'may-be-cancelled':
       return 'They may have cancelled this request. This wallet may have missed the message.';
+    case 'earlier-may-be-paid':
+      return 'We never found out how an earlier payment to this person ended. It may have been made. If you pay now, you may pay twice.';
     case 'priced-by-rate':
       return `They asked for ${askedText(confirmation)}. The amount above comes from an exchange rate.`;
     case 'other-amount':

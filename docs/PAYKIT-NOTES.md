@@ -16,6 +16,9 @@ The reference for hosts is Paykit's
 - **Android: API 28 or later, 64-bit only.** An app with a lower
   `minSdkVersion` fails in the manifest merger. This app uses 29 and builds
   arm64 only.
+- **Put no `await` inside an object or array literal that is a branch of `? :` or
+  an operand of `&&`, `||` or `??`.** The Hermes compiler of React Native 0.85.3
+  can give an empty object there in Release builds. An ESLint rule reports it.
 - **No polyfills were added.** Our code needs `TextEncoder`, `TextDecoder`,
   `BigInt`, `AbortController` and a `fetch` with a streaming body, which Expo installs.
   Random bytes come from `getRandomValues` in `expo-crypto`. Jest runs on
@@ -182,7 +185,9 @@ is easy to get wrong:
 - **`ProofReceived` is a claim, not money.** Credit only when `confirmPayment`
   answers a receipt ID. It answers the same one each time, so a repeat after a
   crash is safe.
-- **Call `confirmPayment` again after a pause.** A new block is not news.
+- **Call `confirmPayment` again after a pause.** A new block is not news. Check
+  only a few payments at a time: each call can take 10 seconds, and some proofs
+  can never be checked.
 - **Stop after `maybe_credited`, `settlement_bucket_full` and
   `payment_time_outside`.** Show what happened, and ask nothing. Try the first
   two again only at the next start or when the record changes.
@@ -225,7 +230,12 @@ is easy to get wrong:
 - **A manual send or a mint can disturb an open payment.** If the network does
   not show that payment yet, the new transaction can take its coins or its
   nonce, and the payment to the contact never arrives. Both screens say so, and
-  do not block.
+  do not block. The notice ends after 24 hours, when this app no longer sends the
+  earlier transaction again.
+- **An earlier payment may never get a clear end.** For 24 hours the app then
+  refuses another payment without a request to the same contact. After that it
+  warns that the earlier one may have been made, and pays only if the user
+  accepts.
 - **Contacts sync only while the app is in front.** There are no push messages.
 - **Names stay on the phone.** They are not sent to the contact or to another
   device.
@@ -279,7 +289,7 @@ around each one in its own code, without a fork or a patch.
 | Nothing says that both people have added each other | Shows "linked" once the contact's wallet has accepted a message, and keeps that. |
 | `publishListTo` answers no message ID | Uses `queueLists`, which does. |
 | The preview has no network fee | Asks WDK for an estimate. The payment sets its own fee later. |
-| `payWithoutRequest` does not stop a second payment to the same contact | Allows one call at a time for each contact, and none while an earlier payment is open or unclear. |
+| `payWithoutRequest` does not stop a second payment to the same contact | Allows one call at a time for each contact, and none while an earlier payment is open or unclear. After 24 hours it asks the user instead. |
 | A new block brings no news on the feed | Calls `resumePayments` and `confirmPayment` again, with growing pauses. |
 | Paykit keeps only its duty events. A crash loses the others | Reads Paykit's lists after each read, and uses one other event only: `KeptBatchesWaiting`. |
 | `payments()` can forget a finished payment | Copies each payment to a table of its own. |

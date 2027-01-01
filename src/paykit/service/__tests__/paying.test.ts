@@ -15,10 +15,11 @@ import { BTC_CHAIN } from '../../../config/btcChain';
 import { EVM_CHAIN } from '../../../config/evmChain';
 import { identityToPubky } from '../../homeserver/z32';
 import { AttemptJournal } from '../../method/attemptJournal';
+import { LONGEST_COMPLETION_MS } from '../../method/payer';
 import { openNodeDatabase, type NodeDatabase } from '../../store/__tests__/nodeDatabase';
 import { toHex } from '../bytes';
 import { PaykitError } from '../paykitErrors';
-import { Paying, type PaymentPreview } from '../paying';
+import { isOnItsWay, Paying, type PaymentPreview } from '../paying';
 import { PaymentRecords } from '../paymentRecords';
 import { bytes32, failure, FakeWallet, paymentResult, receivedRequest, refusal } from './fakeWallet';
 
@@ -447,6 +448,85 @@ describe('paying', () => {
       expect(resumeSoon).not.toHaveBeenCalled();
     },
   );
+});
+
+describe('a payment to a contact after one that never ended', () => {
+  let now: number;
+  let clock: jest.SpyInstance;
+
+  beforeEach(async () => {
+    now = Date.now();
+    clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    wallet.entries.push(entry('a1'));
+    await paying.refresh();
+  });
+  afterEach(() => clock.mockRestore());
+
+  it('is refused while the earlier one may still be sent', async () => {
+    now += LONGEST_COMPLETION_MS - 1;
+    expect(paying.payments().map(isOnItsWay)).toEqual([true]);
+    expect(await paying.pay(await reviewContact())).toBe('in-progress');
+    expect(wallet.payWithoutRequest).not.toHaveBeenCalled();
+  });
+
+  it('needs a confirmation after that, and only to the same contact without a request', async () => {
+    now += LONGEST_COMPLETION_MS;
+    expect(paying.payments().map(isOnItsWay)).toEqual([false]);
+    await reviewContact(BEN);
+    await reviewRequest();
+    wallet.contactDestinationPreview.mockClear();
+
+    const warning = warningIn(await paying.previewContact(ANA, 2_500_000n));
+    expect(warning).toEqual({ kind: 'earlier-may-be-paid' });
+    expect(wallet.contactDestinationPreview).not.toHaveBeenCalled();
+    const review = reviewIn(await paying.confirmWarning(warning));
+    expect(review.confirmations).toEqual([warning]);
+    expect(await paying.pay(review)).toBe('paid');
+    // It is our own warning, so Paykit hears nothing of it.
+    expect(wallet.payWithoutRequest.mock.calls.map(([, , options]) => options.confirmedRefusals)).toEqual([[]]);
+  });
+
+  it('is not made with a review that had no warning, and asks for one then', async () => {
+    const review = await reviewContact();
+    now += LONGEST_COMPLETION_MS;
+    expect(await paying.pay(review)).toBe('changed');
+    expect(wallet.payWithoutRequest).not.toHaveBeenCalled();
+    expect(warningIn(await paying.previewAgain(review))).toEqual({ kind: 'earlier-may-be-paid' });
+  });
+
+  it('asks again when one more payment never ended', async () => {
+    now += LONGEST_COMPLETION_MS - 1;
+    wallet.entries.push(entry('a2'));
+    await paying.refresh();
+    now += 1;
+    const review = reviewIn(await paying.confirmWarning(warningIn(await paying.previewContact(ANA, 1n))));
+    now += LONGEST_COMPLETION_MS;
+    expect(await paying.pay(review)).toBe('changed');
+    expect(wallet.payWithoutRequest).not.toHaveBeenCalled();
+  });
+
+  it('goes by the time in the journal, which decides whether the earlier one is sent again', async () => {
+    now += LONGEST_COMPLETION_MS;
+    journal.start({ attemptId: 'a1', endpoint: 'e', payer: 'me', payee: ANA, address: 'x', amount: 1n });
+    journal.saveSigned('a1', { id: 'tx', raw: 'raw' });
+    expect(paying.payments().map(isOnItsWay)).toEqual([true]);
+    expect(await paying.pay(await reviewContact())).toBe('in-progress');
+  });
+
+  it('is not made when the journal cannot be read, and the contact is free after that', async () => {
+    const review = await reviewContact();
+    jest.spyOn(journal, 'startedAtMs').mockImplementationOnce(() => {
+      throw new Error('closed');
+    });
+    expect(await paying.pay(review)).toBe('other');
+    expect(wallet.payWithoutRequest).not.toHaveBeenCalled();
+    expect(await paying.pay(review)).toBe('changed');
+  });
+
+  it('shows nothing when it cannot look for the earlier one', async () => {
+    wallet.payments.mockRejectedValueOnce(new WalletError.Closed());
+    expect(await paying.previewContact(ANA, 1n)).toEqual({ step: 'failed', failure: 'other' });
+  });
 });
 
 describe('a preview after a change', () => {

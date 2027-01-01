@@ -48,8 +48,8 @@ const ADDRESS_LIMIT_MS = 5_000;
 
 const HOUR_MS = 60n * 60n * 1000n;
 
-/** What the app may see of the journal: how a payment stands, and when that changes. */
-export type JournalView = Pick<AttemptJournal, 'stateOf' | 'onChange'>;
+/** What the app may see of the journal: how a payment stands, when it started, and when something changes. */
+export type JournalView = Pick<AttemptJournal, 'stateOf' | 'startedAtMs' | 'onChange'>;
 
 /**
  * Give `method` to Paykit. `addresses` gives out the addresses for being paid in
