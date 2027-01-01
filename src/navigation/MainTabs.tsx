@@ -1,10 +1,11 @@
-// The two tabs. Each tab screen lives in its feature folder.
+// The three tabs. Each tab screen lives in its feature folder.
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 
+import { ContactsScreen } from '../features/contacts/ContactsScreen';
 import { WalletScreen } from '../features/wallet/WalletScreen';
 import { YouScreen } from '../features/you/YouScreen';
 import { colors, fonts, typography } from '../ui';
-import { WalletIcon, YouIcon } from '../ui/icons';
+import { PeopleIcon, WalletIcon, YouIcon } from '../ui/icons';
 import type { MainTabParamList } from './types';
 
 const Tab = createBottomTabNavigator<MainTabParamList>();
@@ -22,6 +23,7 @@ export function MainTabs() {
       }}
     >
       <Tab.Screen name="Wallet" component={WalletScreen} options={{ tabBarIcon: ({ color }) => <WalletIcon color={color} /> }} />
+      <Tab.Screen name="Contacts" component={ContactsScreen} options={{ tabBarIcon: ({ color }) => <PeopleIcon color={color} /> }} />
       <Tab.Screen name="You" component={YouScreen} options={{ tabBarIcon: ({ color }) => <YouIcon color={color} /> }} />
     </Tab.Navigator>
   );

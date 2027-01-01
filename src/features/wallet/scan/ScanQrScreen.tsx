@@ -1,6 +1,6 @@
-// Scan a code (modal): a payment link, or a Bitcoin / Ethereum test
-// address. It goes to Send; see ./parseScannedCode.ts for what is accepted
-// and why.
+// Scan a code (modal): a payment link or a Bitcoin / Ethereum test address
+// goes to Send, and a pubky to Add contact. See ./parseScannedCode.ts for what
+// is accepted and why.
 //
 // Three ways in, because simulators have no camera (the iOS simulator
 // shows a black preview):
@@ -36,7 +36,8 @@ export function ScanQrScreen({ navigation }: RootScreenProps<'ScanQr'>) {
       setError(code.message);
       return false;
     }
-    navigation.replace('Send', { to: code.to, asset: code.asset });
+    if (code.kind === 'contact') navigation.replace('AddContact', { pubky: code.pubky });
+    else navigation.replace('Send', { to: code.to, asset: code.asset });
     return true;
   };
 
@@ -89,7 +90,7 @@ export function ScanQrScreen({ navigation }: RootScreenProps<'ScanQr'>) {
             setPasted(text);
             setError(undefined);
           }}
-          placeholder={`${BTC_CHAIN.bech32Prefix}… or 0x…`}
+          placeholder={`${BTC_CHAIN.bech32Prefix}…, 0x… or a pubky`}
           mono
           multiline
           blurOnSubmit
@@ -148,7 +149,7 @@ function CameraArea({ permission, onRequest, onScanned }: CameraAreaProps) {
       <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={onScanned} />
       <View style={styles.frame} pointerEvents="none" />
       <Text variant="caption" color="sheet" style={styles.cameraHint}>
-        Point at a payment address.
+        Point at a payment address or a pubky.
       </Text>
     </View>
   );

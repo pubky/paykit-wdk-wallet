@@ -2,9 +2,9 @@
 //
 // Root stack
 //   Onboarding (stack)  Welcome -> CreateOrRestore (-> BackupPhrase) -> Ready
-//   Main (tabs)         Wallet | You
-//   Modals              Send, Receive, ScanQr
-//   Pushed cards        ActivityDetail, PubkySetup
+//   Main (tabs)         Wallet | Contacts | You
+//   Modals              Send, Receive, ScanQr, AddContact, MyPubky
+//   Pushed cards        ActivityDetail, Contact, PubkySetup
 //
 // Params carry ids and addresses only, never records: screens read current
 // data from the wallet hooks, so a deep link and a tap land on the same,
@@ -25,6 +25,7 @@ export type OnboardingStackParamList = {
 
 export type MainTabParamList = {
   Wallet: undefined;
+  Contacts: undefined;
   You: undefined;
 };
 
@@ -35,7 +36,11 @@ export type RootStackParamList = {
   Send: { to?: string; asset?: AssetId } | undefined;
   Receive: { asset?: AssetId } | undefined;
   ScanQr: undefined;
+  /** `pubky` is bare z-base-32, as everywhere in these params. */
+  AddContact: { pubky?: string } | undefined;
+  MyPubky: undefined;
   ActivityDetail: { activityId: string };
+  Contact: { pubky: string };
   PubkySetup: undefined;
 };
 

@@ -1,0 +1,44 @@
+// Words for the contact screens, and the check of a typed pubky. Pure, unit
+// tested.
+import type { AddContactResult, Contact, PaykitStatus } from '../../paykit/service';
+// Not from ../../wallet: that loads WDK, which unit tests do not have.
+import { isPubkyKey } from '../../wallet/addressFormat';
+
+/** A pubky without its prefix. */
+const BARE_LENGTH = 52;
+
+const REFUSED_TEXT: Record<Exclude<AddContactResult, 'added'>, string> = {
+  'not-a-pubky': 'That is not a pubky. Ask them to share theirs again.',
+  'own-pubky': 'That is your own pubky. Enter the one of the other person.',
+  'already-a-contact': 'This person is already in your contacts.',
+};
+
+/** What to show instead of contacts while no Paykit wallet is open. */
+export function pubkyNeededText({ state, publicKey }: PaykitStatus): { title: string; action: string } {
+  return publicKey || state === 'working'
+    ? { title: 'Your contacts show once Pubky is connected.', action: 'Check the connection' }
+    : { title: 'Set up Pubky to add contacts.', action: 'Set up Pubky' };
+}
+
+/** The bare pubky in what someone typed or pasted, or undefined if it is not one. */
+export function pubkyFrom(text: string): string | undefined {
+  return isPubkyKey(text) ? text.trim().toLowerCase().slice(-BARE_LENGTH) : undefined;
+}
+
+/** Why a contact was not added, as a sentence. Undefined when it was. */
+export function addContactProblem(result: AddContactResult): string | undefined {
+  return result === 'added' ? undefined : REFUSED_TEXT[result];
+}
+
+/** What is still missing between the two wallets. Undefined when nothing is. */
+export function linkText(state: Contact['state']): string | undefined {
+  return state === 'linking' ? 'Waiting for them to add you' : undefined;
+}
+
+export function removeContactText(name: string): { title: string; message: string; action: string } {
+  return {
+    title: `Remove ${name}?`,
+    message: 'This wallet forgets their name and stops sharing your USD₮ address with them. You can add them again later.',
+    action: 'Remove',
+  };
+}

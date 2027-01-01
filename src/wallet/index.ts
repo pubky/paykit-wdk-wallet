@@ -13,7 +13,7 @@ export {
   parseUnits,
   type ParseResult,
 } from './amounts';
-export { chainOfAddress, isAddressForChain, isPayableBtcAddress, isEvmAddress } from './addressFormat';
+export { chainOfAddress, isAddressForChain, isPayableBtcAddress, isEvmAddress, isPubkyKey } from './addressFormat';
 export { addressUrl, transactionUrl } from './explorers';
 export { type ActivityItem, type ActivityStatus } from './activity';
 export { DEFAULT_FAUCET_MINT_UNITS } from './faucet';
