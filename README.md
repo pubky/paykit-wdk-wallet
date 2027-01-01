@@ -26,11 +26,26 @@ Recorded for this version on 1 January 2027:
 | Typecheck, lint and unit tests (20 suites, 207 tests) | Pass |
 | `expo export`: Metro bundles the app for iOS and Android | Pass |
 | `expo prebuild` generates the iOS and Android projects | Pass |
+| Release build runs on an iPhone 17 simulator (iOS 26.5) | Pass |
+| Release build runs on an Android API 36 emulator (arm64) | Pass |
+| Create a wallet, and unlock it after a relaunch | Pass |
+| Replace the wallet with the public test phrase; a misspelled phrase is refused | Pass |
+| Balances, and both receive addresses | Pass |
+| Bitcoin activity and its detail screen | Pass |
+| Bitcoin and USD₮ sends, as far as the review screen | Pass |
+| Wrong scan inputs are refused | Pass |
+| Ethereum activity | Did not load (see below) |
 
-**Not recorded yet for this version:** a native iOS or Android build,
-running the app on a simulator or device, and any payment. An earlier
-version, on Expo SDK 55 and older WDK packages, moved real testnet money in
-both assets in October 2026. That does not prove this version does.
+**Not checked on this version:** sending a payment, minting test USD₮,
+scanning with the camera or from a photo, and running on a physical phone.
+An earlier version, on Expo SDK 55 and older WDK packages, moved real
+testnet money in both assets in October 2026. That does not prove this
+version does.
+
+**Known limit: Ethereum history may not load.** On 1 January 2027,
+Blockscout's public Sepolia API (`eth-sepolia.blockscout.com`) answered
+every request with a browser check (HTTP 403). The app showed "Couldn't
+load Ethereum history", while balances and Bitcoin history worked.
 
 ### Versions
 

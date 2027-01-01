@@ -116,7 +116,9 @@ use Aave's faucet, it refuses all of them.
   1,000 and keeps the newest 25. Electrum gives a block height but no time,
   so the app reads each block time once from esplora.
 - **Ethereum** comes from Blockscout's public API, because WDK's EVM module
-  has no history call. The Arbitrum fork has no such API.
+  has no history call. The Arbitrum fork has no such API. On 1 January 2027
+  Blockscout answered every request with a browser check (HTTP 403), so
+  Ethereum history did not load.
 - **Sends from this launch** are kept in memory (the latest 50) and merged
   in until an indexer lists them. Blockscout can take a minute or more, so
   the app asks WDK for the receipt of a pending Ethereum send and marks it
